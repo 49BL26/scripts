@@ -5491,38 +5491,39 @@ async function persist() {
 
   // ---------- reactions (one per player; click toggles) ----------
 function canVoteNow() {
-    const clue = window.liveClueState;
-    if (!window.liveRoomId) return false;
-    if (!clue || !clue.word || !clue.byTeam) return false;
+  const clue = window.liveClueState;
+  if (!window.liveRoomId) return false;
+  if (!clue || !clue.word || !clue.byTeam) return false;
 
-    // Lock only blocks if it belongs to THIS round
-    const roundKey = clue.byTeam + '|' + clue.word + '|' + clue.number;
-    if (state.turnLocked && state.lastRoundKey === roundKey) return false;
+  // Lock only blocks if it belongs to THIS round
+  const roundKey = clue.byTeam + '|' + clue.word + '|' + clue.number;
+  if (state.turnLocked && state.lastRoundKey === roundKey) return false;
 
-    // Exhausted guesses block (0 = over; null / 99 = open)
-    if (typeof state.guessesRemaining === 'number' &&
-        state.guessesRemaining <= 0) {
-      return false;
-    }
-
-    const me = (window.lastKnownPlayers || {})[window.livePlayerId] || {};
-    const myTeam = window.liveTeam || me.team;
-    const myRole = window.liveRole || me.role;
-
-    // Host can always vote during an open guess turn (host-as-player)
-    if (window.liveIsHost) return true;
-
-    // Guessing-team operatives only (not bystanders / spectators)
-    if (myTeam === clue.byTeam &&
-        myRole !== 'bystander' &&
-        myRole !== 'spectator') {
-      return true;
-    }
-
+  // Exhausted guesses block (0 = over; null / 99 = open)
+  if (typeof state.guessesRemaining === 'number' &&
+      state.guessesRemaining <= 0) {
     return false;
   }
 
+  const me = (window.lastKnownPlayers || {})[window.livePlayerId] || {};
+  const myTeam = window.liveTeam || me.team;
+  const myRole = String(window.liveRole || me.role || '').trim().toLowerCase();
 
+  // Spymasters are strictly excluded 100% of the time (even if they are the host)
+  if (myRole === 'spymaster') return false;
+
+  // Host can vote during an open guess turn as long as they aren't a spymaster
+  if (window.liveIsHost) return true;
+
+  // Guessing-team operatives only (not bystanders / spectators)
+  if (myTeam === clue.byTeam &&
+      myRole !== 'bystander' &&
+      myRole !== 'spectator') {
+    return true;
+  }
+
+  return false;
+}
 
   function countTeamPlayers(team) {
     const players = window.lastKnownPlayers || {};
