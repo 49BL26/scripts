@@ -5482,23 +5482,23 @@ async function persist() {
   // ---------- reactions (one per player; click toggles) ----------
   function canVoteNow() {
     const clue = window.liveClueState;
-    // Guessing-team players only; blocked after turn ends.
-    // Passed players can still click a card (that clears their pass — see toggleReaction).
-    return !!(
-      window.liveRoomId &&
-      window.liveRole === 'player' &&
-      !state.turnLocked &&
-      clue &&
-      clue.word &&
-      clue.byTeam &&
-      window.liveTeam === clue.byTeam
-    );
+    if (!window.liveRoomId || state.turnLocked) return false;
+    if (!clue || !clue.word || !clue.byTeam) return false;
+
+    // Normal case: a player on the guessing team
+    if (window.liveRole === 'player' && window.liveTeam === clue.byTeam) return true;
+
+    // Host acting as a guesser during an open guess round
+    if (window.liveIsHost && window.liveRole !== 'spymaster') return true;
+
+    return false;
   }
 
   function countTeamPlayers(team) {
     const players = window.lastKnownPlayers || {};
     return Object.values(players).filter(
-      p => p && p.team === team && p.role === 'player'
+      p => p && p.team === team &&
+        (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
     ).length;
   }
 
@@ -5680,7 +5680,9 @@ async function persist() {
           await performAutoFlip(idx);
         }
       }
+    }
   }
+
 
   function setAutoFlipEnabled(on) {
     state.autoFlipEnabled = !!on;
