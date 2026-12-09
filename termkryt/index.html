@@ -5932,8 +5932,30 @@ function canVoteNow() {
     return hadVotes;
   }
 
-  // ---------- public API ----------
-state.guessesRemaining =
+// ---------- public API ----------
+  window.LiveChat = {
+    applyFromRoomSettings(settings) {
+      if (!settings || !settings.chat) {
+        // No saved chat settings yet: keep default allowChat true and show panel.
+        if (state.allowChat !== false) state.allowChat = true;
+        renderVisibility();
+        return;
+      }
+      const c = settings.chat;
+      // Default ON if host has never set the flag.
+      state.allowChat = c.allowChat !== false;
+      state.mutedPlayers = Object.assign(Object.create(null), c.mutedPlayers || {});
+      state.mutedTeams = Object.assign(Object.create(null), c.mutedTeams || {});
+      if (Array.isArray(c.messages)) state.messages = pruneMessages(c.messages);
+      if (c.reactions && typeof c.reactions === 'object') state.reactions = c.reactions;
+      if (c.playerReactionCell && typeof c.playerReactionCell === 'object') {
+        state.playerReactionCell = c.playerReactionCell;
+      }
+      state.autoFlipEnabled = !!c.autoFlipEnabled;
+      const pct = Number(c.autoFlipPercent);
+      state.autoFlipPercent = Number.isFinite(pct) ? Math.min(100, Math.max(1, pct)) : 100;
+      state.turnOrderMode = c.turnOrderMode === 'strict' ? 'strict' : 'loose';
+      state.guessesRemaining =
         (typeof c.guessesRemaining === 'number') ? c.guessesRemaining : state.guessesRemaining;
       state.passedPlayers = Object.assign(Object.create(null), c.passedPlayers || {});
       state.turnLocked = !!c.turnLocked;
