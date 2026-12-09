@@ -5572,7 +5572,7 @@ function canVoteNow() {
     return false;
   }
 
-  async function performAutoFlip(cellIndex) {
+async function performAutoFlip(cellIndex) {
     const idx = Number(cellIndex);
     const cell = document.querySelector('#board .cell[data-index="' + idx + '"]');
     if (!cell || cell.classList.contains('play-active')) return;
@@ -5586,11 +5586,22 @@ function canVoteNow() {
       color = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k)) || 'white';
     }
 
-    // Snapshot votes BEFORE clearing
-    const hadVotes = voteCountOnCell(idx) > 0;
+    const byTeam = window.liveClueState && window.liveClueState.byTeam;
+    const endsTurn = !!(byTeam && color !== byTeam);
+
+    // Clear votes on this cell only
+    clearReactionsOnCell(idx, { consumeGuess: false });
+
+    // Account BEFORE board sync so the clue bar updates and persist lands first
+    if (endsTurn) {
+      // Wrong color / assassin / neutral — turn over after we paint
+    } else {
+      // Correct team color: spend exactly one guess and refresh the clue bar
+      await consumeOneGuess(true, idx);
+    }
+    const remainingAfter = state.guessesRemaining;
 
     // Paint with accounting disabled so onCardRevealed does NOT also consume
-    clearReactionsOnCell(idx, { consumeGuess: false });
     if (typeof paintCell === 'function') {
       window.__liveSkipRevealAccounting = true;
       try {
@@ -5607,16 +5618,16 @@ function canVoteNow() {
       try { await window.pushLiveBoard(); } catch (e) { /* ignore */ }
     }
 
-    const byTeam = window.liveClueState && window.liveClueState.byTeam;
-    const endsTurn = !!(byTeam && color !== byTeam);
+    // Board/realtime sync can re-apply stale chat.guessesRemaining — put the
+    // post-flip value back and refresh the clue bar.
+    if (!endsTurn && typeof remainingAfter === 'number') {
+      state.guessesRemaining = remainingAfter;
+      if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
+    }
 
     if (endsTurn) {
       await endGuessTurn();
-      return;
     }
-
-    // Exactly one guess for this flip
-    await consumeOneGuess(true, idx);
   }
 
   async function toggleReaction(cellIndex) {
@@ -5965,8 +5976,19 @@ async function onCardRevealed(cellIndex, color, opts) {
         }
       }
       state.turnOrderMode = c.turnOrderMode === 'strict' ? 'strict' : 'loose';
-      state.guessesRemaining =
-        (typeof c.guessesRemaining === 'number') ? c.guessesRemaining : state.guessesRemaining;
+// Apply remaining guesses from the server, but never let a stale board/room
+      // snapshot increase the count during the same open round (that was wiping
+      // the clue-bar decrement after each auto-flip).
+      if (typeof c.guessesRemaining === 'number') {
+        if (typeof state.guessesRemaining === 'number' &&
+            !c.turnLocked &&
+            !state.turnLocked &&
+            (c.lastRoundKey == null || c.lastRoundKey === state.lastRoundKey)) {
+          state.guessesRemaining = Math.min(state.guessesRemaining, c.guessesRemaining);
+        } else {
+          state.guessesRemaining = c.guessesRemaining;
+        }
+      }
       state.passedPlayers = Object.assign(Object.create(null), c.passedPlayers || {});
       state.turnLocked = !!c.turnLocked;
       // Restore round identity from persisted chat when present
