@@ -5871,7 +5871,9 @@ function canVoteNow() {
    * Wrong color (white / black / other team) ends the turn.
    * opts.hadVotes: optional snapshot taken BEFORE clearing reactions.
    */
-  async function onCardRevealed(cellIndex, color, opts) {
+async function onCardRevealed(cellIndex, color, opts) {
+    // performAutoFlip owns accounting when this flag is set
+    if (window.__liveSkipRevealAccounting) return;
     if (state.turnLocked) return;
     const byTeam = window.liveClueState && window.liveClueState.byTeam;
     if (!byTeam || !window.liveClueState?.word) return;
@@ -5951,9 +5953,17 @@ function canVoteNow() {
       if (c.playerReactionCell && typeof c.playerReactionCell === 'object') {
         state.playerReactionCell = c.playerReactionCell;
       }
-      state.autoFlipEnabled = !!c.autoFlipEnabled;
-      const pct = Number(c.autoFlipPercent);
-      state.autoFlipPercent = Number.isFinite(pct) ? Math.min(100, Math.max(1, pct)) : 100;
+// Only overwrite when the saved value is explicitly present.
+      // Missing/undefined must NOT force the setting off after a board sync.
+      if (typeof c.autoFlipEnabled === 'boolean') {
+        state.autoFlipEnabled = c.autoFlipEnabled;
+      }
+      if (c.autoFlipPercent != null && c.autoFlipPercent !== '') {
+        const pct = Number(c.autoFlipPercent);
+        if (Number.isFinite(pct)) {
+          state.autoFlipPercent = Math.min(100, Math.max(1, pct));
+        }
+      }
       state.turnOrderMode = c.turnOrderMode === 'strict' ? 'strict' : 'loose';
       state.guessesRemaining =
         (typeof c.guessesRemaining === 'number') ? c.guessesRemaining : state.guessesRemaining;
