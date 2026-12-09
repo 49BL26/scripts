@@ -1779,6 +1779,7 @@ const { error } = await sb.from('rooms').insert({
   applyLiveRoomState({ board, players, settings });
   updateLiveNameButton(players);
   enterLiveMode({ isHost: true });
+  saveLiveSession();
   //startLivePoll();   // keep as safety net
 }	
 
@@ -1851,6 +1852,9 @@ window.endLiveGameAsHost = endLiveGameAsHost;
 
 async function leaveLiveRoomLocal() {
   if (typeof window.LiveChat?.reset === 'function') window.LiveChat.reset();
+
+  // Leaving on purpose (❌) — do not auto-rejoin after refresh
+  clearLiveSession();
 
   liveHasExitedRoom = true;
   liveRole = null;
@@ -1965,6 +1969,49 @@ function getOrCreatePlayerId(code) {
     sessionStorage.setItem(key, id);
   }
   return id;
+}
+
+
+const LIVE_SESSION_KEY = 'termkryt-live-session';
+
+function saveLiveSession() {
+  if (!liveRoomId || !livePlayerId) return;
+  try {
+    const nameInput = document.getElementById('live-name-input');
+    localStorage.setItem(LIVE_SESSION_KEY, JSON.stringify({
+      roomId: liveRoomId,
+      playerId: livePlayerId,
+      isHost: !!liveIsHost,
+      name: (nameInput && nameInput.value.trim()) ||
+        localStorage.getItem('termkryt-player-name') ||
+        null,
+      savedAt: Date.now()
+    }));
+  } catch (e) { /* ignore quota / private mode */ }
+}
+
+function clearLiveSession() {
+  try { localStorage.removeItem(LIVE_SESSION_KEY); } catch (e) { /* ignore */ }
+}
+
+function readLiveSession() {
+  try {
+    const raw = localStorage.getItem(LIVE_SESSION_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !data.roomId || !data.playerId) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Put saved player id back into sessionStorage before getOrCreatePlayerId runs. */
+function ensureSessionPlayerId(code, playerId) {
+  if (!code || !playerId) return;
+  try {
+    sessionStorage.setItem(storageKey(code), playerId);
+  } catch (e) { /* ignore */ }
 }
 
 function countBoardColorTotals(cells) {
@@ -2226,6 +2273,7 @@ async function joinGame(code) {
   const { data, error } = await sb.from('rooms').select('*').eq('id', code).single();
   if (error || !data) {
     alert('Room not found');
+    clearLiveSession();
     return;
   }
 
@@ -2256,9 +2304,10 @@ let joinChoice = null;
 const hostBlockedChoice =
   previous?.roleChoiceLocked === true;
 
-// Manual choice only when auto is OFF (or host blocked the player)
+// Manual choice only for NEW guests when auto is OFF (skip on refresh rejoin)
 if (
   !liveIsHost &&
+  isNewGuest &&
   !liveRoomSettings.autoAssign &&
   !hostBlockedChoice
 ) {
@@ -2450,6 +2499,47 @@ if (!liveIsHost) {
   enterLiveMode({ isHost: false });
   renderLiveRoster(updatedRoom.players || players);
   updateLiveAccessUI();
+  saveLiveSession();
+} else {
+  // Host refresh / reconnect — old code skipped this path entirely
+  const me = players[livePlayerId];
+  if (me) {
+    players[livePlayerId] = {
+      ...me,
+      name,
+      charIcon: me.charIcon || assignCharIcon(name),
+      isHost: true
+    };
+    try {
+      await sb
+        .from('rooms')
+        .update({
+          players,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', code);
+    } catch (e) {
+      console.warn('Host rejoin name sync failed:', e);
+    }
+  }
+
+  liveRole = players[livePlayerId]?.role ?? null;
+  liveTeam = players[livePlayerId]?.team ?? null;
+
+  applyLiveBoard(data.board, liveRole === 'spymaster');
+  await subscribeToRoom(code);
+  applyLiveRoomState({
+    board: data.board,
+    players,
+    settings: data.settings
+  });
+  showRoomCode(code);
+  showHostPlayersPanel(true);
+  enterLiveMode({ isHost: true });
+  renderLiveRoster(players);
+  updateLiveAccessUI();
+  if (typeof updateLiveNameButton === 'function') updateLiveNameButton(players);
+  saveLiveSession();
 }
 } // end joinGame
 
@@ -2457,7 +2547,10 @@ window.joinGame = joinGame;
 
 function joinRoomFromUrl() {
   const params = new URLSearchParams(window.location.search);
-  const code = (params.get('room') || '').trim().toUpperCase();
+  const codeFromUrl = (params.get('room') || '').trim().toUpperCase();
+  const saved = readLiveSession();
+  const code = codeFromUrl ||
+    (saved && saved.roomId ? String(saved.roomId).trim().toUpperCase() : '');
   if (!code) return;
 
   const run = async () => {
@@ -2470,10 +2563,10 @@ function joinRoomFromUrl() {
 
     const nameInput = document.getElementById('live-name-input');
 
-    // Ensure a name exists without calling getLiveNameOrAlert()
-    // (that can alert/return null and is not needed here)
+    // Prefill name: saved session → helpers → localStorage
     if (nameInput && !nameInput.value.trim()) {
-      if (typeof prefillLiveName === 'function') prefillLiveName();
+      if (saved && saved.name) nameInput.value = saved.name;
+      if (!nameInput.value.trim() && typeof prefillLiveName === 'function') prefillLiveName();
       if (!nameInput.value.trim() && typeof defaultLiveName === 'function') {
         nameInput.value = defaultLiveName();
       }
@@ -2484,25 +2577,35 @@ function joinRoomFromUrl() {
     }
 
     if (!nameInput?.value.trim()) {
-      console.error('Room link join stopped: no player name was generated.');
+      console.error('Room join stopped: no player name was generated.');
       return;
+    }
+
+    // Same player id after refresh (even if sessionStorage was wiped)
+    if (saved && saved.playerId) {
+      const savedCode = String(saved.roomId || '').trim().toUpperCase();
+      if (!codeFromUrl || codeFromUrl === savedCode) {
+        ensureSessionPlayerId(code, saved.playerId);
+      }
     }
 
     try {
       await joinGame(code);
     } catch (err) {
       console.error('Auto-join failed:', err);
+      clearLiveSession();
       alert('Could not join room ' + code + '. Try Join Game manually.');
       return;
     }
 
-    // Strip ?room= so refresh doesn't force rejoin after leave
-    const cleanUrl = new URL(window.location.href);
-    cleanUrl.searchParams.delete('room');
-    window.history.replaceState({}, '', cleanUrl);
+    // Strip ?room= from the address bar (session storage now handles refresh)
+    if (codeFromUrl) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('room');
+      window.history.replaceState({}, '', cleanUrl);
+    }
   };
 
-  // If the page already loaded, run now; otherwise wait for load
   if (document.readyState === 'complete') {
     run();
   } else {
@@ -2928,6 +3031,7 @@ function renderLiveClueUI() {
   btn.style.display = myTurn ? 'inline-block' : 'none';
   btn.textContent = '🧶 Give Clue';
   if (typeof enforcePlayerBoardLock === 'function') enforcePlayerBoardLock();
+  if (typeof refreshHostTurnGrantButtons === 'function') refreshHostTurnGrantButtons();
 }
 
 /**
@@ -2999,6 +3103,173 @@ async function giveLiveClue() {
 
 window.giveLiveClue = giveLiveClue;
 window.renderLiveClueUI = renderLiveClueUI;
+
+
+// ---------- Host turn grant (▶️ / ⏸️ on roster group labels) ----------
+function getActiveTurnGrantTarget() {
+  const clue = window.liveClueState || {};
+  const chatState = (typeof window.LiveChat?.getState === 'function')
+    ? window.LiveChat.getState()
+    : null;
+  const hasClue =
+    clue.word != null &&
+    String(clue.word).trim() !== '' &&
+    clue.number != null &&
+    clue.number !== '';
+  const turnLocked = !!(chatState && chatState.turnLocked);
+
+  // Guessing in progress → active group is the team (RED/BLUE)
+  if (hasClue && !turnLocked && (clue.byTeam === 'red' || clue.byTeam === 'blue')) {
+    return { kind: 'team', team: clue.byTeam };
+  }
+  // Otherwise active group is the spymaster whose turn it is
+  if (clue.turnTeam === 'red' || clue.turnTeam === 'blue') {
+    return { kind: 'spymaster', team: clue.turnTeam };
+  }
+  return null;
+}
+
+function refreshHostTurnGrantButtons() {
+  if (!liveIsHost) return;
+  const active = getActiveTurnGrantTarget();
+  document.querySelectorAll('.host-turn-grant-btn').forEach(btn => {
+    const kind = btn.dataset.grantKind;
+    const team = btn.dataset.grantTeam;
+    const isActive = !!(active && active.kind === kind && active.team === team);
+    btn.textContent = isActive ? '⏸️' : '▶️';
+    btn.disabled = isActive;
+    btn.style.cursor = isActive ? 'default' : 'pointer';
+    btn.title = isActive
+      ? 'This group currently has the turn'
+      : (kind === 'spymaster'
+          ? 'Grant clue turn to this spymaster'
+          : 'Give a clue and start this team’s guessing turn');
+  });
+}
+
+function attachHostTurnGrantButton(headingEl, kind, team) {
+  if (!headingEl) return;
+  const active = getActiveTurnGrantTarget();
+  const isActive = !!(active && active.kind === kind && active.team === team);
+
+  headingEl.style.display = 'flex';
+  headingEl.style.alignItems = 'center';
+  headingEl.style.justifyContent = 'space-between';
+  headingEl.style.gap = '6px';
+
+  const label = document.createElement('span');
+  label.textContent = headingEl.textContent;
+  headingEl.textContent = '';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'host-turn-grant-btn';
+  btn.dataset.grantKind = kind;
+  btn.dataset.grantTeam = team;
+  btn.textContent = isActive ? '⏸️' : '▶️';
+  btn.disabled = isActive;
+  btn.title = isActive
+    ? 'This group currently has the turn'
+    : (kind === 'spymaster'
+        ? 'Grant clue turn to this spymaster'
+        : 'Give a clue and start this team’s guessing turn');
+  btn.style.cssText =
+    'flex:0 0 auto; margin:0; padding:0 2px; border:none; background:transparent; ' +
+    'cursor:' + (isActive ? 'default' : 'pointer') + '; font-size:14px; line-height:1;';
+
+  if (!isActive) {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hostGrantTurn(kind, team);
+    });
+  }
+
+  headingEl.append(label, btn);
+}
+
+/**
+ * Host grants turnship:
+ * - kind 'spymaster': end guessing, clear clue, set turnTeam → Give Clue reappears
+ * - kind 'team': host enters clue+number as that team's spymaster → guessing turn
+ */
+async function hostGrantTurn(kind, team) {
+  if (!liveIsHost || !liveRoomId) return;
+  if (team !== 'red' && team !== 'blue') return;
+
+  if (kind === 'spymaster') {
+    if (typeof window.LiveChat?.endGuessTurn === 'function') {
+      await window.LiveChat.endGuessTurn();
+    }
+    const nextState = {
+      word: null,
+      number: null,
+      byTeam: null,
+      turnTeam: team
+    };
+    window.liveClueState = nextState;
+    await publishLiveClueState(nextState);
+    if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
+    if (typeof renderPlayersPanel === 'function') {
+      renderPlayersPanel(window.lastKnownPlayers || {});
+    }
+    return;
+  }
+
+  if (kind === 'team') {
+    const wordRaw = await uiPrompt(
+      'What is the clue for ' + team.toUpperCase() + '?',
+      '',
+      { title: 'Host: Give Clue (' + team.toUpperCase() + ')', okLabel: 'Next' }
+    );
+    if (wordRaw == null) return;
+    const word = String(wordRaw).trim();
+    if (!word) {
+      await uiAlert('Clue cannot be empty.');
+      return;
+    }
+
+    const maxN = remainingCardsForTeam(team);
+    let number = null;
+    while (number === null) {
+      const nRaw = await uiPrompt(
+        `How many cards does this clue apply to? (0–${maxN})`,
+        '',
+        { title: 'Clue number', okLabel: 'Submit' }
+      );
+      if (nRaw == null) return;
+      const n = Number(String(nRaw).trim());
+      if (!Number.isInteger(n) || n < 0 || n > maxN) {
+        await uiAlert(`Enter a whole number from 0 to ${maxN}.`);
+        continue;
+      }
+      number = n;
+    }
+
+    const nextTeam = team === 'red' ? 'blue' : 'red';
+    const nextState = {
+      word,
+      number,
+      byTeam: team,
+      turnTeam: nextTeam
+    };
+    window.liveClueState = nextState;
+    if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
+    await publishLiveClueState(nextState);
+
+    if (typeof window.LiveChat?.clearAllReactions === 'function') {
+      await window.LiveChat.clearAllReactions();
+    }
+    if (typeof window.LiveChat?.startGuessRound === 'function') {
+      await window.LiveChat.startGuessRound(number);
+    }
+    if (typeof renderPlayersPanel === 'function') {
+      renderPlayersPanel(window.lastKnownPlayers || {});
+    }
+  }
+}
+
+window.hostGrantTurn = hostGrantTurn;
 	
 async function publishLivePatch(patch) {
   if (!liveRoomId) return false;
@@ -3401,18 +3672,6 @@ function renderPlayersPanel(players = {}) {
     turnOrderLbl.appendChild(turnOrderSel);
     advBody.appendChild(turnOrderLbl);
 
-    // Force Pass (host)
-    const forcePassBtn = document.createElement('button');
-    forcePassBtn.type = 'button';
-    forcePassBtn.textContent = 'Force Pass';
-    forcePassBtn.title = 'End the current guessing turn immediately';
-    forcePassBtn.addEventListener('click', () => {
-      if (typeof window.LiveChat?.forcePass === 'function') {
-        window.LiveChat.forcePass();
-      }
-    });
-    advBody.appendChild(forcePassBtn);
-
     // Ban words
     const banBtn = document.createElement('button');
     banBtn.type = 'button';
@@ -3575,6 +3834,10 @@ function renderPlayersPanel(players = {}) {
     const heading = document.createElement('h4');
     heading.textContent =
       team.charAt(0).toUpperCase() + team.slice(1);
+    // ▶️ / ⏸️ — grant guessing turn to this team
+    if (typeof attachHostTurnGrantButton === 'function') {
+      attachHostTurnGrantButton(heading, 'team', team);
+    }
 
     const list = document.createElement('div');
     list.className = 'host-roster-list';
@@ -3604,6 +3867,10 @@ function renderPlayersPanel(players = {}) {
     h.textContent = (team === 'red' ? 'Red' : 'Blue') + ' Spymaster';
     h.style.margin = '0 0 4px';
     h.style.fontSize = '12px';
+    // ▶️ / ⏸️ — grant clue turn to this spymaster
+    if (typeof attachHostTurnGrantButton === 'function') {
+      attachHostTurnGrantButton(h, 'spymaster', team);
+    }
     const list = document.createElement('div');
     list.className = 'host-roster-list host-spy-list';
     list.dataset.dropRole = 'spymaster';
@@ -4111,18 +4378,21 @@ async function setPlayerRole(playerId, team, role) {
   let settings = { ...(room.settings || liveRoomSettings || {}) };
   let needClueReset = false;
 
-  // When a spymaster is removed, randomize the board (existing behaviour)
-  // and also reset the turn so the remaining spymaster(s) get a clean start.
+  // When a spymaster is removed, ask host whether to reset the board.
+  // Clue/turn still resets so remaining spymasters get a clean start.
   if (
     previous.role === 'spymaster' &&
     players[playerId].role !== 'spymaster'
   ) {
-    if (typeof randomizeBoard === 'function') {
+    const shouldResetBoard = await uiConfirm(
+      'A spymaster lost their role.\n\nReset the game board (new random layout)?',
+      'Reset board?'
+    );
+    if (shouldResetBoard && typeof randomizeBoard === 'function') {
       randomizeBoard();
       board = getLiveBoardSnapshot();
     }
 
-    // Always reset the clue/turn when a spymaster leaves
     const clueState = resetLiveClueTurn(window.lastRedHasMore);
     settings = { ...settings, clue: clueState };
     needClueReset = true;
@@ -5554,10 +5824,8 @@ async function persist() {
       await endGuessTurn();
     }
   }
-  async function forcePass() {
-    if (!window.liveIsHost) return;
-    await endGuessTurn();
-  }
+
+
 
   /**
    * Manual / spymaster reveal. Always counts as one guess on a correct color.
@@ -5699,7 +5967,7 @@ async function persist() {
 	setGuessesRemaining,
     startGuessRound,
     votePass,
-    forcePass,
+    endGuessTurn,
 
     attachChannelHandlers() {
       if (!window.liveChannel || window.liveChannel.__chatAttached) return;
