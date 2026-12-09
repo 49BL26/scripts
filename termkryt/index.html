@@ -5490,25 +5490,34 @@ async function persist() {
   }
 
   // ---------- reactions (one per player; click toggles) ----------
-  function canVoteNow() {
+function canVoteNow() {
     const clue = window.liveClueState;
     if (!window.liveRoomId) return false;
     if (!clue || !clue.word || !clue.byTeam) return false;
 
-    // Lock only blocks if it belongs to THIS round.
+    // Lock only blocks if it belongs to THIS round
     const roundKey = clue.byTeam + '|' + clue.word + '|' + clue.number;
     if (state.turnLocked && state.lastRoundKey === roundKey) return false;
 
-    // Exhausted guesses also block (0 means over; null/99 means open).
+    // Exhausted guesses block (0 = over; null / 99 = open)
     if (typeof state.guessesRemaining === 'number' &&
-        state.guessesRemaining <= 0) return false;
+        state.guessesRemaining <= 0) {
+      return false;
+    }
 
     const me = (window.lastKnownPlayers || {})[window.livePlayerId] || {};
     const myTeam = window.liveTeam || me.team;
     const myRole = window.liveRole || me.role;
 
-    if (myTeam === clue.byTeam && myRole !== 'bystander') return true;
+    // Host can always vote during an open guess turn (host-as-player)
     if (window.liveIsHost) return true;
+
+    // Guessing-team operatives only (not bystanders / spectators)
+    if (myTeam === clue.byTeam &&
+        myRole !== 'bystander' &&
+        myRole !== 'spectator') {
+      return true;
+    }
 
     return false;
   }
@@ -5924,35 +5933,15 @@ async function persist() {
   }
 
   // ---------- public API ----------
-  window.LiveChat = {
-    applyFromRoomSettings(settings) {
-      if (!settings || !settings.chat) {
-        // No saved chat settings yet: keep default allowChat true and show panel.
-        if (state.allowChat !== false) state.allowChat = true;
-        renderVisibility();
-        return;
-      }
-      const c = settings.chat;
-      // Default ON if host has never set the flag.
-      state.allowChat = c.allowChat !== false;
-      state.mutedPlayers = Object.assign(Object.create(null), c.mutedPlayers || {});
-      state.mutedTeams = Object.assign(Object.create(null), c.mutedTeams || {});
-      if (Array.isArray(c.messages)) state.messages = pruneMessages(c.messages);
-      if (c.reactions && typeof c.reactions === 'object') state.reactions = c.reactions;
-      if (c.playerReactionCell && typeof c.playerReactionCell === 'object') {
-        state.playerReactionCell = c.playerReactionCell;
-      }
-      state.autoFlipEnabled = !!c.autoFlipEnabled;
-      const pct = Number(c.autoFlipPercent);
-      state.autoFlipPercent = Number.isFinite(pct) ? Math.min(100, Math.max(1, pct)) : 100;
-      state.turnOrderMode = c.turnOrderMode === 'strict' ? 'strict' : 'loose';
-      state.guessesRemaining =
+state.guessesRemaining =
         (typeof c.guessesRemaining === 'number') ? c.guessesRemaining : state.guessesRemaining;
       state.passedPlayers = Object.assign(Object.create(null), c.passedPlayers || {});
       state.turnLocked = !!c.turnLocked;
+      // Restore round identity from persisted chat when present
+      if (c.lastRoundKey != null) state.lastRoundKey = c.lastRoundKey;
 
       // A live clue always wins over a stale saved lock.
-      // Identify the round by clue word+team; a new round clears the lock.
+      // New clue (new roundKey) → unlock and reset guesses for EVERY client.
       const liveClue = window.liveClueState || {};
       const roundKey = (liveClue.word && liveClue.byTeam)
         ? (liveClue.byTeam + '|' + liveClue.word + '|' + liveClue.number)
@@ -5961,11 +5950,10 @@ async function persist() {
         if (state.lastRoundKey !== roundKey) {
           state.lastRoundKey = roundKey;
           state.turnLocked = false;
-          if (typeof state.guessesRemaining !== 'number' ||
-              state.guessesRemaining <= 0) {
-            const n = Number(liveClue.number);
-            state.guessesRemaining = (!Number.isFinite(n) || n === 0) ? 99 : (n + 1);
-          }
+          state.passedPlayers = Object.create(null);
+          state.guessConsumedCells = Object.create(null);
+          const n = Number(liveClue.number);
+          state.guessesRemaining = (!Number.isFinite(n) || n === 0) ? 99 : (n + 1);
         }
       } else {
         state.lastRoundKey = null;
@@ -6075,13 +6063,13 @@ async function persist() {
     // Capture-phase: voting clicks (incl. host-as-player) never fall through to Player modal
     const boardEl = document.getElementById('board');
     if (boardEl && !boardEl.__liveChatReactBound) {
-      boardEl.addEventListener('click', (e) => {
+		boardEl.addEventListener('click', (e) => {
         if (!window.liveRoomId) return;
 
         const cell = e.target.closest('.cell');
         if (!cell || !boardEl.contains(cell)) return;
 
-        // Guessing-team players (host included) vote here
+        // Active guess turn → vote (host included). Never open color modal.
         if (canVoteNow()) {
           e.preventDefault();
           e.stopPropagation();
@@ -6103,10 +6091,10 @@ async function persist() {
           return;
         }
 
-        // Spymaster / host (not currently voting): let click reach handleCellClick
+        // Spymaster / host outside a vote turn: allow reveal / color modal
         if (window.liveRole === 'spymaster' || window.liveIsHost) return;
 
-        // Everyone else: swallow click (no color modal)
+        // Everyone else: swallow (no color modal)
         e.preventDefault();
         e.stopPropagation();
       }, true);
@@ -8116,14 +8104,17 @@ function initBoard(cellsData) {
         textSpan.style.transform = `rotate(${currentRotation}deg)`;
 
         cell.appendChild(textSpan);
-		
+
 cell.addEventListener('click', (e) => {
   if (window.liveRoomId) {
     const canVote = !!(window.LiveChat &&
       typeof window.LiveChat.canVoteNow === 'function' &&
       window.LiveChat.canVoteNow());
-    // Host-as-player who can vote OR any non-spy non-host → vote path (not color modal)
-    if (canVote || (window.liveRole !== 'spymaster' && !window.liveIsHost)) {
+
+    if (canVote) {
+      e.preventDefault();
+      e.stopPropagation();
+
       const idx = Number(cell.dataset.index);
       const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
       const inChatView = document.body.classList.contains('chat-view-mode');
@@ -8135,19 +8126,18 @@ cell.addEventListener('click', (e) => {
           input.value = cur ? (cur + ' ' + word) : word;
           input.focus();
         }
-        e.preventDefault();
-        e.stopPropagation();
         return;
       }
 
-      if (window.LiveChat && typeof window.LiveChat.toggleReaction === 'function') {
-        if (!canVote) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        if (Number.isFinite(idx)) window.LiveChat.toggleReaction(idx);
+      if (Number.isFinite(idx) &&
+          typeof window.LiveChat.toggleReaction === 'function') {
+        window.LiveChat.toggleReaction(idx);
       }
+      return;
+    }
+
+    // Live non-spymaster non-host: never open Player color modal
+    if (window.liveRole !== 'spymaster' && !window.liveIsHost) {
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -8155,7 +8145,7 @@ cell.addEventListener('click', (e) => {
   }
   handleCellClick(cell);
 });
-		
+
         board.appendChild(cell);
     });
     handleModeChange();
