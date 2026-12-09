@@ -5424,7 +5424,7 @@ function randomPlayerId() {
       turnOrderMode: state.turnOrderMode === 'strict' ? 'strict' : 'loose',
       guessesRemaining: state.guessesRemaining,
       passedPlayers: { ...state.passedPlayers },
-      turnLocked: !!state.turnLocked
+      turnLocked: !!state.turnLocked,
       lastRoundKey: state.lastRoundKey || null
     };
   }
