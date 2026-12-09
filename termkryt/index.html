@@ -5266,6 +5266,7 @@ function randomPlayerId() {
   window.joinGame = joinGame;
   window.pushLiveBoard = pushLiveBoard;
   window.publishLivePatch = publishLivePatch;
+  window.sb = sb;
 
   Object.defineProperty(window, 'liveRoomId', { get() { return liveRoomId; }, configurable: true });
   Object.defineProperty(window, 'livePlayerId', { get() { return livePlayerId; }, configurable: true });
@@ -5436,13 +5437,18 @@ async function persist() {
         .eq('id', window.liveRoomId)
         .single();
       if (room?.settings) base = room.settings;
-    } catch (_) { /* fall back to local */ }
+    } catch (err) {
+      console.error('persist(): could not read room settings, using local copy', err);
+    }
+
+    const liveClue = window.liveClueState;
+    const hasLiveClue = !!(liveClue && liveClue.word && liveClue.byTeam);
 
     const settings = {
       ...base,
       chat: snapshot(),
-      // explicitly preserve clue if present
-      clue: base.clue ?? window.liveClueState ?? null
+      // A live in-memory clue always wins over a possibly stale base
+      clue: hasLiveClue ? liveClue : (base.clue ?? liveClue ?? null)
     };
     await window.publishLivePatch({ settings });
   }
