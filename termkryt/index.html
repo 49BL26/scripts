@@ -2388,9 +2388,15 @@ if (!isNewGuest) {
   if (redCount !== blueCount) {
     // Prefer fixing imbalance first
     const assignedTeam = redCount < blueCount ? 'red' : 'blue';
-    const assignedRole = hasTeamSpymaster(players, assignedTeam, livePlayerId)
-      ? 'player'
-      : 'spymaster';
+    // Count how many non-bystanders are already seated on that team.
+    // Only hand out spymaster once the team has at least one guesser.
+    const seated = Object.values(players).filter(
+      p => p && p.team === assignedTeam && p.role === 'player'
+    ).length;
+    const assignedRole =
+      (!hasTeamSpymaster(players, assignedTeam, livePlayerId) && seated >= 1)
+        ? 'spymaster'
+        : 'player';
 
     players[livePlayerId] = normalizePlayerState(
       { name, charIcon: assignCharIcon(name), isHost: false },
@@ -2412,9 +2418,7 @@ if (!isNewGuest) {
     // Waiting bystander → player on their reserved team
     players[waitingId] = normalizePlayerState(waitingPlayer, {
       team: waitingTeam,
-      role: hasTeamSpymaster(players, waitingTeam, waitingId)
-        ? 'player'
-        : 'spymaster',
+      role: 'player',
       previousTeam: waitingTeam,
       waitingForPair: false,
       allowRoleChoice: false
@@ -2425,9 +2429,7 @@ if (!isNewGuest) {
       { name, charIcon: assignCharIcon(name), isHost: false },
       {
         team: newTeam,
-        role: hasTeamSpymaster(players, newTeam, livePlayerId)
-          ? 'player'
-          : 'spymaster',
+        role: 'player',
         previousTeam: newTeam,
         waitingForPair: false,
         allowRoleChoice: false
@@ -5491,14 +5493,20 @@ async function persist() {
     if (!window.liveRoomId || state.turnLocked) return false;
     if (!clue || !clue.word || !clue.byTeam) return false;
 
-    // Normal case: a player on the guessing team
-    if (window.liveRole === 'player' && window.liveTeam === clue.byTeam) return true;
+    const me = (window.lastKnownPlayers || {})[window.livePlayerId] || {};
+    const myTeam = window.liveTeam || me.team;
+    const myRole = window.liveRole || me.role;
 
-    // Host acting as a guesser during an open guess round
-    if (window.liveIsHost && window.liveRole !== 'spymaster') return true;
+    // Anyone on the guessing team who is not a bystander may vote.
+    // (Covers 'player' and the opposing-side spymaster-less small games.)
+    if (myTeam === clue.byTeam && myRole !== 'bystander') return true;
+
+    // Host may always vote during an open guess round.
+    if (window.liveIsHost) return true;
 
     return false;
   }
+
 
   function countTeamPlayers(team) {
     const players = window.lastKnownPlayers || {};
