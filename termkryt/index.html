@@ -5310,6 +5310,7 @@ function randomPlayerId() {
       guessesRemaining: null,
       passedPlayers: Object.create(null),
       turnLocked: false,
+      lastRoundKey: null,
       guessConsumedCells: Object.create(null)
     };
   }
@@ -5424,6 +5425,7 @@ function randomPlayerId() {
       guessesRemaining: state.guessesRemaining,
       passedPlayers: { ...state.passedPlayers },
       turnLocked: !!state.turnLocked
+      lastRoundKey: state.lastRoundKey || null
     };
   }
 
@@ -5490,22 +5492,27 @@ async function persist() {
   // ---------- reactions (one per player; click toggles) ----------
   function canVoteNow() {
     const clue = window.liveClueState;
-    if (!window.liveRoomId || state.turnLocked) return false;
+    if (!window.liveRoomId) return false;
     if (!clue || !clue.word || !clue.byTeam) return false;
+
+    // Lock only blocks if it belongs to THIS round.
+    const roundKey = clue.byTeam + '|' + clue.word + '|' + clue.number;
+    if (state.turnLocked && state.lastRoundKey === roundKey) return false;
+
+    // Exhausted guesses also block (0 means over; null/99 means open).
+    if (typeof state.guessesRemaining === 'number' &&
+        state.guessesRemaining <= 0) return false;
 
     const me = (window.lastKnownPlayers || {})[window.livePlayerId] || {};
     const myTeam = window.liveTeam || me.team;
     const myRole = window.liveRole || me.role;
 
-    // Anyone on the guessing team who is not a bystander may vote.
-    // (Covers 'player' and the opposing-side spymaster-less small games.)
     if (myTeam === clue.byTeam && myRole !== 'bystander') return true;
-
-    // Host may always vote during an open guess round.
     if (window.liveIsHost) return true;
 
     return false;
   }
+
 
 
   function countTeamPlayers(team) {
@@ -5735,6 +5742,10 @@ async function persist() {
     state.passedPlayers = Object.create(null);
     state.turnLocked = false;
     state.guessConsumedCells = Object.create(null);
+    const c = window.liveClueState || {};
+    state.lastRoundKey = (c.word && c.byTeam)
+      ? (c.byTeam + '|' + c.word + '|' + c.number)
+      : null;
     await persist();
     if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
   }
@@ -5939,6 +5950,26 @@ async function persist() {
         (typeof c.guessesRemaining === 'number') ? c.guessesRemaining : state.guessesRemaining;
       state.passedPlayers = Object.assign(Object.create(null), c.passedPlayers || {});
       state.turnLocked = !!c.turnLocked;
+
+      // A live clue always wins over a stale saved lock.
+      // Identify the round by clue word+team; a new round clears the lock.
+      const liveClue = window.liveClueState || {};
+      const roundKey = (liveClue.word && liveClue.byTeam)
+        ? (liveClue.byTeam + '|' + liveClue.word + '|' + liveClue.number)
+        : null;
+      if (roundKey) {
+        if (state.lastRoundKey !== roundKey) {
+          state.lastRoundKey = roundKey;
+          state.turnLocked = false;
+          if (typeof state.guessesRemaining !== 'number' ||
+              state.guessesRemaining <= 0) {
+            const n = Number(liveClue.number);
+            state.guessesRemaining = (!Number.isFinite(n) || n === 0) ? 99 : (n + 1);
+          }
+        }
+      } else {
+        state.lastRoundKey = null;
+      }
       renderVisibility();
       renderMessages();
       renderReactions();
