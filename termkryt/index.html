@@ -2764,7 +2764,7 @@ function showRoomCode(code) {
 }
 	
 function canPublishLiveBoard() {
-  return !!liveRoomId && liveRole === 'spymaster';
+  return !!liveRoomId && (liveRole === 'spymaster' || !!liveIsHost);
 }
 
 // ---------- Live clue / turn ----------
@@ -5671,12 +5671,15 @@ async function persist() {
     if (state.autoFlipEnabled && !isRemoving) {
       const need = votesNeeded();
       if (voteCountOnCell(idx) >= need) {
-        await broadcast('auto-flip-request', { cellIndex: idx });
+        await broadcast('auto-flip-request', {
+          cellIndex: idx,
+          reactions: state.reactions,
+          playerReactionCell: state.playerReactionCell
+        });
         if (window.liveIsHost) {
           await performAutoFlip(idx);
         }
       }
-    }
   }
 
   function setAutoFlipEnabled(on) {
@@ -5991,10 +5994,15 @@ async function persist() {
         const idx = Number(payload?.cellIndex);
         if (!Number.isFinite(idx)) return;
         if (!state.autoFlipEnabled) return;
-        const need = votesNeeded();
-        if (voteCountOnCell(idx) >= need) {
-          await performAutoFlip(idx);
+        // Apply voter's snapshot first (avoids race with chat-reaction)
+        if (payload.reactions && typeof payload.reactions === 'object') {
+          state.reactions = payload.reactions;
         }
+        if (payload.playerReactionCell && typeof payload.playerReactionCell === 'object') {
+          state.playerReactionCell = payload.playerReactionCell;
+        }
+        // Voter already confirmed threshold — flip; don't re-check a stale count
+        await performAutoFlip(idx);
       });
       window.liveChannel.__chatAttached = true;
     }
@@ -6017,37 +6025,43 @@ async function persist() {
       }
     });
 
-    // Capture-phase: live non-spymaster clicks never fall through to Player modal
+    // Capture-phase: voting clicks (incl. host-as-player) never fall through to Player modal
     const boardEl = document.getElementById('board');
     if (boardEl && !boardEl.__liveChatReactBound) {
       boardEl.addEventListener('click', (e) => {
         if (!window.liveRoomId) return;
-        if (window.liveRole === 'spymaster' || window.liveIsHost) return;
 
         const cell = e.target.closest('.cell');
         if (!cell || !boardEl.contains(cell)) return;
 
-        e.preventDefault();
-        e.stopPropagation();
+        // Guessing-team players (host included) vote here
+        if (canVoteNow()) {
+          e.preventDefault();
+          e.stopPropagation();
 
-        const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
-        const inChatView = document.body.classList.contains('chat-view-mode');
-
-        if (inChatView) {
-          const input = document.getElementById('live-chat-input');
-          if (input && word) {
-            const cur = input.value.trim();
-            input.value = cur ? (cur + ' ' + word) : word;
-            input.focus();
+          const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
+          const inChatView = document.body.classList.contains('chat-view-mode');
+          if (inChatView) {
+            const input = document.getElementById('live-chat-input');
+            if (input && word) {
+              const cur = input.value.trim();
+              input.value = cur ? (cur + ' ' + word) : word;
+              input.focus();
+            }
+            return;
           }
+
+          const idx = Number(cell.dataset.index);
+          if (Number.isFinite(idx)) toggleReaction(idx);
           return;
         }
 
-        // Only guessing-team players vote; others ignore the click
-        if (!canVoteNow()) return;
+        // Spymaster / host (not currently voting): let click reach handleCellClick
+        if (window.liveRole === 'spymaster' || window.liveIsHost) return;
 
-        const idx = Number(cell.dataset.index);
-        if (Number.isFinite(idx)) toggleReaction(idx);
+        // Everyone else: swallow click (no color modal)
+        e.preventDefault();
+        e.stopPropagation();
       }, true);
       boardEl.__liveChatReactBound = true;
     }
@@ -8057,36 +8071,40 @@ function initBoard(cellsData) {
         cell.appendChild(textSpan);
 		
 cell.addEventListener('click', (e) => {
-  // Live non-spymaster: never open local Player-mode color modal
-  if (window.liveRoomId && window.liveRole !== 'spymaster' && !window.liveIsHost) {
-    const idx = Number(cell.dataset.index);
-    const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
-    const inChatView = document.body.classList.contains('chat-view-mode');
+  if (window.liveRoomId) {
+    const canVote = !!(window.LiveChat &&
+      typeof window.LiveChat.canVoteNow === 'function' &&
+      window.LiveChat.canVoteNow());
+    // Host-as-player who can vote OR any non-spy non-host → vote path (not color modal)
+    if (canVote || (window.liveRole !== 'spymaster' && !window.liveIsHost)) {
+      const idx = Number(cell.dataset.index);
+      const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
+      const inChatView = document.body.classList.contains('chat-view-mode');
 
-    if (inChatView) {
-      const input = document.getElementById('live-chat-input');
-      if (input && word) {
-        const cur = input.value.trim();
-        input.value = cur ? (cur + ' ' + word) : word;
-        input.focus();
+      if (inChatView) {
+        const input = document.getElementById('live-chat-input');
+        if (input && word) {
+          const cur = input.value.trim();
+          input.value = cur ? (cur + ' ' + word) : word;
+          input.focus();
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      if (window.LiveChat && typeof window.LiveChat.toggleReaction === 'function') {
+        if (!canVote) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (Number.isFinite(idx)) window.LiveChat.toggleReaction(idx);
       }
       e.preventDefault();
       e.stopPropagation();
       return;
     }
-
-    // Outside chat mode: only current guessing-team players may vote
-    if (window.LiveChat && typeof window.LiveChat.toggleReaction === 'function') {
-      if (typeof window.LiveChat.canVoteNow === 'function' && !window.LiveChat.canVoteNow()) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      if (Number.isFinite(idx)) window.LiveChat.toggleReaction(idx);
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    return;
   }
   handleCellClick(cell);
 });
