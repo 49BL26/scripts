@@ -8267,7 +8267,13 @@ async function handleCellClick(cell) {
         } else {
             toggleThink(cell);
         }
-        updateStats(); saveCurrentState();
+updateStats();
+
+if (typeof window.pushLiveBoard === 'function') {
+    await window.pushLiveBoard();
+} else {
+    await saveCurrentState();
+}
 
     } else if (mode === 'player') {
         const word = getText(cell) || 'this card';
