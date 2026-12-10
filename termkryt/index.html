@@ -2961,23 +2961,15 @@ function renderLiveClueUI() {
       left == null ? '' :
       left >= 99 ? ' (∞)' :
       (' (' + left + ')');
-    // Optional: show pass tally in banner text
-    const passed = (chatState && chatState.passedPlayers) || {};
-    const ids = Object.keys(window.lastKnownPlayers || {}).filter(id => {
-      const p = window.lastKnownPlayers[id];
-      return p && p.team === clue.byTeam && p.role === 'player';
-    });
-    const passN = ids.filter(id => passed[id]).length;
-    const passPart = ids.length ? (' (' + passN + '/' + ids.length + ')') : '';
 
     banner.style.display = 'flex';
     banner.style.background = clue.byTeam === 'blue' ? '#0d47a1' : '#b71c1c';
     if (clueText) {
       clueText.textContent =
-        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart + passPart;
+        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
     } else {
       banner.textContent =
-        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart + passPart;
+        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
     }
 
     const showPass =
