@@ -8232,6 +8232,21 @@ document.addEventListener('keydown', e => {
 /* ============================================================
    INTERACTION
    ============================================================ */
+
+async function clearAllReactionsAndPublish() {
+    if (typeof window.LiveChat?.clearAllReactions === 'function') {
+        await window.LiveChat.clearAllReactions();
+    }
+
+    updateStats();
+
+    if (typeof window.pushLiveBoard === 'function') {
+        await window.pushLiveBoard();
+    } else {
+        saveCurrentState();
+    }
+}
+	
 async function handleCellClick(cell) {
     // Live non-spymaster players must not use local Player color modal
     if (window.liveRoomId && window.liveRole !== 'spymaster' && !window.liveIsHost) {
@@ -8262,19 +8277,20 @@ async function handleCellClick(cell) {
                 window.LiveChat.onCardRevealed(idx, color);
               }
             }
-			clearAllReactions()
-			updateStats(); saveCurrentState();
+if (typeof window.LiveChat?.clearAllReactions === 'function') {
+    await window.LiveChat.clearAllReactions();
+}
+updateStats();
+if (typeof window.pushLiveBoard === 'function') {
+    await window.pushLiveBoard();
+} else {
+    saveCurrentState();
+}
         } else {
             toggleThink(cell);
         }
 updateStats();
-
-if (typeof window.pushLiveBoard === 'function') {
-    await window.pushLiveBoard();
-} else {
-    await saveCurrentState();
-}
-
+clearAllReactionsAndPublish();
     } else if (mode === 'player') {
         const word = getText(cell) || 'this card';
         const choice = await showModal({
