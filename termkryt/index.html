@@ -2844,7 +2844,7 @@ function showRoomCode(code) {
 }
 	
 function canPublishLiveBoard() {
-  return !!liveRoomId && liveRole === 'spymaster';
+  return !!liveRoomId && (liveIsHost || liveRole === 'spymaster');
 }
 
 // ---------- Live clue / turn ----------
@@ -4380,26 +4380,6 @@ function renderPlayersPanel(players = {}) {
   content.className = 'host-panel-content';
   el.appendChild(content);
 
-  const summaryOptions = document.createElement('div');
-  summaryOptions.className = 'host-auto-options';
-
-  const newGameButton = document.createElement('button');
-  newGameButton.type = 'button';
-  newGameButton.textContent = 'New Game';
-  newGameButton.addEventListener('click', async () => {
-    newGameButton.disabled = true;
-    try {
-      await startNewLiveGame();
-    } catch (error) {
-      console.error('Could not start a new game:', error);
-      await uiAlert('Could not start a new game. Check the room connection.');
-    } finally {
-      newGameButton.disabled = false;
-    }
-  });
-  summaryOptions.appendChild(newGameButton);
-  content.appendChild(summaryOptions);
-
 /*  // AUTOMATIC ASSIGNMENT OPTIONS
   const autoOptions = document.createElement('div');
   autoOptions.className = 'host-auto-options';
@@ -4659,6 +4639,24 @@ function renderPlayersPanel(players = {}) {
     lbl.append(cb, document.createTextNode(` Mute whole ${team} team`));
     chatOpts.appendChild(lbl);
   });
+
+  const newGameButton = document.createElement('button');
+  newGameButton.type = 'button';
+  newGameButton.textContent = 'New Game';
+  newGameButton.style.display = 'block';
+  newGameButton.style.marginTop = '8px';
+  newGameButton.addEventListener('click', async () => {
+    newGameButton.disabled = true;
+    try {
+      await startNewLiveGame();
+    } catch (error) {
+      console.error('Could not start a new game:', error);
+      await uiAlert('Could not start a new game. Check the room connection.');
+    } finally {
+      newGameButton.disabled = false;
+    }
+  });
+  chatOpts.appendChild(newGameButton);
   content.appendChild(chatOpts);
 
 // TEAM COLUMNS — always Red left, Blue right (matches spymaster row)
