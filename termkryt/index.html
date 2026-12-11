@@ -1978,6 +1978,13 @@ async function endLiveGameAsHost() {
 window.endLiveGameAsHost = endLiveGameAsHost;
 
 async function leaveLiveRoomLocal() {
+  const endingRoomId = liveRoomId;
+  const nameInput = document.getElementById('live-name-input');
+  const savedName = nameInput?.value.trim() ||
+    localStorage.getItem('termkryt-player-name') ||
+    '';
+  if (savedName) localStorage.setItem('termkryt-player-name', savedName);
+
   clearGameOverReview();
   if (typeof window.LiveChat?.reset === 'function') window.LiveChat.reset();
 
@@ -1988,6 +1995,23 @@ async function leaveLiveRoomLocal() {
   liveRole = null;
   liveTeam = null;
   liveIsHost = false;
+  liveRoomSettings = getAutoAssignmentSettings();
+  window.lastKnownPlayers = {};
+  lastAppliedLiveRoomState = null;
+  gameOverOverlayRoom = null;
+  gameOverOverlayDismissed = false;
+  if (localBoardRotation && typeof getBoardSnapshot === 'function') {
+    const snapshot = getBoardSnapshot();
+    const cells = snapshot.cellsData || snapshot.cells || [];
+    if (cells.length === 25) {
+      initBoard(rotateCellsArray(cells, -localBoardRotation));
+      lastBoardFingerprint = '';
+    }
+  }
+  localBoardRotation = 0;
+  updateLocalRotationButton();
+  sessionBannedWords.clear();
+  saveSessionBannedWords();
 
   if (liveChannel) {
     try { await sb.removeChannel(liveChannel); } catch (e) { /* ignore */ }
@@ -1997,6 +2021,9 @@ async function leaveLiveRoomLocal() {
   if (typeof stopLivePoll === 'function') stopLivePoll();
 
   liveRoomId = null;
+  if (endingRoomId) {
+    try { sessionStorage.removeItem('termkryt_live_' + endingRoomId); } catch (e) { /* ignore */ }
+  }
 
   livePlayerId = getOrCreatePlayerId('local');
 
@@ -2017,7 +2044,7 @@ async function leaveLiveRoomLocal() {
   const passBtn = document.getElementById('btn-pass-turn');
   if (passBtn) passBtn.style.display = 'none';
 
-  // Hide all online-only chrome (board stays as-is)
+  // Hide online-only chrome and clear gameplay-only marks from the local board.
   const chatPanel = document.getElementById('live-chat-panel');
   if (chatPanel) {
     chatPanel.style.display = 'none';
@@ -2051,6 +2078,11 @@ async function leaveLiveRoomLocal() {
   document.querySelectorAll('#board .cell-reactions').forEach(el => {
     el.replaceChildren();
   });
+  document.querySelectorAll('#board .cell').forEach(cell => {
+    cell.classList.remove('play-active', 'think');
+    delete cell.dataset.seq;
+  });
+  if (typeof saveCurrentState === 'function') saveCurrentState();
 
   showRoomCode(null);
   document.getElementById('btn-copy-room-link')?.style.setProperty('display', 'none');
@@ -2069,6 +2101,7 @@ async function leaveLiveRoomLocal() {
   });
 
   updateLiveAccessUI();
+  updateLiveNameButton();
   if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
   if (typeof uiSync === 'function') uiSync();
 }
@@ -2421,7 +2454,10 @@ async function joinGame(code) {
   liveRoomId = code;
   liveHasExitedRoom = false;
   liveIsHost = data.host_id === livePlayerId;
-  liveRoomSettings = (data.settings);
+  liveRoomSettings = {
+    ...(data.settings || {}),
+    ...getAutoAssignmentSettings(data.settings || {})
+  };
 
 const players = { ...(data.players || {}) };
 const name = makeUniqueLiveName(getLiveNameOrAlert(), players, livePlayerId);
@@ -2497,97 +2533,36 @@ if (!isNewGuest) {
     allowRoleChoice: true
   });
 } else if (liveRoomSettings.autoAssign) {
-  // ---------- AUTO ASSIGN ----------
-  // 1) If teams unequal → fill the smaller team
-  // 2) Else if a bystander is waiting → both join (waiting on reserved team, new on opposite)
-  // 3) Else → new joiner becomes waiting beige bystander
+  // Fill missing spymaster seats before assigning any guessers.
+  const missingSpymasterTeam = [firstGuestTeam, oppositeTeam(firstGuestTeam)]
+    .find(team => !hasTeamSpymaster(players, team, livePlayerId));
 
-  const teamOf = (p) => {
-    if (!p || isBystanderRole(p.role)) return null;
-    if (p.team === 'red' || p.team === 'blue') return p.team;
-    return null;
-  };
-
-  let redCount = 0;
-  let blueCount = 0;
-  for (const p of Object.values(players)) {
-    const t = teamOf(p);
-    if (t === 'red') redCount++;
-    else if (t === 'blue') blueCount++;
+  let assignedTeam;
+  let assignedRole;
+  if (missingSpymasterTeam) {
+    assignedTeam = missingSpymasterTeam;
+    assignedRole = 'spymaster';
+  } else {
+    const playerCounts = { red: 0, blue: 0 };
+    Object.values(players).forEach(player => {
+      if (player?.role === 'player' && (player.team === 'red' || player.team === 'blue')) {
+        playerCounts[player.team]++;
+      }
+    });
+    assignedTeam = playerCounts.red <= playerCounts.blue ? 'red' : 'blue';
+    assignedRole = 'player';
   }
 
-  // Only true waiting bystanders (odd one out)
-  const waitingEntry = Object.entries(players).find(
-    ([, p]) =>
-      p &&
-      isBystanderRole(p.role) &&
-      p.waitingForPair === true &&
-      (p.previousTeam === 'red' || p.previousTeam === 'blue')
-  );
-
-  if (redCount !== blueCount) {
-    // Prefer fixing imbalance first
-    const assignedTeam = redCount < blueCount ? 'red' : 'blue';
-    // Count how many non-bystanders are already seated on that team.
-    // Only hand out spymaster once the team has at least one guesser.
-    const seated = Object.values(players).filter(
-      p => p && p.team === assignedTeam && p.role === 'player'
-    ).length;
-    const assignedRole =
-      (!hasTeamSpymaster(players, assignedTeam, livePlayerId) && seated >= 1)
-        ? 'spymaster'
-        : 'player';
-
-    players[livePlayerId] = normalizePlayerState(
-      { name, charIcon: assignCharIcon(name), isHost: false },
-      {
-        team: assignedTeam,
-        role: assignedRole,
-        previousTeam: assignedTeam,
-        waitingForPair: false,
-        allowRoleChoice: false
-      }
-    );
-  } else if (waitingEntry) {
-    // Teams balanced AND someone is waiting → put both on teams
-    const [waitingId, waitingPlayer] = waitingEntry;
-    const waitingTeam =
-      waitingPlayer.previousTeam === 'blue' ? 'blue' : 'red';
-    const newTeam = oppositeTeam(waitingTeam);
-
-    // Waiting bystander → player on their reserved team
-    players[waitingId] = normalizePlayerState(waitingPlayer, {
-      team: waitingTeam,
-      role: 'player',
-      previousTeam: waitingTeam,
+  players[livePlayerId] = normalizePlayerState(
+    { name, charIcon: assignCharIcon(name), isHost: false },
+    {
+      team: assignedTeam,
+      role: assignedRole,
+      previousTeam: assignedTeam,
       waitingForPair: false,
       allowRoleChoice: false
-    });
-
-    // New joiner → opposite team
-    players[livePlayerId] = normalizePlayerState(
-      { name, charIcon: assignCharIcon(name), isHost: false },
-      {
-        team: newTeam,
-        role: 'player',
-        previousTeam: newTeam,
-        waitingForPair: false,
-        allowRoleChoice: false
-      }
-    );
-  } else {
-    // Balanced, no one waiting → odd one out sits as bystander
-    players[livePlayerId] = normalizePlayerState(
-      { name, charIcon: assignCharIcon(name), isHost: false },
-      {
-        team: 'beige',
-        role: 'bystander',
-        previousTeam: firstGuestTeam,
-        waitingForPair: true,
-        allowRoleChoice: false
-      }
-    );
-  }
+    }
+  );
 } else {
   // Fallback (autoAssign off and no manual choice)
   players[livePlayerId] = normalizePlayerState(
@@ -6101,7 +6076,16 @@ if (nameInput) {
 }
 
 async function saveLivePlayerName() {
-  if (!liveRoomId || !livePlayerId || !nameInput) return;
+  if (!nameInput) return;
+  const localName = sanitizeLiveName(nameInput.value);
+  if (localName) {
+    nameInput.value = localName;
+    localStorage.setItem('termkryt-player-name', localName);
+  }
+  if (!liveRoomId || !livePlayerId) {
+    updateLiveNameButton();
+    return;
+  }
 
   const { data: room, error: readError } = await sb
     .from('rooms')
@@ -6122,13 +6106,14 @@ async function saveLivePlayerName() {
   if (!name) return;
 
   nameInput.value = name;
+  localStorage.setItem('termkryt-player-name', name);
   if (existingPlayer.name === name) return;
 
-players[livePlayerId] = {
-  ...existingPlayer,
-  name,
-  charIcon: assignCharIcon(name)
-};
+  players[livePlayerId] = {
+    ...existingPlayer,
+    name,
+    charIcon: assignCharIcon(name)
+  };
 
   const { data: updatedRoom, error: writeError } = await sb
     .from('rooms')
@@ -8261,24 +8246,17 @@ window.updateLiveNameButton = function () {
 
   if (!input || !button) return;
 
-  const me = window.__termKrytLocalPlayer;
+  const player = (window.lastKnownPlayers || {})[window.livePlayerId] || null;
+  const name = input.value.trim() || player?.name || 'Name';
+  const icon = player?.charIcon || '';
+  button.textContent = icon ? `${icon} ${name}` : name;
+  button.classList.remove('name-red', 'name-blue', 'name-beige');
+  if (!window.liveRoomId || !player) return;
 
-  button.textContent = input.value || 'Name';
-
-  button.classList.remove(
-    'name-red', 'name-blue', 'name-beige'
-  );
-
-  if (me) {
-    const color = me.role === 'bystander'
-      ? 'beige'
-      : me.team;
-
-    button.classList.add(
-      `name-${color === 'blue' ? 'blue' :
-        color === 'beige' ? 'beige' : 'red'}`
-    );
-  }
+  const color = player.role === 'bystander' || player.team === 'beige'
+    ? 'beige'
+    : player.team === 'blue' ? 'blue' : 'red';
+  button.classList.add(`name-${color}`);
 };
 
 window.editLiveName = async function () {
@@ -8308,6 +8286,7 @@ window.editLiveName = async function () {
   }
 
   input.value = name;
+  localStorage.setItem('termkryt-player-name', name);
   updateLiveNameButton();
 
   // Keep the existing live-room name-saving and uniqueness checks.
