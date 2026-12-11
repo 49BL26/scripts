@@ -1231,6 +1231,7 @@ body.chat-view-mode .live-chat-messages {
 <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.min.js"></script>
 <script src="keycards.js"></script>
 <script src="wordpairs.js"></script>
 <script src="wordscanner.js"></script>
@@ -2831,6 +2832,10 @@ async function publishLiveClueState(clueState) {
   }
 
   const settings = mergeRoomSettings(room?.settings || {}, { clue: clueState });
+  settings.gameReview = appendReviewTurn(
+    room?.settings?.gameReview,
+    clueState
+  );
   liveRoomSettings = settings;   // keep local copy complete
 
   const { data, error } = await sb
@@ -2887,6 +2892,7 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
   const settings = mergeRoomSettings(room?.settings || liveRoomSettings || {}, {
     clue: clueState
   });
+  settings.gameReview = { rounds: [] };
   liveRoomSettings = settings;
 
   await publishLiveClueState(clueState);
@@ -3298,7 +3304,7 @@ async function writeLivePatch(patch) {
   if (isBoardPatch) {
     const { data: current, error: readError } = await sb
       .from('rooms')
-      .select('board, updated_at')
+      .select('board, updated_at, settings, players')
       .eq('id', liveRoomId)
       .single();
 
@@ -3327,9 +3333,26 @@ async function writeLivePatch(patch) {
       return false;
     }
 
+    const writePatch = { ...patch };
+    const mergedSettings = {
+      ...(current.settings || {}),
+      ...(patch.settings || {})
+    };
+    writePatch.settings = {
+      ...mergedSettings,
+      gameReview: appendReviewReveals(
+        mergedSettings.gameReview,
+        current.board,
+        patch.board,
+        current.players || {},
+        mergedSettings.chat?.reactions || {},
+        mergedSettings.clue
+      )
+    };
+
     let update = sb
       .from('rooms')
-      .update({ ...patch, updated_at: new Date().toISOString() })
+      .update({ ...writePatch, updated_at: new Date().toISOString() })
       .eq('id', liveRoomId);
 
     update = current.updated_at == null
@@ -3638,6 +3661,239 @@ function enterLiveMode({ isHost }) {
 
 document.getElementById('btn-give-clue')?.addEventListener('click', () => giveLiveClue());
 
+function cloneGameReview(review) {
+  return {
+    rounds: (review?.rounds || []).map(round => ({
+      ...round,
+      turns: (round.turns || []).map(turn => ({
+        ...turn,
+        guesses: [...(turn.guesses || [])]
+      }))
+    }))
+  };
+}
+
+function appendReviewTurn(review, clue) {
+  if (!clue?.word || !clue?.byTeam) return cloneGameReview(review);
+
+  const next = cloneGameReview(review);
+  const rounds = next.rounds;
+  const lastRound = rounds[rounds.length - 1];
+  const lastTurn = lastRound?.turns?.[lastRound.turns.length - 1];
+
+  if (lastTurn &&
+      lastTurn.team === clue.byTeam &&
+      lastTurn.clue === clue.word &&
+      Number(lastTurn.number) === Number(clue.number)) {
+    return next;
+  }
+
+  let round = lastRound;
+  if (!round || round.turns.some(turn => turn.team === clue.byTeam)) {
+    round = { roundNumber: (lastRound?.roundNumber || 0) + 1, turns: [] };
+    rounds.push(round);
+  }
+
+  round.turns.push({
+    team: clue.byTeam,
+    clue: clue.word,
+    number: clue.number,
+    guesses: []
+  });
+
+  return next;
+}
+
+function appendReviewReveals(review, oldBoard, newBoard, players, reactions, clue) {
+  if (!clue?.word || !clue?.byTeam) return cloneGameReview(review);
+
+  const next = appendReviewTurn(review, clue);
+  const oldCells = oldBoard?.cellsData || oldBoard?.cells || [];
+  const newCells = newBoard?.cellsData || newBoard?.cells || [];
+  const rounds = next.rounds;
+  const round = rounds[rounds.length - 1];
+  const turn = round?.turns?.[round.turns.length - 1];
+
+  if (!turn) return next;
+
+  newCells.forEach((cell, index) => {
+    if (!cell?.isPlayFlipped || oldCells[index]?.isPlayFlipped) return;
+
+    const votes = reactions?.[String(index)] || reactions?.[index] || {};
+    const voters = Object.entries(votes).map(([playerId, vote]) => {
+      const player = players?.[playerId] || {};
+      return {
+        name: vote?.name || player.name || 'Player',
+        emoji: vote?.emoji || player.charIcon || '👤'
+      };
+    });
+
+    turn.guesses.push({
+      word: cell.text || `Card ${index + 1}`,
+      revealedType: cell.colorClass || cell.color || 'white',
+      voters
+    });
+  });
+
+  return next;
+}
+
+async function downloadLiveAfterActionReview() {
+  if (!liveRoomId || !liveIsHost) return;
+
+  if (!window.htmlToImage?.toPng) {
+    alert('The PNG export library did not load. Check your connection and try again.');
+    return;
+  }
+
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('board, players, settings')
+    .eq('id', liveRoomId)
+    .single();
+
+  if (error || !room) {
+    console.error('Could not load the game review:', error);
+    alert('Could not load the game review from Supabase.');
+    return;
+  }
+
+  const cells = room.board?.cellsData || room.board?.cells || [];
+  if (cells.length !== 25) {
+    alert('The room does not have a complete 5×5 board to export.');
+    return;
+  }
+
+  const colors = {
+    red: ['#ef4444', '#ffffff'],
+    blue: ['#3b82f6', '#ffffff'],
+    white: ['#e5e7eb', '#1f2937'],
+    black: ['#18181b', '#ffffff']
+  };
+
+  const root = document.createElement('div');
+  Object.assign(root.style, {
+    position: 'fixed',
+    left: '-10000px',
+    top: '0',
+    width: '900px',
+    padding: '28px',
+    background: '#f8fafc',
+    color: '#0f172a',
+    font: '14px system-ui, sans-serif'
+  });
+
+  const title = document.createElement('h1');
+  title.textContent = `Game After-Action Review — Room ${liveRoomId}`;
+  title.style.margin = '0 0 18px';
+  root.appendChild(title);
+
+  const grid = document.createElement('div');
+  Object.assign(grid.style, {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(5, 1fr)',
+    gap: '8px',
+    marginBottom: '20px'
+  });
+
+  cells.forEach(card => {
+    const cell = document.createElement('div');
+    const theme = colors[card.colorClass || card.color] || colors.white;
+    cell.textContent = card.text || '';
+    Object.assign(cell.style, {
+      minHeight: '54px',
+      display: 'grid',
+      placeItems: 'center',
+      padding: '8px',
+      borderRadius: '6px',
+      background: theme[0],
+      color: theme[1],
+      fontWeight: '700',
+      textAlign: 'center'
+    });
+    grid.appendChild(cell);
+  });
+  root.appendChild(grid);
+
+  const rosterTitle = document.createElement('h2');
+  rosterTitle.textContent = 'Team Rosters';
+  root.appendChild(rosterTitle);
+
+  const players = Object.values(room.players || {});
+  ['red', 'blue'].forEach(team => {
+    const row = document.createElement('p');
+    const members = players
+      .filter(player => player.team === team)
+      .map(player =>
+        `${player.charIcon || '👤'} ${player.name || 'Player'} (${player.role || 'player'})`
+      );
+    row.textContent = `${team.toUpperCase()}: ${members.join(', ') || 'No players'}`;
+    root.appendChild(row);
+  });
+
+  const historyTitle = document.createElement('h2');
+  historyTitle.textContent = 'Clues and Guesses';
+  root.appendChild(historyTitle);
+
+  const history = room.settings?.gameReview?.rounds || [];
+  history.forEach(round => {
+    const heading = document.createElement('h3');
+    heading.textContent = `ROUND ${round.roundNumber}`;
+    root.appendChild(heading);
+
+    (round.turns || []).forEach(turn => {
+      const section = document.createElement('section');
+      Object.assign(section.style, {
+        marginBottom: '14px',
+        padding: '12px',
+        border: '1px solid #cbd5e1',
+        borderRadius: '8px',
+        background: '#ffffff'
+      });
+
+      const turnTitle = document.createElement('strong');
+      turnTitle.textContent =
+        `${turn.team.toUpperCase()} TURN — ${turn.clue} ${turn.number}`;
+      turnTitle.style.color = colors[turn.team]?.[0] || '#0f172a';
+      section.appendChild(turnTitle);
+
+      if (!turn.guesses?.length) {
+        const noGuesses = document.createElement('p');
+        noGuesses.textContent = 'No revealed guesses recorded.';
+        section.appendChild(noGuesses);
+      }
+
+      (turn.guesses || []).forEach(guess => {
+        const guessRow = document.createElement('p');
+        const voters = (guess.voters || [])
+          .map(voter => `${voter.emoji} ${voter.name}`)
+          .join(', ');
+        guessRow.textContent =
+          `${guess.word} — ${guess.revealedType}` +
+          (voters ? ` | Reactions: ${voters}` : ' | No reactions recorded');
+        section.appendChild(guessRow);
+      });
+
+      root.appendChild(section);
+    });
+  });
+
+  document.body.appendChild(root);
+  try {
+    await document.fonts.ready;
+    const image = await window.htmlToImage.toPng(root, { pixelRatio: 2 });
+    const link = document.createElement('a');
+    link.download = `codenames-review-${liveRoomId}.png`;
+    link.href = image;
+    link.click();
+  } catch (exportError) {
+    console.error('Could not create the game review PNG:', exportError);
+    alert('Could not create the PNG. See the browser console for details.');
+  } finally {
+    root.remove();
+  }
+}
+
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
 
@@ -3737,6 +3993,12 @@ function renderPlayersPanel(players = {}) {
   if (!hostAdvancedMinimized) {
     const advBody = document.createElement('div');
     advBody.className = 'host-advanced-body';
+
+    const reviewButton = document.createElement('button');
+    reviewButton.type = 'button';
+    reviewButton.textContent = 'Download After-Action Review PNG';
+    reviewButton.addEventListener('click', downloadLiveAfterActionReview);
+    advBody.appendChild(reviewButton);
 
     // Swap teams
     const swapButton = document.createElement('button');
