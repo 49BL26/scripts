@@ -3774,13 +3774,17 @@ async function downloadLiveAfterActionReview() {
   const root = document.createElement('div');
   Object.assign(root.style, {
     position: 'fixed',
-    left: '-10000px',
+    left: '0',
     top: '0',
+    zIndex: '-2147483647',
     width: '900px',
+    boxSizing: 'border-box',
     padding: '28px',
-    background: '#f8fafc',
+    backgroundColor: '#f8fafc',
     color: '#0f172a',
-    font: '14px system-ui, sans-serif'
+    fontFamily: 'system-ui, -apple-system, sans-serif',
+    fontSize: '14px',
+    pointerEvents: 'none'
   });
 
   const title = document.createElement('h1');
@@ -3879,20 +3883,40 @@ async function downloadLiveAfterActionReview() {
   });
 
   document.body.appendChild(root);
+
   try {
-    await document.fonts.ready;
-    const image = await window.htmlToImage.toPng(root, { pixelRatio: 2 });
+    if (document.fonts?.ready) await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    const width = root.scrollWidth;
+    const height = root.scrollHeight;
+
+    const image = await window.htmlToImage.toPng(root, {
+      pixelRatio: 2,
+      cacheBust: true,
+      backgroundColor: '#f8fafc',
+      width,
+      height,
+      style: {
+        left: '0',
+        top: '0',
+        transform: 'none'
+      }
+    });
+
     const link = document.createElement('a');
     link.download = `codenames-review-${liveRoomId}.png`;
     link.href = image;
+    link.style.display = 'none';
+    document.body.appendChild(link);
     link.click();
+    link.remove();
   } catch (exportError) {
     console.error('Could not create the game review PNG:', exportError);
-    alert('Could not create the PNG. See the browser console for details.');
+    alert(`Could not create the PNG: ${exportError.message || exportError}`);
   } finally {
     root.remove();
   }
-}
 
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
