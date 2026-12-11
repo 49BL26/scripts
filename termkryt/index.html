@@ -170,6 +170,8 @@
         border-radius:14px; background:#f8fafc; color:#172033;
         box-shadow:0 12px 34px rgba(0,0,0,.4);
     }
+    .game-over-review.winner-red { background:#b71c1c; color:#fff; }
+    .game-over-review.winner-blue { background:#0d47a1; color:#fff; }
     .game-over-heading {
         margin:0 0 18px; text-align:center; white-space:pre-line;
         font-size:clamp(24px, 5vw, 40px); line-height:1.2;
@@ -3043,7 +3045,7 @@ function showGameOverReview(state) {
   overlay.setAttribute('aria-labelledby', 'game-over-heading');
 
   const review = document.createElement('div');
-  review.className = 'game-over-review';
+  review.className = `game-over-review winner-${outcome.winner}`;
 
   const heading = document.createElement('h1');
   heading.id = 'game-over-heading';
@@ -3200,6 +3202,25 @@ function showGameOverReview(state) {
   });
   review.appendChild(closeButton);
 
+  if (liveIsHost) {
+    const newGameButton = document.createElement('button');
+    newGameButton.type = 'button';
+    newGameButton.className = 'game-over-close';
+    newGameButton.textContent = 'New game';
+    newGameButton.addEventListener('click', async () => {
+      newGameButton.disabled = true;
+      try {
+        await startNewLiveGame();
+      } catch (error) {
+        console.error('Could not start a new game:', error);
+        await uiAlert('Could not start a new game. Check the room connection.');
+      } finally {
+        newGameButton.disabled = false;
+      }
+    });
+    review.appendChild(newGameButton);
+  }
+
   overlay.appendChild(review);
   document.body.appendChild(overlay);
   gameOverOverlay = overlay;
@@ -3208,6 +3229,131 @@ function showGameOverReview(state) {
 function trueCellsColor(index) {
   const color = window.lastTrueBoardCells?.[index]?.colorClass || 'white';
   return ['red', 'blue', 'white', 'black'].includes(color) ? color : 'white';
+}
+
+async function startNewLiveGame() {
+  if (!liveIsHost || !liveRoomId) return false;
+
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('board, players, settings')
+    .eq('id', liveRoomId)
+    .single();
+  if (error || !room) {
+    console.error('Could not load the room to start a new game:', error);
+    await uiAlert('Could not start a new game. Check the room connection.');
+    return false;
+  }
+
+  const currentCells = room.board?.cellsData || room.board?.cells || [];
+  if (currentCells.length !== 25) {
+    await uiAlert('Could not start a new game because the current board is incomplete.');
+    return false;
+  }
+
+  banCurrentBoardWordsForSession({ silent: true });
+
+  const pairByWord = new Map();
+  WORD_PAIRS.forEach(([a, b]) => {
+    pairByWord.set(normWord(a), b);
+    pairByWord.set(normWord(b), a);
+  });
+  const oppositeWords = currentCells.map(cell =>
+    pairByWord.get(normWord(cell.text))
+  );
+  const canSwitchPairs = oppositeWords.every(
+    word => word && !sessionBannedWords.has(normWord(word))
+  );
+
+  let newBoard;
+  if (canSwitchPairs) {
+    const cells = currentCells.map((cell, index) => ({
+      ...cell,
+      text: oppositeWords[index],
+      isPlayFlipped: false,
+      isThink: false,
+      seq: 0
+    }));
+    newBoard = { ...room.board, cells, cellsData: cells };
+  } else {
+    if (!KEY_POOL.length) {
+      await uiAlert('Could not start a new game because no key cards are available.');
+      return false;
+    }
+    const words = randomWords(25);
+    if (words.length !== 25) {
+      await uiAlert('Not enough unbanned word pairs remain to create a full board.');
+      return false;
+    }
+
+    const currentKey = currentCells.map(cell => ({
+      red: 'r', blue: 'b', white: 'w', black: 'd'
+    })[cell.colorClass || cell.color] || 'w').join('');
+    const newLayouts = KEY_POOL.filter(layout => layout.g !== currentKey);
+    const layoutPool = newLayouts.length ? newLayouts : KEY_POOL;
+    const layout = layoutPool[Math.floor(Math.random() * layoutPool.length)];
+    const colorClass = { r: 'red', b: 'blue', w: 'white', d: 'black' };
+    const cells = layout.g.split('').map((color, index) => ({
+      text: words[index],
+      colorClass: colorClass[color] || 'white',
+      isPlayFlipped: false,
+      isThink: false,
+      seq: 0
+    }));
+    newBoard = {
+      ...room.board,
+      cells,
+      cellsData: cells,
+      redHasMore: layout.maj === 'r'
+    };
+  }
+
+  let redCount = 0;
+  let blueCount = 0;
+  const players = Object.fromEntries(
+    Object.entries(room.players || {}).map(([id, player]) => {
+      const team = player.team === 'red' || player.team === 'blue'
+        ? player.team
+        : player.previousTeam === 'red' || player.previousTeam === 'blue'
+          ? player.previousTeam
+          : redCount <= blueCount ? 'red' : 'blue';
+      if (team === 'red') redCount++;
+      else blueCount++;
+      return [id, normalizePlayerState(player, {
+        team,
+        role: 'player',
+        forceDisplay: false
+      })];
+    })
+  );
+
+  const totals = countBoardColorTotals(newBoard.cellsData);
+  const redHasMore = newBoard.redHasMore ?? totals.red >= totals.blue;
+  const turnTeam = redHasMore ? 'red' : 'blue';
+  const settings = {
+    ...(room.settings || {}),
+    clue: { word: null, number: null, byTeam: null, turnTeam },
+    gameReview: { rounds: [] },
+    chat: {
+      ...(room.settings?.chat || {}),
+      reactions: {},
+      reviewReactions: {},
+      playerReactionCell: {},
+      guessesRemaining: null,
+      passedPlayers: {},
+      turnLocked: false,
+      lastRoundKey: null
+    }
+  };
+
+  if (!await publishLivePatch({ board: newBoard, players, settings })) {
+    await uiAlert('Could not save the new game. The room may have changed; try again.');
+    return false;
+  }
+
+  window.LiveChat?.clearReviewReactions?.();
+  clearGameOverReview();
+  return true;
 }
 
 function renderLiveClueUI() {
@@ -3616,23 +3762,34 @@ async function writeLivePatch(patch) {
       ...(patch.settings || {})
     };
     const revealedIndices = newlyRevealedCellIndices(current.board, patch.board);
-    const reviewReactions = window.LiveChat?.getReviewReactions?.() || {};
+    const reviewReactions = {
+      ...(mergedSettings.chat?.reviewReactions || {}),
+      ...(window.LiveChat?.getReviewReactions?.() || {})
+    };
     for (const [index, votes] of Object.entries(mergedSettings.chat?.reactions || {})) {
       reviewReactions[index] = {
         ...votes,
         ...(reviewReactions[index] || {})
       };
     }
+    const gameReview = appendReviewReveals(
+      mergedSettings.gameReview,
+      current.board,
+      patch.board,
+      current.players || {},
+      reviewReactions,
+      mergedSettings.clue
+    );
+    revealedIndices.forEach(index => {
+      delete reviewReactions[String(index)];
+    });
     writePatch.settings = {
       ...mergedSettings,
-      gameReview: appendReviewReveals(
-        mergedSettings.gameReview,
-        current.board,
-        patch.board,
-        current.players || {},
-        reviewReactions,
-        mergedSettings.clue
-      )
+      chat: {
+        ...(mergedSettings.chat || {}),
+        reviewReactions
+      },
+      gameReview
     };
 
     let update = sb
@@ -5923,6 +6080,7 @@ function randomPlayerId() {
       mutedTeams: { ...state.mutedTeams },
       messages: pruneMessages(state.messages).slice(-40),
       reactions: state.reactions,
+      reviewReactions: state.reviewReactions,
       playerReactionCell: state.playerReactionCell,
       autoFlipEnabled: !!state.autoFlipEnabled,
       autoFlipPercent: Number(state.autoFlipPercent) || 100,
@@ -6400,9 +6558,11 @@ async function onCardRevealed(cellIndex, color, opts) {
   }
 
   /** Clear all tile votes (called when a new clue is given) */
-  async function clearAllReactions() {
+  async function clearAllReactions(opts = {}) {
     state.reactions = Object.create(null);
-    state.reviewReactions = Object.create(null);
+    if (!opts.preserveForReview) {
+      state.reviewReactions = Object.create(null);
+    }
     state.playerReactionCell = Object.create(null);
     renderReactions();
     await broadcast('chat-reaction', {
@@ -6481,6 +6641,9 @@ async function onCardRevealed(cellIndex, color, opts) {
       state.mutedTeams = Object.assign(Object.create(null), c.mutedTeams || {});
       if (Array.isArray(c.messages)) state.messages = pruneMessages(c.messages);
       if (c.reactions && typeof c.reactions === 'object') state.reactions = c.reactions;
+      if (c.reviewReactions && typeof c.reviewReactions === 'object') {
+        state.reviewReactions = c.reviewReactions;
+      }
       if (c.playerReactionCell && typeof c.playerReactionCell === 'object') {
         state.playerReactionCell = c.playerReactionCell;
       }
@@ -7940,7 +8103,7 @@ function formatBannedWordIndexRanges() {
   return parts.join(', ');
 }
 
-function banCurrentBoardWordsForSession() {
+function banCurrentBoardWordsForSession({ silent = false } = {}) {
   const onBoard = Array.from(document.querySelectorAll('#board .cell .cell-text'))
     .map(el => normWord(el.textContent))
     .filter(Boolean);
@@ -7952,11 +8115,13 @@ function banCurrentBoardWordsForSession() {
     }
   });
   saveSessionBannedWords();
-  alert(
-    'Banned ' + added + ' visible word(s) this board.\n' +
-    'Session banned words: ' + sessionBannedWords.size + '\n' +
-    'Pair index ranges touched: ' + formatBannedWordIndexRanges()
-  );
+  if (!silent) {
+    alert(
+      'Banned ' + added + ' visible word(s) this board.\n' +
+      'Session banned words: ' + sessionBannedWords.size + '\n' +
+      'Pair index ranges touched: ' + formatBannedWordIndexRanges()
+    );
+  }
 }
 
 function clearSessionBanlist() {
@@ -8802,14 +8967,17 @@ async function handleCellClick(cell) {
                 color = trueCells[idx].colorClass;
               }
               if (typeof window.LiveChat?.clearReactionsOnCell === 'function') {
-                window.LiveChat.clearReactionsOnCell(idx, { consumeGuess: false });
+                window.LiveChat.clearReactionsOnCell(idx, {
+                  consumeGuess: false,
+                  preserveForReview: true
+                });
               }
               if (typeof window.LiveChat?.onCardRevealed === 'function') {
                 window.LiveChat.onCardRevealed(idx, color);
               }
             }
 if (typeof window.LiveChat?.clearAllReactions === 'function') {
-    await window.LiveChat.clearAllReactions();
+    await window.LiveChat.clearAllReactions({ preserveForReview: true });
 }
 updateStats();
 if (typeof window.pushLiveBoard === 'function') {
