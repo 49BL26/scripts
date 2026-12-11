@@ -184,10 +184,14 @@
         border:2px solid transparent; border-radius:7px; text-align:center;
         font-size:clamp(10px, 2vw, 16px); font-weight:700; overflow-wrap:anywhere;
     }
-    .game-over-cell.red { background:#d32f2f; color:#fff; border-color:#b71c1c; }
-    .game-over-cell.blue { background:#1976d2; color:#fff; border-color:#0d47a1; }
-    .game-over-cell.white { background:#dfd1a5; color:#332b18; border-color:#c9b98d; }
-    .game-over-cell.black { background:#212121; color:#fff; border-color:#000; }
+    .game-over-cell.red { background:#f3b3b3; color:#542020; border-color:#df9999; }
+    .game-over-cell.blue { background:#b3d2ee; color:#173b5c; border-color:#8eb8df; }
+    .game-over-cell.white { background:#eee5c5; color:#51472f; border-color:#d8cca7; }
+    .game-over-cell.black { background:#777; color:#fff; border-color:#555; }
+    .game-over-cell.red.revealed { background:#d32f2f; color:#fff; border-color:#b71c1c; }
+    .game-over-cell.blue.revealed { background:#1976d2; color:#fff; border-color:#0d47a1; }
+    .game-over-cell.white.revealed { background:#dfd1a5; color:#332b18; border-color:#c9b98d; }
+    .game-over-cell.black.revealed { background:#212121; color:#fff; border-color:#000; }
     .game-over-rosters { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
     .game-over-team { padding:12px; border-radius:8px; background:#fff; }
     .game-over-team h3 { margin:0 0 8px; }
@@ -201,11 +205,11 @@
         padding:8px; border:1px solid #cbd5e1; text-align:left; vertical-align:top;
     }
     .game-over-table th { background:#e2e8f0; }
+    .game-over-table tr.red td { background:#d32f2f; color:#fff; border-color:#b71c1c; }
+    .game-over-table tr.blue td { background:#1976d2; color:#fff; border-color:#0d47a1; }
     .game-over-close { display:block; margin:18px auto 0; padding:10px 24px; }
     @media (max-width:520px) {
         .game-over-review { padding:14px; }
-        .game-over-rosters { grid-template-columns:1fr; }
-        .game-over-bystanders { grid-column:auto; }
         .game-over-cell { min-height:46px; padding:3px; }
     }
     
@@ -2925,6 +2929,7 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
   if (!(liveRole === 'spymaster' || liveIsHost)) return false;
 
   clearGameOverReview();
+  window.LiveChat?.clearReviewReactions?.();
   suppressGameOverReview = true;
   let snap;
   try {
@@ -3056,7 +3061,9 @@ function showGameOverReview(state) {
   const boardCells = Array.from(document.querySelectorAll('#board .cell'));
   boardCells.forEach((cell, index) => {
     const finalCell = document.createElement('div');
-    finalCell.className = `game-over-cell ${trueCellsColor(index)}`;
+    const revealed = !!window.lastTrueBoardCells?.[index]?.isPlayFlipped;
+    finalCell.className =
+      `game-over-cell ${trueCellsColor(index)}${revealed ? ' revealed' : ''}`;
     finalCell.textContent =
       cell.querySelector('.cell-text')?.textContent?.trim() || '';
     board.appendChild(finalCell);
@@ -3147,6 +3154,9 @@ function showGameOverReview(state) {
       const guesses = turn.guesses?.length ? turn.guesses : [null];
       guesses.forEach(guess => {
         const row = document.createElement('tr');
+        if (turn.team === 'red' || turn.team === 'blue') {
+          row.classList.add(turn.team);
+        }
         [
           round.roundNumber ?? '',
           turn.team ? `${turn.team[0].toUpperCase()}${turn.team.slice(1)}` : '',
@@ -3605,6 +3615,14 @@ async function writeLivePatch(patch) {
       ...(current.settings || {}),
       ...(patch.settings || {})
     };
+    const revealedIndices = newlyRevealedCellIndices(current.board, patch.board);
+    const reviewReactions = window.LiveChat?.getReviewReactions?.() || {};
+    for (const [index, votes] of Object.entries(mergedSettings.chat?.reactions || {})) {
+      reviewReactions[index] = {
+        ...votes,
+        ...(reviewReactions[index] || {})
+      };
+    }
     writePatch.settings = {
       ...mergedSettings,
       gameReview: appendReviewReveals(
@@ -3612,7 +3630,7 @@ async function writeLivePatch(patch) {
         current.board,
         patch.board,
         current.players || {},
-        mergedSettings.chat?.reactions || {},
+        reviewReactions,
         mergedSettings.clue
       )
     };
@@ -3653,6 +3671,7 @@ async function writeLivePatch(patch) {
     }
 
     applyLiveRoomState(data);
+    window.LiveChat?.clearReviewedReactions?.(revealedIndices);
 
     if (liveChannel) {
       liveChannel.send({
@@ -4003,6 +4022,17 @@ function appendReviewReveals(review, oldBoard, newBoard, players, reactions, clu
   });
 
   return next;
+}
+
+function newlyRevealedCellIndices(oldBoard, newBoard) {
+  const oldCells = oldBoard?.cellsData || oldBoard?.cells || [];
+  const newCells = newBoard?.cellsData || newBoard?.cells || [];
+  return newCells.reduce((indices, cell, index) => {
+    if (cell?.isPlayFlipped && !oldCells[index]?.isPlayFlipped) {
+      indices.push(index);
+    }
+    return indices;
+  }, []);
 }
 
 function renderPlayersPanel(players = {}) {
@@ -5777,6 +5807,7 @@ function randomPlayerId() {
       mutedPlayers: Object.create(null),
       mutedTeams: Object.create(null),
       reactions: Object.create(null),
+      reviewReactions: Object.create(null),
       playerReactionCell: Object.create(null),
       autoFlipEnabled: false,
       autoFlipPercent: 100,
@@ -6371,6 +6402,7 @@ async function onCardRevealed(cellIndex, color, opts) {
   /** Clear all tile votes (called when a new clue is given) */
   async function clearAllReactions() {
     state.reactions = Object.create(null);
+    state.reviewReactions = Object.create(null);
     state.playerReactionCell = Object.create(null);
     renderReactions();
     await broadcast('chat-reaction', {
@@ -6391,6 +6423,9 @@ async function onCardRevealed(cellIndex, color, opts) {
     const hadVotes = !!(byPlayer && Object.keys(byPlayer).length);
 
     if (hadVotes) {
+      if (opts?.preserveForReview) {
+        state.reviewReactions[key] = { ...byPlayer };
+      }
       for (const pid of Object.keys(byPlayer)) {
         if (String(state.playerReactionCell[pid]) === key ||
             state.playerReactionCell[pid] === cellIndex) {
@@ -6412,6 +6447,22 @@ async function onCardRevealed(cellIndex, color, opts) {
       persist();
     }
     return hadVotes;
+  }
+
+  function getReviewReactions() {
+    const combined = Object.create(null);
+    for (const source of [state.reactions, state.reviewReactions]) {
+      for (const [key, votes] of Object.entries(source || {})) {
+        combined[key] = { ...(combined[key] || {}), ...(votes || {}) };
+      }
+    }
+    return combined;
+  }
+
+  function clearReviewedReactions(indices = []) {
+    indices.forEach(index => {
+      delete state.reviewReactions[String(index)];
+    });
   }
 
 // ---------- public API ----------
@@ -6518,6 +6569,11 @@ async function onCardRevealed(cellIndex, color, opts) {
 
     refreshReactions: renderReactions,
     clearReactionsOnCell,
+    getReviewReactions,
+    clearReviewedReactions,
+    clearReviewReactions() {
+      state.reviewReactions = Object.create(null);
+    },
     onCardRevealed,
     clearAllReactions,
     toggleReaction,
@@ -8808,7 +8864,10 @@ function paintCell(cell, color, reveal) {
       const idx = Number(cell.dataset.index);
       // Clear vote chips only — guess accounting is handled by performAutoFlip / onReveal
       if (typeof window.LiveChat?.clearReactionsOnCell === 'function') {
-        window.LiveChat.clearReactionsOnCell(idx, { consumeGuess: false });
+        window.LiveChat.clearReactionsOnCell(idx, {
+          consumeGuess: false,
+          preserveForReview: true
+        });
       }
       // Non-autoflip reveals (spymaster flip, etc.): one guess if votes existed; white ends turn
       if (typeof window.LiveChat?.onCardRevealed === 'function') {
