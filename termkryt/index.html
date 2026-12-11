@@ -2232,6 +2232,7 @@ if (typeof updateStats === 'function') updateStats();
 
 function applyLiveRoomState(state) {
   if (!state) return;
+  lastAppliedLiveRoomState = state;
 
   const prevRole = liveRole;
 
@@ -3023,14 +3024,16 @@ function clearGameOverReview() {
   suppressGameOverReview = false;
 }
 
-function showGameOverReview(state) {
+function showGameOverReview(state, force = false) {
   if (suppressGameOverReview || !liveRoomId || !state?.board) return;
+  if (!force && state.settings?.autoDisplayGameSummary !== true) return;
   if (gameOverOverlayRoom !== liveRoomId) {
     gameOverOverlay?.remove();
     gameOverOverlay = null;
     gameOverOverlayRoom = liveRoomId;
     gameOverOverlayDismissed = false;
   }
+  if (force && gameOverOverlayDismissed) gameOverOverlayDismissed = false;
   if (gameOverOverlay || gameOverOverlayDismissed) return;
 
   const outcome = getLiveGameOutcome();
@@ -3231,8 +3234,38 @@ function trueCellsColor(index) {
   return ['red', 'blue', 'white', 'black'].includes(color) ? color : 'white';
 }
 
+function openGameSummary() {
+  if (!liveIsHost || !lastAppliedLiveRoomState) return;
+  showGameOverReview(lastAppliedLiveRoomState, true);
+}
+
+async function setAutoDisplayGameSummary(enabled) {
+  if (!liveIsHost || !liveRoomId) return false;
+  await liveBoardWriteQueue;
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('settings')
+    .eq('id', liveRoomId)
+    .single();
+  if (error || !room) {
+    console.error('Could not load settings for the game summary option:', error);
+    await uiAlert('Could not save the game summary setting. Check the room connection.');
+    return false;
+  }
+  const settings = {
+    ...(room.settings || {}),
+    autoDisplayGameSummary: !!enabled
+  };
+  const saved = await publishLivePatch({ settings });
+  if (!saved) {
+    await uiAlert('Could not save the game summary setting. Check the room connection.');
+  }
+  return saved;
+}
+
 async function startNewLiveGame() {
   if (!liveIsHost || !liveRoomId) return false;
+  await liveBoardWriteQueue;
 
   const { data: room, error } = await sb
     .from('rooms')
@@ -3712,8 +3745,16 @@ async function hostGrantTurn(kind, team) {
 window.hostGrantTurn = hostGrantTurn;
 	
 let liveBoardWriteQueue = Promise.resolve();
+let liveBoardMutationVersion = 0;
+let lastAppliedLiveRoomState = null;
 
-async function writeLivePatch(patch) {
+async function writeLivePatch(
+  patch,
+  boardRevision = null,
+  preserveRevealed = false,
+  stateRevision = liveBoardMutationVersion,
+  retryCount = 0
+) {
   if (!liveRoomId) return false;
 
   const isBoardPatch =
@@ -3736,7 +3777,35 @@ async function writeLivePatch(patch) {
       return false;
     }
 
+    let boardPatch = patch.board;
+    if (preserveRevealed) {
+      const currentCells = current.board?.cellsData || current.board?.cells || [];
+      const patchCells = boardPatch?.cellsData || boardPatch?.cells || [];
+      const sameLayout = currentCells.length === patchCells.length &&
+        currentCells.every((cell, index) =>
+          cell.text === patchCells[index]?.text &&
+          (cell.colorClass || cell.color) ===
+            (patchCells[index]?.colorClass || patchCells[index]?.color)
+        );
+      if (!sameLayout) {
+        console.warn('Skipped an auto-flip because the board changed before it could be saved.');
+        return false;
+      }
+      const cells = patchCells.map((cell, index) =>
+        currentCells[index]?.isPlayFlipped
+          ? { ...cell, isPlayFlipped: true }
+          : cell
+      );
+      boardPatch = { ...boardPatch, cells, cellsData: cells };
+    }
+
     if (
+      lastServerBoardFingerprint &&
+      boardFingerprint(current.board) !== lastServerBoardFingerprint &&
+      preserveRevealed
+    ) {
+      lastServerBoardFingerprint = boardFingerprint(current.board);
+    } else if (
       lastServerBoardFingerprint &&
       boardFingerprint(current.board) !== lastServerBoardFingerprint
     ) {
@@ -3756,16 +3825,19 @@ async function writeLivePatch(patch) {
       return false;
     }
 
-    const writePatch = { ...patch };
+    const writePatch = { ...patch, board: boardPatch };
     const mergedSettings = {
       ...(current.settings || {}),
       ...(patch.settings || {})
     };
-    const revealedIndices = newlyRevealedCellIndices(current.board, patch.board);
-    const reviewReactions = {
-      ...(mergedSettings.chat?.reviewReactions || {}),
-      ...(window.LiveChat?.getReviewReactions?.() || {})
-    };
+    const hasExplicitReviewReactions =
+      Object.prototype.hasOwnProperty.call(patch.settings?.chat || {}, 'reviewReactions');
+    const reviewReactions = hasExplicitReviewReactions
+      ? { ...(mergedSettings.chat?.reviewReactions || {}) }
+      : {
+          ...(mergedSettings.chat?.reviewReactions || {}),
+          ...(window.LiveChat?.getReviewReactions?.() || {})
+        };
     for (const [index, votes] of Object.entries(mergedSettings.chat?.reactions || {})) {
       reviewReactions[index] = {
         ...votes,
@@ -3775,18 +3847,33 @@ async function writeLivePatch(patch) {
     const gameReview = appendReviewReveals(
       mergedSettings.gameReview,
       current.board,
-      patch.board,
+      boardPatch,
       current.players || {},
       reviewReactions,
       mergedSettings.clue
     );
-    revealedIndices.forEach(index => {
+    const revealedCells = boardPatch?.cellsData || boardPatch?.cells || [];
+    const revealedCellIndices = mergedSettings.clue?.word && mergedSettings.clue?.byTeam
+      ? revealedCells.reduce((indices, cell, index) => {
+          if (cell?.isPlayFlipped) indices.push(index);
+          return indices;
+        }, [])
+      : [];
+    const reactions = { ...(mergedSettings.chat?.reactions || {}) };
+    const playerReactionCell = { ...(mergedSettings.chat?.playerReactionCell || {}) };
+    revealedCellIndices.forEach(index => {
       delete reviewReactions[String(index)];
+      delete reactions[String(index)];
+      Object.entries(playerReactionCell).forEach(([playerId, cellIndex]) => {
+        if (Number(cellIndex) === index) delete playerReactionCell[playerId];
+      });
     });
     writePatch.settings = {
       ...mergedSettings,
       chat: {
         ...(mergedSettings.chat || {}),
+        reactions,
+        playerReactionCell,
         reviewReactions
       },
       gameReview
@@ -3822,13 +3909,36 @@ async function writeLivePatch(patch) {
         return false;
       }
 
+      const latestCells = latest.board?.cellsData || latest.board?.cells || [];
+      const patchCells = patch.board?.cellsData || patch.board?.cells || [];
+      const sameLayout = latestCells.length === patchCells.length &&
+        latestCells.every((cell, index) =>
+          cell.text === patchCells[index]?.text &&
+          (cell.colorClass || cell.color) ===
+            (patchCells[index]?.colorClass || patchCells[index]?.color)
+        );
+      if (preserveRevealed && sameLayout && retryCount < 3) {
+        lastServerBoardFingerprint = boardFingerprint(latest.board);
+        return writeLivePatch(
+          patch,
+          boardRevision,
+          preserveRevealed,
+          stateRevision,
+          retryCount + 1
+        );
+      }
+
       applyLiveRoomState(latest);
       console.warn('Board changed during the write; discarded this stale edit.');
       return false;
     }
 
-    applyLiveRoomState(data);
-    window.LiveChat?.clearReviewedReactions?.(revealedIndices);
+    window.LiveChat?.clearReviewedReactions?.(revealedCellIndices);
+    if (boardRevision === liveBoardMutationVersion) {
+      applyLiveRoomState(data);
+    } else {
+      lastServerBoardFingerprint = boardFingerprint(data.board);
+    }
 
     if (liveChannel) {
       liveChannel.send({
@@ -3852,7 +3962,11 @@ async function writeLivePatch(patch) {
     return false;
   }
 
-  applyLiveRoomState(data);
+  if (stateRevision === liveBoardMutationVersion) {
+    applyLiveRoomState(data);
+  } else {
+    lastServerBoardFingerprint = boardFingerprint(data.board);
+  }
 
   if (liveChannel) {
     liveChannel.send({
@@ -3864,10 +3978,14 @@ async function writeLivePatch(patch) {
   return true;
 }
 
-function publishLivePatch(patch) {
+function publishLivePatch(patch, { preserveRevealed = false } = {}) {
+  const boardRevision = Object.prototype.hasOwnProperty.call(patch || {}, 'board')
+    ? ++liveBoardMutationVersion
+    : null;
+  const stateRevision = liveBoardMutationVersion;
   const task = liveBoardWriteQueue.then(
-    () => writeLivePatch(patch),
-    () => writeLivePatch(patch)
+    () => writeLivePatch(patch, boardRevision, preserveRevealed, stateRevision),
+    () => writeLivePatch(patch, boardRevision, preserveRevealed, stateRevision)
   );
 
   liveBoardWriteQueue = task.then(
@@ -3878,13 +3996,13 @@ function publishLivePatch(patch) {
   return task;
 }
 
-async function pushLiveBoard() {
+async function pushLiveBoard(options = {}) {
   if (!canPublishLiveBoard()) {
     console.warn('Blocked: only spymasters and hosts may edit the live board.');
     return false;
   }
 
-  return publishLivePatch({ board: getLiveBoardSnapshot() });
+  return publishLivePatch({ board: getLiveBoardSnapshot() }, options);
 }
 
 async function broadcastLiveState(state) {
@@ -4181,17 +4299,6 @@ function appendReviewReveals(review, oldBoard, newBoard, players, reactions, clu
   return next;
 }
 
-function newlyRevealedCellIndices(oldBoard, newBoard) {
-  const oldCells = oldBoard?.cellsData || oldBoard?.cells || [];
-  const newCells = newBoard?.cellsData || newBoard?.cells || [];
-  return newCells.reduce((indices, cell, index) => {
-    if (cell?.isPlayFlipped && !oldCells[index]?.isPlayFlipped) {
-      indices.push(index);
-    }
-    return indices;
-  }, []);
-}
-
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
 
@@ -4233,6 +4340,56 @@ function renderPlayersPanel(players = {}) {
   const content = document.createElement('div');
   content.className = 'host-panel-content';
   el.appendChild(content);
+
+  const summaryOptions = document.createElement('div');
+  summaryOptions.className = 'host-auto-options';
+
+  const summaryLabel = document.createElement('label');
+  summaryLabel.className = 'host-auto-option';
+  const summaryCheckbox = document.createElement('input');
+  summaryCheckbox.type = 'checkbox';
+  summaryCheckbox.checked = liveRoomSettings.autoDisplayGameSummary === true;
+  summaryCheckbox.addEventListener('change', async () => {
+    summaryCheckbox.disabled = true;
+    try {
+      if (!await setAutoDisplayGameSummary(summaryCheckbox.checked)) {
+        summaryCheckbox.checked = liveRoomSettings.autoDisplayGameSummary === true;
+      }
+    } catch (error) {
+      console.error('Could not update the game summary setting:', error);
+      summaryCheckbox.checked = liveRoomSettings.autoDisplayGameSummary === true;
+      await uiAlert('Could not save the game summary setting. Check the room connection.');
+    } finally {
+      summaryCheckbox.disabled = false;
+    }
+  });
+  const summaryText = document.createElement('span');
+  summaryText.textContent = 'Automatically display game summary';
+  summaryLabel.append(summaryCheckbox, summaryText);
+  summaryOptions.appendChild(summaryLabel);
+
+  const summaryButton = document.createElement('button');
+  summaryButton.type = 'button';
+  summaryButton.textContent = 'Game summary';
+  summaryButton.addEventListener('click', openGameSummary);
+  summaryOptions.appendChild(summaryButton);
+
+  const newGameButton = document.createElement('button');
+  newGameButton.type = 'button';
+  newGameButton.textContent = 'New Game';
+  newGameButton.addEventListener('click', async () => {
+    newGameButton.disabled = true;
+    try {
+      await startNewLiveGame();
+    } catch (error) {
+      console.error('Could not start a new game:', error);
+      await uiAlert('Could not start a new game. Check the room connection.');
+    } finally {
+      newGameButton.disabled = false;
+    }
+  });
+  summaryOptions.appendChild(newGameButton);
+  content.appendChild(summaryOptions);
 
 /*  // AUTOMATIC ASSIGNMENT OPTIONS
   const autoOptions = document.createElement('div');
@@ -6228,7 +6385,23 @@ function canVoteNow() {
     return false;
   }
 
-async function performAutoFlip(cellIndex) {
+let autoFlipQueue = Promise.resolve();
+
+function performAutoFlip(cellIndex) {
+  const task = autoFlipQueue.then(
+    () => performAutoFlipNow(cellIndex),
+    () => performAutoFlipNow(cellIndex)
+  );
+  autoFlipQueue = task.then(
+    () => undefined,
+    error => {
+      console.error('Auto-flip failed:', error);
+    }
+  );
+  return task;
+}
+
+async function performAutoFlipNow(cellIndex) {
   const idx = Number(cellIndex);
   if (!window.liveIsHost || !window.liveRoomId ||
       !Number.isInteger(idx) || idx < 0 || idx >= 25) {
@@ -6271,12 +6444,13 @@ async function performAutoFlip(cellIndex) {
     cellsData: nextCells
   };
 
-  if (!await window.publishLivePatch({ board: nextBoard })) {
+  if (!await window.publishLivePatch(
+    { board: nextBoard },
+    { preserveRevealed: true }
+  )) {
     console.error('Auto-flip could not publish the revealed card.');
     return;
   }
-
-  clearReactionsOnCell(idx, { consumeGuess: false });
 
   const byTeam = window.liveClueState?.byTeam;
   if (byTeam && color !== byTeam) {
@@ -6595,15 +6769,17 @@ async function onCardRevealed(cellIndex, color, opts) {
       delete state.reactions[key];
       delete state.reactions[cellIndex];
       renderReactions();
-      broadcast('chat-reaction', {
-        reactions: state.reactions,
-        playerReactionCell: state.playerReactionCell
-      });
+      if (!opts?.deferSync) {
+        broadcast('chat-reaction', {
+          reactions: state.reactions,
+          playerReactionCell: state.playerReactionCell
+        });
+      }
     }
 
     if (consume && hadVotes) {
       consumeOneGuess(true, cellIndex);
-    } else if (hadVotes) {
+    } else if (hadVotes && !opts?.deferSync) {
       persist();
     }
     return hadVotes;
@@ -8929,20 +9105,6 @@ document.addEventListener('keydown', e => {
    INTERACTION
    ============================================================ */
 
-async function clearAllReactionsAndPublish() {
-    if (typeof window.LiveChat?.clearAllReactions === 'function') {
-        await window.LiveChat.clearAllReactions();
-    }
-
-    updateStats();
-
-    if (typeof window.pushLiveBoard === 'function') {
-        await window.pushLiveBoard();
-    } else {
-        saveCurrentState();
-    }
-}
-	
 async function handleCellClick(cell) {
     // Only a live spymaster may edit or reveal board cells.
     if (window.liveRoomId && window.liveRole !== 'spymaster') {
@@ -8956,40 +9118,43 @@ async function handleCellClick(cell) {
         const action = document.getElementById('spy-action').value;
         if (action === 'flip') {
             const nowRevealed = !cell.classList.contains('play-active');
+            let revealedIndex = null;
+            let revealedColor = null;
             cell.classList.toggle('play-active', nowRevealed);
             if (nowRevealed) {
               unthink(cell);
-              const idx = Number(cell.dataset.index);
+              revealedIndex = Number(cell.dataset.index);
               // Prefer true color in live games (player view may show white)
-              let color = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k)) || 'white';
+              revealedColor = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k)) || 'white';
               const trueCells = window.lastTrueBoardCells;
-              if (Array.isArray(trueCells) && trueCells[idx] && trueCells[idx].colorClass) {
-                color = trueCells[idx].colorClass;
+              if (Array.isArray(trueCells) && trueCells[revealedIndex] && trueCells[revealedIndex].colorClass) {
+                revealedColor = trueCells[revealedIndex].colorClass;
               }
               if (typeof window.LiveChat?.clearReactionsOnCell === 'function') {
-                window.LiveChat.clearReactionsOnCell(idx, {
+                window.LiveChat.clearReactionsOnCell(revealedIndex, {
                   consumeGuess: false,
-                  preserveForReview: true
+                  preserveForReview: true,
+                  deferSync: true
                 });
               }
-              if (typeof window.LiveChat?.onCardRevealed === 'function') {
-                window.LiveChat.onCardRevealed(idx, color);
-              }
             }
-if (typeof window.LiveChat?.clearAllReactions === 'function') {
-    await window.LiveChat.clearAllReactions({ preserveForReview: true });
-}
-updateStats();
-if (typeof window.pushLiveBoard === 'function') {
-    await window.pushLiveBoard();
-} else {
-    saveCurrentState();
-}
+            updateStats();
+            if (typeof window.pushLiveBoard === 'function') {
+              const saved = await window.pushLiveBoard({
+                preserveRevealed: nowRevealed
+              });
+              if (!saved) return;
+            } else {
+              saveCurrentState();
+            }
+            if (nowRevealed && typeof window.LiveChat?.onCardRevealed === 'function') {
+              await window.LiveChat.onCardRevealed(revealedIndex, revealedColor);
+            }
         } else {
             toggleThink(cell);
+            updateStats();
+            saveCurrentState();
         }
-updateStats();
-clearAllReactionsAndPublish();
     } else if (mode === 'player') {
         const word = getText(cell) || 'this card';
         const choice = await showModal({
@@ -9006,7 +9171,15 @@ clearAllReactionsAndPublish();
         });
         if (!choice) return;
         paintCell(cell, choice, true);          // colour it AND select/reveal it
-        updateStats(); saveCurrentState();
+        updateStats();
+        if (window.liveRoomId && typeof window.pushLiveBoard === 'function') {
+          if (!await window.pushLiveBoard({ preserveRevealed: true })) return;
+          if (typeof window.LiveChat?.onCardRevealed === 'function') {
+            await window.LiveChat.onCardRevealed(Number(cell.dataset.index), choice);
+          }
+        } else {
+          saveCurrentState();
+        }
 
     } else if (mode === 'color') {
         paintCell(cell, document.getElementById('color-select').value, false);
@@ -9034,12 +9207,9 @@ function paintCell(cell, color, reveal) {
       if (typeof window.LiveChat?.clearReactionsOnCell === 'function') {
         window.LiveChat.clearReactionsOnCell(idx, {
           consumeGuess: false,
-          preserveForReview: true
+          preserveForReview: true,
+          deferSync: !!window.liveRoomId
         });
-      }
-      // Non-autoflip reveals (spymaster flip, etc.): one guess if votes existed; white ends turn
-      if (typeof window.LiveChat?.onCardRevealed === 'function') {
-        window.LiveChat.onCardRevealed(idx, color);
       }
     }
 }
