@@ -3429,48 +3429,23 @@ async function startNewLiveGame() {
     word => word && !sessionBannedWords.has(normWord(word))
   );
 
-  let newBoard;
+  let words;
   if (canSwitchPairs) {
-    const cells = currentCells.map((cell, index) => ({
-      ...cell,
-      text: oppositeWords[index],
-      isPlayFlipped: false,
-      isThink: false,
-      seq: 0
-    }));
-    newBoard = { ...room.board, cells, cellsData: cells };
+    words = oppositeWords;
   } else {
-    if (!KEY_POOL.length) {
-      await uiAlert('Could not start a new game because no key cards are available.');
-      return false;
-    }
-    const words = randomWords(25);
+    words = randomWords(25);
     if (words.length !== 25) {
       await uiAlert('Not enough unbanned word pairs remain to create a full board.');
       return false;
     }
-
-    const currentKey = currentCells.map(cell => ({
-      red: 'r', blue: 'b', white: 'w', black: 'd'
-    })[cell.colorClass || cell.color] || 'w').join('');
-    const newLayouts = KEY_POOL.filter(layout => layout.g !== currentKey);
-    const layoutPool = newLayouts.length ? newLayouts : KEY_POOL;
-    const layout = layoutPool[Math.floor(Math.random() * layoutPool.length)];
-    const colorClass = { r: 'red', b: 'blue', w: 'white', d: 'black' };
-    const cells = layout.g.split('').map((color, index) => ({
-      text: words[index],
-      colorClass: colorClass[color] || 'white',
-      isPlayFlipped: false,
-      isThink: false,
-      seq: 0
-    }));
-    newBoard = {
-      ...room.board,
-      cells,
-      cellsData: cells,
-      redHasMore: layout.maj === 'r'
-    };
   }
+
+  const layout = chooseDifferentKeyLayout(currentCells);
+  if (!layout) {
+    await uiAlert('Could not start a new game because no different key cards are available.');
+    return false;
+  }
+  const newBoard = createBoardWithKey(room.board, words, layout);
 
   let redCount = 0;
   let blueCount = 0;
@@ -4699,7 +4674,7 @@ function renderPlayersPanel(players = {}) {
       const banInfo = document.createElement('div');
       banInfo.style.fontSize = '12px';
       banInfo.style.opacity = '0.85';
-      banInfo.textContent = 'Banned (pair ranges): ' + formatBannedWordIndexRanges();
+      banInfo.textContent = 'Banned word ranges: ' + formatBannedWordIndexRanges();
       advBody.appendChild(banInfo);
     }
 
@@ -5400,15 +5375,38 @@ async function setPlayerRole(playerId, team, role) {
     players[playerId].role !== 'spymaster'
   ) {
     const shouldResetBoard = await uiConfirm(
-      'A spymaster lost their role.\n\nReset the game board (new random layout)?',
-      'Reset board?'
+      'A spymaster lost their role.\n\nReassign the card colors with a new key? The words will stay the same.',
+      'Reassign card colors?'
     );
-    if (shouldResetBoard && typeof randomizeBoard === 'function') {
-      randomizeBoard();
-      board = getLiveBoardSnapshot();
+    if (shouldResetBoard) {
+      const currentCells = board?.cellsData || board?.cells || [];
+      const layout = chooseDifferentKeyLayout(currentCells);
+      if (!layout) {
+        await uiAlert('Could not reassign card colors because no different key cards are available.');
+        return;
+      }
+      board = createBoardWithKey(
+        board,
+        currentCells.map(cell => cell.text),
+        layout
+      );
+      window.lastRedHasMore = layout.maj === 'r';
+      settings.gameReview = { rounds: [] };
+      settings.chat = {
+        ...(settings.chat || {}),
+        reactions: {},
+        reviewReactions: {},
+        playerReactionCell: {},
+        guessesRemaining: null,
+        passedPlayers: {},
+        turnLocked: false,
+        lastRoundKey: null
+      };
     }
 
-    const clueState = resetLiveClueTurn(window.lastRedHasMore);
+    const clueState = resetLiveClueTurn(
+      board?.redHasMore ?? window.lastRedHasMore
+    );
     settings = { ...settings, clue: clueState };
     needClueReset = true;
   } else {
@@ -8347,6 +8345,39 @@ function switchMenu(key) {
 }
 
 /* Random whole-board generator + random word filler */
+function boardKey(cells) {
+  const keyForColor = { red: 'r', blue: 'b', white: 'w', black: 'd' };
+  return (cells || [])
+    .map(cell => keyForColor[cell.colorClass || cell.color] || 'w')
+    .join('');
+}
+
+function chooseDifferentKeyLayout(cells) {
+  if (!Array.isArray(KEY_POOL) || !KEY_POOL.length) return null;
+  const currentKey = boardKey(cells);
+  const available = KEY_POOL.filter(layout => layout.g !== currentKey);
+  if (!available.length) return null;
+  return available[Math.floor(Math.random() * available.length)];
+}
+
+function createBoardWithKey(boardState, words, layout) {
+  const colorClass = { r: 'red', b: 'blue', w: 'white', d: 'black' };
+  const cells = layout.g.split('').map((color, index) => ({
+    ...(boardState?.cellsData?.[index] || boardState?.cells?.[index] || {}),
+    text: words[index],
+    colorClass: colorClass[color] || 'white',
+    isPlayFlipped: false,
+    isThink: false,
+    seq: 0
+  }));
+  return {
+    ...(boardState || {}),
+    cells,
+    cellsData: cells,
+    redHasMore: layout.maj === 'r'
+  };
+}
+
 async function randomizeBoard() {
   if (!KEY_POOL.length) {
     uiAlert('keycards.js not loaded — check script order.');
@@ -8453,16 +8484,18 @@ function saveSessionBannedWords() {
   sessionStorage.setItem('termkryt_banned_words', [...sessionBannedWords].join('|'));
 }
 
-/** Map banned words → pair indices, then compress to "1-4, 7, 10-12" for display */
+/** Map each word side to its own index, then compress adjacent indices into ranges. */
 function formatBannedWordIndexRanges() {
   if (typeof WORD_PAIRS === 'undefined' || !Array.isArray(WORD_PAIRS)) {
     return sessionBannedWords.size ? String(sessionBannedWords.size) + ' words' : '(none)';
   }
   const indices = [];
-  WORD_PAIRS.forEach((pair, i) => {
-    if (sessionBannedWords.has(normWord(pair[0])) || sessionBannedWords.has(normWord(pair[1]))) {
-      indices.push(i);
-    }
+  WORD_PAIRS.forEach((pair, pairIndex) => {
+    pair.forEach((word, sideIndex) => {
+      if (sessionBannedWords.has(normWord(word))) {
+        indices.push(pairIndex * 2 + sideIndex);
+      }
+    });
   });
   const nums = indices.sort((a, b) => a - b);
   if (!nums.length) return '(none)';
@@ -8497,7 +8530,7 @@ function banCurrentBoardWordsForSession({ silent = false } = {}) {
     alert(
       'Banned ' + added + ' visible word(s) this board.\n' +
       'Session banned words: ' + sessionBannedWords.size + '\n' +
-      'Pair index ranges touched: ' + formatBannedWordIndexRanges()
+      'Banned word ranges: ' + formatBannedWordIndexRanges()
     );
   }
 }
