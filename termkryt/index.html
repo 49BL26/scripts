@@ -5495,11 +5495,9 @@ function canVoteNow() {
   if (!window.liveRoomId) return false;
   if (!clue || !clue.word || !clue.byTeam) return false;
 
-  // Lock only blocks if it belongs to THIS round
   const roundKey = clue.byTeam + '|' + clue.word + '|' + clue.number;
   if (state.turnLocked && state.lastRoundKey === roundKey) return false;
 
-  // Exhausted guesses block (0 = over; null / 99 = open)
   if (typeof state.guessesRemaining === 'number' &&
       state.guessesRemaining <= 0) {
     return false;
@@ -5509,20 +5507,14 @@ function canVoteNow() {
   const myTeam = window.liveTeam || me.team;
   const myRole = String(window.liveRole || me.role || '').trim().toLowerCase();
 
-  // Spymasters are strictly excluded 100% of the time (even if they are the host)
-  if (myRole === 'spymaster') return false;
-
-  // Host can vote during an open guess turn as long as they aren't a spymaster
-  if (window.liveIsHost) return true;
-
-  // Guessing-team operatives only (not bystanders / spectators)
-  if (myTeam === clue.byTeam &&
-      myRole !== 'bystander' &&
-      myRole !== 'spectator') {
-    return true;
+  if (myRole === 'spymaster' ||
+      myRole === 'bystander' ||
+      myRole === 'spectator') {
+    return false;
   }
 
-  return false;
+  return myTeam === clue.byTeam &&
+    (myRole === 'player' || !!window.liveIsHost);
 }
 
   function countTeamPlayers(team) {
@@ -5574,62 +5566,64 @@ function canVoteNow() {
   }
 
 async function performAutoFlip(cellIndex) {
-    const idx = Number(cellIndex);
-    const cell = document.querySelector('#board .cell[data-index="' + idx + '"]');
-    if (!cell || cell.classList.contains('play-active')) return;
-
-    // Prefer true color from last known board; fall back to current class
-    let color = 'white';
-    const trueCells = window.lastTrueBoardCells;
-    if (Array.isArray(trueCells) && trueCells[idx] && trueCells[idx].colorClass) {
-      color = trueCells[idx].colorClass;
-    } else {
-      color = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k)) || 'white';
-    }
-
-    const byTeam = window.liveClueState && window.liveClueState.byTeam;
-    const endsTurn = !!(byTeam && color !== byTeam);
-
-    // Clear votes on this cell only
-    clearReactionsOnCell(idx, { consumeGuess: false });
-
-    // Account BEFORE board sync so the clue bar updates and persist lands first
-    if (endsTurn) {
-      // Wrong color / assassin / neutral — turn over after we paint
-    } else {
-      // Correct team color: spend exactly one guess and refresh the clue bar
-      await consumeOneGuess(true, idx);
-    }
-    const remainingAfter = state.guessesRemaining;
-
-    // Paint with accounting disabled so onCardRevealed does NOT also consume
-    if (typeof paintCell === 'function') {
-      window.__liveSkipRevealAccounting = true;
-      try {
-        paintCell(cell, color, true);
-      } finally {
-        window.__liveSkipRevealAccounting = false;
-      }
-    } else {
-      cell.classList.add('play-active');
-    }
-    if (typeof updateStats === 'function') updateStats();
-
-    if (typeof window.pushLiveBoard === 'function') {
-      try { await window.pushLiveBoard(); } catch (e) { /* ignore */ }
-    }
-
-    // Board/realtime sync can re-apply stale chat.guessesRemaining — put the
-    // post-flip value back and refresh the clue bar.
-    if (!endsTurn && typeof remainingAfter === 'number') {
-      state.guessesRemaining = remainingAfter;
-      if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
-    }
-
-    if (endsTurn) {
-      await endGuessTurn();
-    }
+  const idx = Number(cellIndex);
+  if (!window.liveIsHost || !window.liveRoomId ||
+      !Number.isInteger(idx) || idx < 0 || idx >= 25) {
+    return;
   }
+
+  const { data: room, error } = await window.sb
+    .from('rooms')
+    .select('board')
+    .eq('id', window.liveRoomId)
+    .single();
+
+  if (error) {
+    console.error('Auto-flip could not read the room board:', error);
+    return;
+  }
+
+  const board = room?.board;
+  const sourceCells = board?.cellsData || board?.cells;
+  if (!Array.isArray(sourceCells) || !sourceCells[idx]) {
+    console.error('Auto-flip could not find the requested cell in the room board.');
+    return;
+  }
+
+  const sourceCell = sourceCells[idx];
+  if (sourceCell.isPlayFlipped) return;
+
+  const color = sourceCell.colorClass || sourceCell.color;
+  if (!['red', 'blue', 'white', 'black'].includes(color)) {
+    console.error('Auto-flip found an invalid card color:', color);
+    return;
+  }
+
+  const nextCells = sourceCells.map((cell, i) =>
+    i === idx ? { ...cell, isPlayFlipped: true } : cell
+  );
+  const nextBoard = {
+    ...board,
+    cells: nextCells,
+    cellsData: nextCells
+  };
+
+  if (!await window.publishLivePatch({ board: nextBoard })) {
+    console.error('Auto-flip could not publish the revealed card.');
+    return;
+  }
+
+  clearReactionsOnCell(idx, { consumeGuess: false });
+
+  const byTeam = window.liveClueState?.byTeam;
+  if (byTeam && color !== byTeam) {
+    await endGuessTurn();
+  } else {
+    await consumeOneGuess(true, idx);
+  }
+
+  if (typeof updateStats === 'function') updateStats();
+}
 
   async function toggleReaction(cellIndex) {
     if (!canVoteNow()) {
@@ -6115,27 +6109,25 @@ async function onCardRevealed(cellIndex, color, opts) {
       }
     });
 
-    // Capture-phase: voting clicks (incl. host-as-player) never fall through to Player modal
+    // Route live clicks only to an eligible vote or an authorized board manager.
     const boardEl = document.getElementById('board');
     if (boardEl && !boardEl.__liveChatReactBound) {
-		boardEl.addEventListener('click', (e) => {
+      boardEl.addEventListener('click', (e) => {
         if (!window.liveRoomId) return;
 
         const cell = e.target.closest('.cell');
         if (!cell || !boardEl.contains(cell)) return;
 
-        // Active guess turn → vote (host included). Never open color modal.
         if (canVoteNow()) {
           e.preventDefault();
           e.stopPropagation();
 
           const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
-          const inChatView = document.body.classList.contains('chat-view-mode');
-          if (inChatView) {
+          if (document.body.classList.contains('chat-view-mode')) {
             const input = document.getElementById('live-chat-input');
             if (input && word) {
-              const cur = input.value.trim();
-              input.value = cur ? (cur + ' ' + word) : word;
+              const current = input.value.trim();
+              input.value = current ? current + ' ' + word : word;
               input.focus();
             }
             return;
@@ -6146,13 +6138,14 @@ async function onCardRevealed(cellIndex, color, opts) {
           return;
         }
 
-        // Spymaster / host outside a vote turn: allow reveal / color modal
-        if (window.liveRole === 'spymaster' || window.liveIsHost) return;
+        const canManageBoard =
+          window.liveRole === 'spymaster' || !!window.liveIsHost;
+        if (canManageBoard) return;
 
-        // Everyone else: swallow (no color modal)
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
       }, true);
+
       boardEl.__liveChatReactBound = true;
     }
   }
