@@ -170,8 +170,8 @@
         border-radius:14px; background:#f8fafc; color:#172033;
         box-shadow:0 12px 34px rgba(0,0,0,.4);
     }
-    .game-over-review.winner-red { background:#b71c1c; color:#fff; }
-    .game-over-review.winner-blue { background:#0d47a1; color:#fff; }
+    .game-over-review.winner-red { background:#f3b3b3; color:#542020; }
+    .game-over-review.winner-blue { background:#b3d2ee; color:#173b5c; }
     .game-over-heading {
         margin:0 0 18px; text-align:center; white-space:pre-line;
         font-size:clamp(24px, 5vw, 40px); line-height:1.2;
@@ -201,15 +201,23 @@
     .game-over-team.blue h3 { color:#0d47a1; }
     .game-over-team ul { margin:0; padding-left:22px; }
     .game-over-bystanders { grid-column:1 / -1; }
+    .game-over-round { margin:12px 0; padding:10px; border-radius:8px; background:rgba(255,255,255,.72); color:#172033; }
+    .game-over-round-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+    .game-over-round-header h3 { margin:0; }
+    .game-over-round-tables { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; align-items:start; }
+    .game-over-turn { min-width:0; }
+    .game-over-turn-heading { margin:0 0 6px; font-size:14px; }
     .game-over-table-wrap { overflow-x:auto; }
-    .game-over-table { width:100%; border-collapse:collapse; background:#fff; }
+    .game-over-table { width:100%; border-collapse:collapse; background:#fff; color:#172033; }
     .game-over-table th, .game-over-table td {
         padding:8px; border:1px solid #cbd5e1; text-align:left; vertical-align:top;
     }
     .game-over-table th { background:#e2e8f0; }
-    .game-over-table tr.red td { background:#d32f2f; color:#fff; border-color:#b71c1c; }
-    .game-over-table tr.blue td { background:#1976d2; color:#fff; border-color:#0d47a1; }
-    .game-over-table td.guess-word { min-width:130px; }
+    .game-over-table td.guess-word { min-width:110px; }
+    .game-over-table tr.guess-red td { background:#d32f2f; color:#fff; border-color:#b71c1c; }
+    .game-over-table tr.guess-blue td { background:#1976d2; color:#fff; border-color:#0d47a1; }
+    .game-over-table tr.guess-white td { background:#fff; color:#172033; }
+    .game-over-table tr.guess-black td { background:#212121; color:#fff; border-color:#000; }
     .game-over-guess { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
     .game-over-reactions { display:flex; flex-wrap:wrap; gap:3px; }
     .game-over-reaction {
@@ -220,6 +228,7 @@
     @media (max-width:520px) {
         .game-over-review { padding:14px; }
         .game-over-cell { min-height:46px; padding:3px; }
+        .game-over-round-tables { grid-template-columns:1fr; }
     }
     
 /* ---------- WORD INPUT ASSISTANT ---------- */
@@ -1736,6 +1745,58 @@ async function hostifySelf() {
 }
 
 window.hostifySelf = hostifySelf;
+
+async function makePlayerHost(playerId) {
+  if (!liveIsHost || !liveRoomId || !playerId || playerId === livePlayerId) return false;
+  const confirmed = await uiConfirm(
+    'Do you want to make this player host?',
+    'Transfer host?'
+  );
+  if (!confirmed) return false;
+
+  const { data: room, error: fetchError } = await sb
+    .from('rooms')
+    .select('host_id, board, players, settings')
+    .eq('id', liveRoomId)
+    .single();
+  if (fetchError || !room?.players?.[playerId]) {
+    console.error('Could not load the player to transfer host:', fetchError);
+    await uiAlert('Could not make this player host. The room may have changed.');
+    return false;
+  }
+  if (room.host_id !== livePlayerId) {
+    await uiAlert('You are no longer the host of this room.');
+    return false;
+  }
+
+  const players = { ...room.players };
+  Object.keys(players).forEach(id => {
+    players[id] = { ...players[id], isHost: id === playerId };
+  });
+  const { data, error } = await sb
+    .from('rooms')
+    .update({
+      host_id: playerId,
+      players,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', liveRoomId)
+    .eq('host_id', livePlayerId)
+    .select('host_id, board, players, settings')
+    .single();
+  if (error || !data) {
+    console.error('Could not transfer host:', error);
+    await uiAlert('Could not make this player host. The room may have changed.');
+    return false;
+  }
+
+  liveRoomSettings = data.settings || liveRoomSettings;
+  applyLiveRoomState(data);
+  enterLiveMode({ isHost: liveIsHost });
+  updateLiveNameButton(data.players || {});
+  await broadcastLiveState(data);
+  return true;
+}
 	
 function syncLiveSpymasterControls() {
   const isLiveSpymaster =
@@ -2240,6 +2301,9 @@ if (typeof updateStats === 'function') updateStats();
 function applyLiveRoomState(state) {
   if (!state) return;
   lastAppliedLiveRoomState = state;
+  if (Object.prototype.hasOwnProperty.call(state, 'host_id')) {
+    liveIsHost = state.host_id === livePlayerId;
+  }
 
   const prevRole = liveRole;
 
@@ -2296,9 +2360,7 @@ if (state.settings) {
   renderLiveRoster(state.players || {});
   syncLiveSpymasterControls();
 
-  if (liveIsHost && state.players) {
-    renderPlayersPanel(state.players);
-  }
+  if (state.players) renderPlayersPanel(state.players);
 
   // Clue / turn lives under settings.clue (shared with everyone)
   const incomingClue =
@@ -3010,12 +3072,50 @@ function getLiveGameOutcome() {
     return null;
   }
   if (counts.red > 0 && remaining.red === 0) {
-    return { winner: 'red', reason: 'all-agents-found' };
+    const activeTeam = window.liveClueState?.byTeam;
+    return {
+      winner: 'red',
+      reason: activeTeam && activeTeam !== 'red' ? 'enemy-last-card' : 'all-agents-found'
+    };
   }
   if (counts.blue > 0 && remaining.blue === 0) {
-    return { winner: 'blue', reason: 'all-agents-found' };
+    const activeTeam = window.liveClueState?.byTeam;
+    return {
+      winner: 'blue',
+      reason: activeTeam && activeTeam !== 'blue' ? 'enemy-last-card' : 'all-agents-found'
+    };
   }
   return null;
+}
+
+const GAME_OVER_MESSAGES = {
+  cleanWin: ' Team Victory! 🏆\nYou Win!',
+  opponentWin: ['Game over!\n', ' Team wins!'],
+  enemyLastCardLoss: ['🫠\nGame over!\n', ' Team wins!'],
+  enemyLastCardWin: [' Team has a gift for you! 🎁\n', ' Team wins! 🏆'],
+  assassin: ['💀\nGame over!\n', ' Team wins!']
+};
+
+function gameOverMessage(outcome, viewerTeam) {
+  const winner = outcome.winner;
+  const winnerName = winner[0].toUpperCase() + winner.slice(1);
+  if (outcome.reason === 'all-agents-found' && viewerTeam === winner) {
+    return `${winnerName}${GAME_OVER_MESSAGES.cleanWin}`;
+  }
+  if (outcome.reason === 'enemy-last-card') {
+    const parts = viewerTeam === winner
+      ? GAME_OVER_MESSAGES.enemyLastCardWin
+      : GAME_OVER_MESSAGES.enemyLastCardLoss;
+    if (viewerTeam === winner) {
+      const opponent = oppositeTeam(winner);
+      return `${opponent[0].toUpperCase() + opponent.slice(1)}${parts[0]}${winnerName}${parts[1]}`;
+    }
+    return `${parts[0]}${winnerName}${parts[1]}`;
+  }
+  const parts = outcome.reason === 'death' && viewerTeam !== winner
+    ? GAME_OVER_MESSAGES.assassin
+    : GAME_OVER_MESSAGES.opponentWin;
+  return `${parts[0]}${winnerName}${parts[1]}`;
 }
 
 function isLiveGameOver() {
@@ -3033,18 +3133,22 @@ function clearGameOverReview() {
 
 function showGameOverReview(state, force = false) {
   if (suppressGameOverReview || !liveRoomId || !state?.board) return;
-  if (!force && state.settings?.autoDisplayGameSummary === false) return;
   if (gameOverOverlayRoom !== liveRoomId) {
     gameOverOverlay?.remove();
     gameOverOverlay = null;
     gameOverOverlayRoom = liveRoomId;
     gameOverOverlayDismissed = false;
   }
+  const outcome = getLiveGameOutcome();
+  if (!outcome) {
+    gameOverOverlay?.remove();
+    gameOverOverlay = null;
+    gameOverOverlayDismissed = false;
+    return;
+  }
+  if (!force && state.settings?.autoDisplayGameSummary === false) return;
   if (force && gameOverOverlayDismissed) gameOverOverlayDismissed = false;
   if (gameOverOverlay || gameOverOverlayDismissed) return;
-
-  const outcome = getLiveGameOutcome();
-  if (!outcome) return;
 
   const players = Object.values(state.players || {});
   const rounds = state.settings?.gameReview?.rounds || [];
@@ -3060,7 +3164,7 @@ function showGameOverReview(state, force = false) {
   const heading = document.createElement('h1');
   heading.id = 'game-over-heading';
   heading.className = 'game-over-heading';
-  heading.textContent = `Game over!\n${outcome.winner[0].toUpperCase()}${outcome.winner.slice(1)} team wins!`;
+  heading.textContent = gameOverMessage(outcome, liveTeam);
   review.appendChild(heading);
 
   const boardSection = document.createElement('section');
@@ -3145,84 +3249,105 @@ function showGameOverReview(state, force = false) {
   const historyTitle = document.createElement('h2');
   historyTitle.textContent = 'Clues and guesses';
   historySection.appendChild(historyTitle);
-  const tableWrap = document.createElement('div');
-  tableWrap.className = 'game-over-table-wrap';
-  const table = document.createElement('table');
-  table.className = 'game-over-table';
-  const tableHead = document.createElement('thead');
-  const headerRow = document.createElement('tr');
-  ['Round', 'Team', 'Clue', 'Number', 'Guess', 'Card'].forEach(label => {
-    const th = document.createElement('th');
-    th.textContent = label;
-    headerRow.appendChild(th);
-  });
-  tableHead.appendChild(headerRow);
-  table.appendChild(tableHead);
-  const tableBody = document.createElement('tbody');
-  let hasRecordedClue = false;
-  rounds.forEach(round => {
-    (round.turns || []).forEach(turn => {
-      hasRecordedClue = true;
-      const guesses = turn.guesses?.length ? turn.guesses : [null];
-      guesses.forEach(guess => {
-        const row = document.createElement('tr');
-        if (turn.team === 'red' || turn.team === 'blue') {
-          row.classList.add(turn.team);
-        }
-        const values = [
-          round.roundNumber ?? '',
-          turn.team ? `${turn.team[0].toUpperCase()}${turn.team.slice(1)}` : '',
-          turn.clue || '',
-          turn.number ?? '',
-          guess?.word || (guess ? '' : 'No revealed guesses'),
-          guess?.revealedType || ''
-        ];
-        values.forEach((value, index) => {
-          const td = document.createElement('td');
-          if (index === 4 && guess) {
-            td.className = 'guess-word';
-            const guessContent = document.createElement('div');
-            guessContent.className = 'game-over-guess';
-            const word = document.createElement('span');
-            word.textContent = String(value);
-            guessContent.appendChild(word);
-            const reactionCounts = new Map();
-            (guess.voters || []).forEach(voter => {
-              const emoji = voter.emoji || '👤';
-              reactionCounts.set(emoji, (reactionCounts.get(emoji) || 0) + 1);
-            });
-            if (reactionCounts.size) {
-              const reactions = document.createElement('span');
-              reactions.className = 'game-over-reactions';
-              reactionCounts.forEach((count, emoji) => {
-                const chip = document.createElement('span');
-                chip.className = 'game-over-reaction';
-                chip.textContent = count > 1 ? `${emoji}${count}` : emoji;
-                reactions.appendChild(chip);
-              });
-              guessContent.appendChild(reactions);
-            }
-            td.appendChild(guessContent);
-          } else {
-            td.textContent = String(value);
-          }
-          row.appendChild(td);
-        });
-        tableBody.appendChild(row);
+  const makeTurnTable = turn => {
+    const section = document.createElement('section');
+    section.className = 'game-over-turn';
+    const heading = document.createElement('h3');
+    heading.className = 'game-over-turn-heading';
+    if (!turn) {
+      heading.textContent = 'No turn recorded';
+      section.appendChild(heading);
+      return section;
+    }
+    const teamName = turn.team[0].toUpperCase() + turn.team.slice(1);
+    const clueNumber = turn.number == null ? '' : ` (${turn.number})`;
+    heading.textContent = `Clue: ${turn.clue || ''}${clueNumber} | Team: ${teamName}`;
+    section.appendChild(heading);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'game-over-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'game-over-table';
+    const body = document.createElement('tbody');
+    const guesses = turn.guesses?.length ? turn.guesses : [null];
+    guesses.forEach(guess => {
+      const row = document.createElement('tr');
+      const color = ['red', 'blue', 'black', 'white'].includes(guess?.revealedType)
+        ? guess.revealedType
+        : 'white';
+      row.className = `guess-${color}`;
+      const wordCell = document.createElement('td');
+      wordCell.className = 'guess-word';
+      const guessContent = document.createElement('div');
+      guessContent.className = 'game-over-guess';
+      const word = document.createElement('span');
+      word.textContent = guess?.pass ? 'pass' : guess?.word || 'No revealed guesses';
+      guessContent.appendChild(word);
+      const reactionCounts = new Map();
+      (guess?.voters || []).forEach(voter => {
+        const emoji = voter.emoji || '👤';
+        reactionCounts.set(emoji, (reactionCounts.get(emoji) || 0) + 1);
       });
+      if (reactionCounts.size) {
+        const reactions = document.createElement('span');
+        reactions.className = 'game-over-reactions';
+        reactionCounts.forEach((count, emoji) => {
+          const chip = document.createElement('span');
+          chip.className = 'game-over-reaction';
+          chip.textContent = count > 1 ? `${emoji}${count}` : emoji;
+          reactions.appendChild(chip);
+        });
+        guessContent.appendChild(reactions);
+      }
+      wordCell.appendChild(guessContent);
+      const colorCell = document.createElement('td');
+      colorCell.textContent = guess?.pass || !guess ? '' : color;
+      row.append(wordCell, colorCell);
+      body.appendChild(row);
     });
-  });
-  if (!hasRecordedClue) {
-    const row = document.createElement('tr');
-    const cell = document.createElement('td');
-    cell.colSpan = 6;
-    cell.textContent = 'No clues or guesses were recorded.';
-    row.appendChild(cell);
-    tableBody.appendChild(row);
+    table.appendChild(body);
+    wrap.appendChild(table);
+    section.appendChild(wrap);
+    return section;
+  };
+
+  if (rounds.length) {
+    rounds.forEach((round, index) => {
+      const roundSection = document.createElement('section');
+      roundSection.className = 'game-over-round';
+      const header = document.createElement('div');
+      header.className = 'game-over-round-header';
+      const title = document.createElement('h3');
+      title.textContent = `Round: ${round.roundNumber ?? index + 1}`;
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.textContent = '−';
+      toggle.setAttribute('aria-label', `Minimize round ${round.roundNumber ?? index + 1}`);
+      const tables = document.createElement('div');
+      tables.className = 'game-over-round-tables';
+      const turns = round.turns || [];
+      const startingTeam = turns[0]?.team === 'blue' ? 'blue' : 'red';
+      const otherTeam = oppositeTeam(startingTeam);
+      const startingTurn = turns.find(turn => turn.team === startingTeam);
+      const otherTurn = turns.find(turn => turn.team === otherTeam);
+      tables.append(makeTurnTable(startingTurn), makeTurnTable(otherTurn));
+      toggle.addEventListener('click', () => {
+        tables.hidden = !tables.hidden;
+        toggle.textContent = tables.hidden ? '+' : '−';
+        toggle.setAttribute(
+          'aria-label',
+          `${tables.hidden ? 'Expand' : 'Minimize'} round ${round.roundNumber ?? index + 1}`
+        );
+      });
+      header.append(title, toggle);
+      roundSection.append(header, tables);
+      historySection.appendChild(roundSection);
+    });
+  } else {
+    const empty = document.createElement('p');
+    empty.textContent = 'No clues or guesses were recorded.';
+    historySection.appendChild(empty);
   }
-  table.appendChild(tableBody);
-  tableWrap.appendChild(table);
-  historySection.appendChild(tableWrap);
   review.appendChild(historySection);
 
   const closeButton = document.createElement('button');
@@ -4338,6 +4463,41 @@ function appendReviewReveals(review, oldBoard, newBoard, players, reactions, clu
   return next;
 }
 
+function appendReviewPass(review, clue) {
+  if (!clue?.word || !clue?.byTeam) return cloneGameReview(review);
+  const next = appendReviewTurn(review, clue);
+  const round = next.rounds[next.rounds.length - 1];
+  const turn = round?.turns?.[round.turns.length - 1];
+  if (turn && !turn.guesses.some(guess => guess.pass)) {
+    turn.guesses.push({
+      word: 'pass',
+      revealedType: 'white',
+      voters: [],
+      pass: true
+    });
+  }
+  return next;
+}
+
+async function recordLiveReviewPass() {
+  if (!liveRoomId) return false;
+  await liveBoardWriteQueue;
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('settings')
+    .eq('id', liveRoomId)
+    .single();
+  if (error || !room) {
+    console.error('Could not load the game review to record a pass:', error);
+    return false;
+  }
+  const settings = {
+    ...(room.settings || {}),
+    gameReview: appendReviewPass(room.settings?.gameReview, window.liveClueState)
+  };
+  return publishLivePatch({ settings });
+}
+
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
 
@@ -4433,6 +4593,28 @@ function renderPlayersPanel(players = {}) {
 
   advHeader.append(advTitle, advToggle);
   advanced.appendChild(advHeader);
+  if (hostDragAssignEnabled) {
+    advanced.addEventListener('dragover', event => {
+      event.preventDefault();
+      advanced.style.outline = '2px solid #555';
+    });
+    advanced.addEventListener('dragleave', event => {
+      if (!advanced.contains(event.relatedTarget)) advanced.style.outline = '';
+    });
+    advanced.addEventListener('drop', async event => {
+      event.preventDefault();
+      advanced.style.outline = '';
+      const playerId = event.dataTransfer.getData('text/player-id');
+      if (playerId && playerId !== livePlayerId) {
+        try {
+          await makePlayerHost(playerId);
+        } catch (error) {
+          console.error('Could not transfer host:', error);
+          await uiAlert('Could not make this player host. Check the room connection.');
+        }
+      }
+    });
+  }
 
   if (!hostAdvancedMinimized) {
     const advBody = document.createElement('div');
@@ -6741,6 +6923,9 @@ async function performAutoFlipNow(cellIndex) {
 
     const passAfter = ids.filter(id => state.passedPlayers[id]).length;
     if (ids.length > 0 && passAfter >= ids.length) {
+      if (!await recordLiveReviewPass()) {
+        await uiAlert('Could not record the pass in the game summary.');
+      }
       await endGuessTurn();
     }
   }
