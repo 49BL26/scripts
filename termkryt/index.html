@@ -159,6 +159,55 @@
     .modal-btn.c-white { background:#DFD1A5; color:#fff; border-color:#c9b98d; }
     .modal-btn.c-black { background:#212121; color:#fff; border-color:#000; }
     .modal-btn.danger  { background:#c62828; color:#fff; border-color:#8e0000; }
+
+    #game-over-overlay {
+        position:fixed; inset:0; z-index:5000; overflow-y:auto;
+        display:flex; justify-content:center; align-items:flex-start;
+        padding:16px; background:rgba(0,0,0,.72);
+    }
+    .game-over-review {
+        width:100%; max-width:900px; margin:auto; padding:20px;
+        border-radius:14px; background:#f8fafc; color:#172033;
+        box-shadow:0 12px 34px rgba(0,0,0,.4);
+    }
+    .game-over-heading {
+        margin:0 0 18px; text-align:center; white-space:pre-line;
+        font-size:clamp(24px, 5vw, 40px); line-height:1.2;
+    }
+    .game-over-section { margin:18px 0; }
+    .game-over-section h2 { margin:0 0 10px; font-size:20px; }
+    .game-over-board {
+        display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px;
+    }
+    .game-over-cell {
+        min-height:58px; display:grid; place-items:center; padding:6px;
+        border:2px solid transparent; border-radius:7px; text-align:center;
+        font-size:clamp(10px, 2vw, 16px); font-weight:700; overflow-wrap:anywhere;
+    }
+    .game-over-cell.red { background:#d32f2f; color:#fff; border-color:#b71c1c; }
+    .game-over-cell.blue { background:#1976d2; color:#fff; border-color:#0d47a1; }
+    .game-over-cell.white { background:#dfd1a5; color:#332b18; border-color:#c9b98d; }
+    .game-over-cell.black { background:#212121; color:#fff; border-color:#000; }
+    .game-over-rosters { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+    .game-over-team { padding:12px; border-radius:8px; background:#fff; }
+    .game-over-team h3 { margin:0 0 8px; }
+    .game-over-team.red h3 { color:#b71c1c; }
+    .game-over-team.blue h3 { color:#0d47a1; }
+    .game-over-team ul { margin:0; padding-left:22px; }
+    .game-over-bystanders { grid-column:1 / -1; }
+    .game-over-table-wrap { overflow-x:auto; }
+    .game-over-table { width:100%; border-collapse:collapse; background:#fff; }
+    .game-over-table th, .game-over-table td {
+        padding:8px; border:1px solid #cbd5e1; text-align:left; vertical-align:top;
+    }
+    .game-over-table th { background:#e2e8f0; }
+    .game-over-close { display:block; margin:18px auto 0; padding:10px 24px; }
+    @media (max-width:520px) {
+        .game-over-review { padding:14px; }
+        .game-over-rosters { grid-template-columns:1fr; }
+        .game-over-bystanders { grid-column:auto; }
+        .game-over-cell { min-height:46px; padding:3px; }
+    }
     
 /* ---------- WORD INPUT ASSISTANT ---------- */
 .assist-list {
@@ -1231,7 +1280,6 @@ body.chat-view-mode .live-chat-messages {
 <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.min.js"></script>
 <script src="keycards.js"></script>
 <script src="wordpairs.js"></script>
 <script src="wordscanner.js"></script>
@@ -1247,6 +1295,10 @@ body.chat-view-mode .live-chat-messages {
   const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
 
   let liveRoomId = null;
+  let gameOverOverlay = null;
+  let gameOverOverlayRoom = null;
+  let gameOverOverlayDismissed = false;
+  let suppressGameOverReview = false;
   let livePlayerId = null;
   let liveRole = null;
   let liveTeam = null;
@@ -1852,6 +1904,7 @@ async function endLiveGameAsHost() {
 window.endLiveGameAsHost = endLiveGameAsHost;
 
 async function leaveLiveRoomLocal() {
+  clearGameOverReview();
   if (typeof window.LiveChat?.reset === 'function') window.LiveChat.reset();
 
   // Leaving on purpose (❌) — do not auto-rejoin after refresh
@@ -2260,6 +2313,7 @@ if (state.settings) {
   if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
     window.LiveChat.applyFromRoomSettings(state.settings || {});
   }
+  showGameOverReview(state);
   // Use local liveRoomId (same IIFE) — do not rely on window here
   const chatPanel = document.getElementById('live-chat-panel');
   if (chatPanel) {
@@ -2870,68 +2924,281 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
   if (!liveRoomId) return false;
   if (!(liveRole === 'spymaster' || liveIsHost)) return false;
 
-  const snap = getLiveBoardSnapshot();
-  window.lastRedHasMore = !!snap.redHasMore;
+  clearGameOverReview();
+  suppressGameOverReview = true;
+  let snap;
+  try {
+    snap = getLiveBoardSnapshot();
+    window.lastRedHasMore = !!snap.redHasMore;
 
-  const clueState = {
-    word: null,
-    number: null,
-    byTeam: null,
-    turnTeam: snap.redHasMore ? 'red' : 'blue'
-  };
-  window.liveClueState = clueState;
-  lastBoardFingerprint = '';
+    const clueState = {
+      word: null,
+      number: null,
+      byTeam: null,
+      turnTeam: snap.redHasMore ? 'red' : 'blue'
+    };
+    window.liveClueState = clueState;
+    lastBoardFingerprint = '';
 
-  // Re-fetch so we never overwrite with a stripped liveRoomSettings
-  const { data: room } = await sb
-    .from('rooms')
-    .select('settings')
-    .eq('id', liveRoomId)
-    .single();
+    // Re-fetch so we never overwrite with a stripped liveRoomSettings
+    const { data: room } = await sb
+      .from('rooms')
+      .select('settings')
+      .eq('id', liveRoomId)
+      .single();
 
-  const settings = mergeRoomSettings(room?.settings || liveRoomSettings || {}, {
-    clue: clueState
-  });
-  settings.gameReview = { rounds: [] };
-  liveRoomSettings = settings;
+    const settings = mergeRoomSettings(room?.settings || liveRoomSettings || {}, {
+      clue: clueState
+    });
+    settings.gameReview = { rounds: [] };
+    liveRoomSettings = settings;
 
-  await publishLiveClueState(clueState);
-  await publishLivePatch({ board: snap, settings });
+    await publishLiveClueState(clueState);
+    await publishLivePatch({ board: snap, settings });
+  } finally {
+    suppressGameOverReview = false;
+    if (snap) {
+      showGameOverReview({
+        board: snap,
+        players: window.lastKnownPlayers || {},
+        settings: liveRoomSettings
+      });
+    }
+  }
   if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
   return true;
 };
 
-/** True when assassin is up or all red/blue agents are revealed. */
-function isLiveGameOver() {
-  const cells = document.querySelectorAll('#board .cell');
-  if (!cells.length) return false;
-  let redLeft = 0, blueLeft = 0, blackUp = false;
-  const trueCells = window.lastTrueBoardCells;
-  cells.forEach((cell, i) => {
-    let color = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k));
-    if (trueCells && trueCells[i] && trueCells[i].colorClass) {
-      color = trueCells[i].colorClass;
+function getLiveGameOutcome() {
+  const cells = Array.from(document.querySelectorAll('#board .cell'));
+  const trueCells = window.lastTrueBoardCells || [];
+  if (cells.length !== 25 || trueCells.length !== cells.length) return null;
+
+  const counts = { red: 0, blue: 0 };
+  const remaining = { red: 0, blue: 0 };
+  let deathFlipped = false;
+  trueCells.forEach((cell, index) => {
+    const color = cell.colorClass || 'white';
+    const flipped = cells[index].classList.contains('play-active');
+    if (color === 'red' || color === 'blue') {
+      counts[color]++;
+      if (!flipped) remaining[color]++;
     }
-    const up = cell.classList.contains('play-active');
-    if (color === 'black' && up) blackUp = true;
-    if (color === 'red' && !up) redLeft++;
-    if (color === 'blue' && !up) blueLeft++;
+    if (color === 'black' && flipped) deathFlipped = true;
   });
-  // Prefer true totals when known
-  if (trueCells && trueCells.length) {
-    redLeft = 0; blueLeft = 0; blackUp = false;
-    trueCells.forEach((c, i) => {
-      const cell = cells[i];
-      const up = cell && cell.classList.contains('play-active');
-      const color = c.colorClass || 'white';
-      if (color === 'black' && up) blackUp = true;
-      if (color === 'red' && !up) redLeft++;
-      if (color === 'blue' && !up) blueLeft++;
-    });
+
+  if (deathFlipped) {
+    const activeTeam = window.liveClueState?.byTeam || window.liveClueState?.turnTeam;
+    if (activeTeam === 'red' || activeTeam === 'blue') {
+      return { winner: oppositeTeam(activeTeam), reason: 'death' };
+    }
+    return null;
   }
-  return blackUp || redLeft === 0 || blueLeft === 0;
+  if (counts.red > 0 && remaining.red === 0) {
+    return { winner: 'red', reason: 'all-agents-found' };
+  }
+  if (counts.blue > 0 && remaining.blue === 0) {
+    return { winner: 'blue', reason: 'all-agents-found' };
+  }
+  return null;
+}
+
+function isLiveGameOver() {
+  return !!getLiveGameOutcome();
 }
 window.isLiveGameOver = isLiveGameOver;
+
+function clearGameOverReview() {
+  gameOverOverlay?.remove();
+  gameOverOverlay = null;
+  gameOverOverlayRoom = liveRoomId;
+  gameOverOverlayDismissed = false;
+  suppressGameOverReview = false;
+}
+
+function showGameOverReview(state) {
+  if (suppressGameOverReview || !liveRoomId || !state?.board) return;
+  if (gameOverOverlayRoom !== liveRoomId) {
+    gameOverOverlay?.remove();
+    gameOverOverlay = null;
+    gameOverOverlayRoom = liveRoomId;
+    gameOverOverlayDismissed = false;
+  }
+  if (gameOverOverlay || gameOverOverlayDismissed) return;
+
+  const outcome = getLiveGameOutcome();
+  if (!outcome) return;
+
+  const players = Object.values(state.players || {});
+  const rounds = state.settings?.gameReview?.rounds || [];
+  const overlay = document.createElement('div');
+  overlay.id = 'game-over-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'game-over-heading');
+
+  const review = document.createElement('div');
+  review.className = 'game-over-review';
+
+  const heading = document.createElement('h1');
+  heading.id = 'game-over-heading';
+  heading.className = 'game-over-heading';
+  heading.textContent = `Game over!\n${outcome.winner[0].toUpperCase()}${outcome.winner.slice(1)} team wins!`;
+  review.appendChild(heading);
+
+  const boardSection = document.createElement('section');
+  boardSection.className = 'game-over-section';
+  const boardTitle = document.createElement('h2');
+  boardTitle.textContent = 'Final board';
+  boardSection.appendChild(boardTitle);
+  const board = document.createElement('div');
+  board.className = 'game-over-board';
+  const boardCells = Array.from(document.querySelectorAll('#board .cell'));
+  boardCells.forEach((cell, index) => {
+    const finalCell = document.createElement('div');
+    finalCell.className = `game-over-cell ${trueCellsColor(index)}`;
+    finalCell.textContent =
+      cell.querySelector('.cell-text')?.textContent?.trim() || '';
+    board.appendChild(finalCell);
+  });
+  boardSection.appendChild(board);
+  review.appendChild(boardSection);
+
+  const rosterSection = document.createElement('section');
+  rosterSection.className = 'game-over-section';
+  const rosterTitle = document.createElement('h2');
+  rosterTitle.textContent = 'Team rosters';
+  rosterSection.appendChild(rosterTitle);
+  const rosters = document.createElement('div');
+  rosters.className = 'game-over-rosters';
+  ['red', 'blue'].forEach(team => {
+    const teamSection = document.createElement('section');
+    teamSection.className = `game-over-team ${team}`;
+    const title = document.createElement('h3');
+    title.textContent = `${team[0].toUpperCase()}${team.slice(1)} team`;
+    teamSection.appendChild(title);
+    const list = document.createElement('ul');
+    const members = players
+      .filter(player => player.team === team && player.role !== 'bystander')
+      .sort((a, b) =>
+        Number(b.role === 'spymaster') - Number(a.role === 'spymaster') ||
+        (a.name || '').localeCompare(b.name || '')
+      );
+    members.forEach(player => {
+      const item = document.createElement('li');
+      const icon = player.charIcon || '👤';
+      item.textContent =
+        `${icon} ${player.name || 'Player'}${player.role === 'spymaster' ? ' ★' : ''}`;
+      list.appendChild(item);
+    });
+    if (!members.length) {
+      const item = document.createElement('li');
+      item.textContent = 'No players';
+      list.appendChild(item);
+    }
+    teamSection.appendChild(list);
+    rosters.appendChild(teamSection);
+  });
+
+  const bystanders = players.filter(player => player.role === 'bystander');
+  if (bystanders.length) {
+    const bystanderSection = document.createElement('section');
+    bystanderSection.className = 'game-over-team game-over-bystanders';
+    const title = document.createElement('h3');
+    title.textContent = 'Bystanders';
+    bystanderSection.appendChild(title);
+    const list = document.createElement('ul');
+    bystanders
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      .forEach(player => {
+        const item = document.createElement('li');
+        item.textContent = `${player.charIcon || '👤'} ${player.name || 'Player'}`;
+        list.appendChild(item);
+      });
+    bystanderSection.appendChild(list);
+    rosters.appendChild(bystanderSection);
+  }
+  rosterSection.appendChild(rosters);
+  review.appendChild(rosterSection);
+
+  const historySection = document.createElement('section');
+  historySection.className = 'game-over-section';
+  const historyTitle = document.createElement('h2');
+  historyTitle.textContent = 'Clues and guesses';
+  historySection.appendChild(historyTitle);
+  const tableWrap = document.createElement('div');
+  tableWrap.className = 'game-over-table-wrap';
+  const table = document.createElement('table');
+  table.className = 'game-over-table';
+  const tableHead = document.createElement('thead');
+  const headerRow = document.createElement('tr');
+  ['Round', 'Team', 'Clue', 'Number', 'Guess', 'Card', 'Reactions'].forEach(label => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headerRow.appendChild(th);
+  });
+  tableHead.appendChild(headerRow);
+  table.appendChild(tableHead);
+  const tableBody = document.createElement('tbody');
+  let hasRecordedClue = false;
+  rounds.forEach(round => {
+    (round.turns || []).forEach(turn => {
+      hasRecordedClue = true;
+      const guesses = turn.guesses?.length ? turn.guesses : [null];
+      guesses.forEach(guess => {
+        const row = document.createElement('tr');
+        [
+          round.roundNumber ?? '',
+          turn.team ? `${turn.team[0].toUpperCase()}${turn.team.slice(1)}` : '',
+          turn.clue || '',
+          turn.number ?? '',
+          guess?.word || (guess ? '' : 'No revealed guesses'),
+          guess?.revealedType || '',
+          (guess?.voters || [])
+            .map(voter => `${voter.emoji || '👤'} ${voter.name || 'Player'}`)
+            .join(', ')
+        ].forEach(value => {
+          const td = document.createElement('td');
+          td.textContent = String(value);
+          row.appendChild(td);
+        });
+        tableBody.appendChild(row);
+      });
+    });
+  });
+  if (!hasRecordedClue) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 7;
+    cell.textContent = 'No clues or guesses were recorded.';
+    row.appendChild(cell);
+    tableBody.appendChild(row);
+  }
+  table.appendChild(tableBody);
+  tableWrap.appendChild(table);
+  historySection.appendChild(tableWrap);
+  review.appendChild(historySection);
+
+  const closeButton = document.createElement('button');
+  closeButton.type = 'button';
+  closeButton.className = 'game-over-close';
+  closeButton.textContent = 'Close';
+  closeButton.addEventListener('click', () => {
+    gameOverOverlayDismissed = true;
+    overlay.remove();
+    gameOverOverlay = null;
+  });
+  review.appendChild(closeButton);
+
+  overlay.appendChild(review);
+  document.body.appendChild(overlay);
+  gameOverOverlay = overlay;
+}
+
+function trueCellsColor(index) {
+  const color = window.lastTrueBoardCells?.[index]?.colorClass || 'white';
+  return ['red', 'blue', 'white', 'black'].includes(color) ? color : 'white';
+}
 
 function renderLiveClueUI() {
   const bar = document.getElementById('live-clue-bar');
@@ -3738,162 +4005,6 @@ function appendReviewReveals(review, oldBoard, newBoard, players, reactions, clu
   return next;
 }
 
-async function downloadLiveAfterActionReview() {
-  if (!liveRoomId || !liveIsHost) return;
-
-  if (!window.htmlToImage?.toPng) {
-    alert('The PNG export library did not load. Check your connection and try again.');
-    return;
-  }
-
-  const { data: room, error } = await sb
-    .from('rooms')
-    .select('board, players, settings')
-    .eq('id', liveRoomId)
-    .single();
-
-  if (error || !room) {
-    console.error('Could not load the game review:', error);
-    alert('Could not load the game review from Supabase.');
-    return;
-  }
-
-  const cells = room.board?.cellsData || room.board?.cells || [];
-  if (cells.length !== 25) {
-    alert('The room does not have a complete 5×5 board to export.');
-    return;
-  }
-
-  const colors = {
-    red: ['#ef4444', '#ffffff'],
-    blue: ['#3b82f6', '#ffffff'],
-    white: ['#e5e7eb', '#1f2937'],
-    black: ['#18181b', '#ffffff']
-  };
-
-  const root = document.createElement('div');
-  Object.assign(root.style, {
-    position: 'fixed',
-    left: '-10000px',
-    top: '0',
-    width: '900px',
-    padding: '28px',
-    background: '#f8fafc',
-    color: '#0f172a',
-    font: '14px system-ui, sans-serif'
-  });
-
-  const title = document.createElement('h1');
-  title.textContent = `Game After-Action Review — Room ${liveRoomId}`;
-  title.style.margin = '0 0 18px';
-  root.appendChild(title);
-
-  const grid = document.createElement('div');
-  Object.assign(grid.style, {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(5, 1fr)',
-    gap: '8px',
-    marginBottom: '20px'
-  });
-
-  cells.forEach(card => {
-    const cell = document.createElement('div');
-    const theme = colors[card.colorClass || card.color] || colors.white;
-    cell.textContent = card.text || '';
-    Object.assign(cell.style, {
-      minHeight: '54px',
-      display: 'grid',
-      placeItems: 'center',
-      padding: '8px',
-      borderRadius: '6px',
-      background: theme[0],
-      color: theme[1],
-      fontWeight: '700',
-      textAlign: 'center'
-    });
-    grid.appendChild(cell);
-  });
-  root.appendChild(grid);
-
-  const rosterTitle = document.createElement('h2');
-  rosterTitle.textContent = 'Team Rosters';
-  root.appendChild(rosterTitle);
-
-  const players = Object.values(room.players || {});
-  ['red', 'blue'].forEach(team => {
-    const row = document.createElement('p');
-    const members = players
-      .filter(player => player.team === team)
-      .map(player =>
-        `${player.charIcon || '👤'} ${player.name || 'Player'} (${player.role || 'player'})`
-      );
-    row.textContent = `${team.toUpperCase()}: ${members.join(', ') || 'No players'}`;
-    root.appendChild(row);
-  });
-
-  const historyTitle = document.createElement('h2');
-  historyTitle.textContent = 'Clues and Guesses';
-  root.appendChild(historyTitle);
-
-  const history = room.settings?.gameReview?.rounds || [];
-  history.forEach(round => {
-    const heading = document.createElement('h3');
-    heading.textContent = `ROUND ${round.roundNumber}`;
-    root.appendChild(heading);
-
-    (round.turns || []).forEach(turn => {
-      const section = document.createElement('section');
-      Object.assign(section.style, {
-        marginBottom: '14px',
-        padding: '12px',
-        border: '1px solid #cbd5e1',
-        borderRadius: '8px',
-        background: '#ffffff'
-      });
-
-      const turnTitle = document.createElement('strong');
-      turnTitle.textContent =
-        `${turn.team.toUpperCase()} TURN — ${turn.clue} ${turn.number}`;
-      turnTitle.style.color = colors[turn.team]?.[0] || '#0f172a';
-      section.appendChild(turnTitle);
-
-      if (!turn.guesses?.length) {
-        const noGuesses = document.createElement('p');
-        noGuesses.textContent = 'No revealed guesses recorded.';
-        section.appendChild(noGuesses);
-      }
-
-      (turn.guesses || []).forEach(guess => {
-        const guessRow = document.createElement('p');
-        const voters = (guess.voters || [])
-          .map(voter => `${voter.emoji} ${voter.name}`)
-          .join(', ');
-        guessRow.textContent =
-          `${guess.word} — ${guess.revealedType}` +
-          (voters ? ` | Reactions: ${voters}` : ' | No reactions recorded');
-        section.appendChild(guessRow);
-      });
-
-      root.appendChild(section);
-    });
-  });
-
-  document.body.appendChild(root);
-  try {
-    await document.fonts.ready;
-    const image = await window.htmlToImage.toPng(root, { pixelRatio: 2 });
-    const link = document.createElement('a');
-    link.download = `codenames-review-${liveRoomId}.png`;
-    link.href = image;
-    link.click();
-  } catch (exportError) {
-    console.error('Could not create the game review PNG:', exportError);
-    alert('Could not create the PNG. See the browser console for details.');
-  } finally {
-    root.remove();
-  }
-}
-
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
 
@@ -3993,12 +4104,6 @@ function renderPlayersPanel(players = {}) {
   if (!hostAdvancedMinimized) {
     const advBody = document.createElement('div');
     advBody.className = 'host-advanced-body';
-
-    const reviewButton = document.createElement('button');
-    reviewButton.type = 'button';
-    reviewButton.textContent = 'Download After-Action Review PNG';
-    reviewButton.addEventListener('click', downloadLiveAfterActionReview);
-    advBody.appendChild(reviewButton);
 
     // Swap teams
     const swapButton = document.createElement('button');
