@@ -2775,7 +2775,7 @@ function showRoomCode(code) {
 }
 	
 function canPublishLiveBoard() {
-  return !!liveRoomId && (liveRole === 'spymaster' || !!liveIsHost);
+  return !!liveRoomId && liveRole === 'spymaster';
 }
 
 // ---------- Live clue / turn ----------
@@ -6245,8 +6245,7 @@ async function onCardRevealed(cellIndex, color, opts) {
           return;
         }
 
-        const canManageBoard =
-          window.liveRole === 'spymaster' || !!window.liveIsHost;
+        const canManageBoard = window.liveRole === 'spymaster';
         if (canManageBoard) return;
 
         e.preventDefault();
@@ -8300,8 +8299,8 @@ cell.addEventListener('click', (e) => {
       return;
     }
 
-    // Live non-spymaster non-host: never open Player color modal
-    if (window.liveRole !== 'spymaster' && !window.liveIsHost) {
+    // Live players, including the host, cannot open the color modal.
+    if (window.liveRole !== 'spymaster') {
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -8357,8 +8356,8 @@ async function clearAllReactionsAndPublish() {
 }
 	
 async function handleCellClick(cell) {
-    // Live non-spymaster players must not use local Player color modal
-    if (window.liveRoomId && window.liveRole !== 'spymaster' && !window.liveIsHost) {
+    // Only a live spymaster may edit or reveal board cells.
+    if (window.liveRoomId && window.liveRole !== 'spymaster') {
       return;
     }
 
