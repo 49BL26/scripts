@@ -2071,19 +2071,28 @@ function getLiveBoardSnapshot() {
 }
 	
 let lastBoardFingerprint = '';
+let lastServerBoardFingerprint = null;
 
 function boardFingerprint(board) {
   if (!board) return '';
-  const raw = board.cellsData || board.cells || [];
-  // Compact string of what matters for display
-  return raw.map(c =>
-    (c.text || '') + ':' + (c.colorClass || '') + ':' + (c.isPlayFlipped ? '1' : '0')
-  ).join('|') + '#' + (board.isFlipped ? '1' : '0') + '#' + (board.currentRotation || board.rotation || 0);
+  const cells = board.cellsData || board.cells || [];
+
+  return JSON.stringify({
+    isFlipped: !!board.isFlipped,
+    rotation: Number(board.currentRotation ?? board.rotation ?? 0),
+    cells: cells.map(cell => ({
+      text: cell.text || '',
+      colorClass: cell.colorClass || cell.color || 'white',
+      isPlayFlipped: !!cell.isPlayFlipped,
+      isThink: !!(cell.isThink || cell.think),
+      seq: Number(cell.seq || 0)
+    }))
+  });
 }
 
 function applyLiveBoard(board, asSpymaster) {
   if (!board) return;
-
+  lastServerBoardFingerprint = boardFingerprint(board);
   let raw = board.cellsData || board.cells;
   if (!raw || !raw.length) return;
 
@@ -3273,13 +3282,96 @@ async function hostGrantTurn(kind, team) {
 
 window.hostGrantTurn = hostGrantTurn;
 	
-async function publishLivePatch(patch) {
+let liveBoardWriteQueue = Promise.resolve();
+
+async function writeLivePatch(patch) {
   if (!liveRoomId) return false;
 
-  const isBoardPatch = !!patch && Object.prototype.hasOwnProperty.call(patch, 'board');
+  const isBoardPatch =
+    !!patch && Object.prototype.hasOwnProperty.call(patch, 'board');
+
   if (isBoardPatch && !canPublishLiveBoard()) {
-    console.warn('Blocked: only spymasters may publish board updates.');
+    console.warn('Blocked: only spymasters and hosts may publish board updates.');
     return false;
+  }
+
+  if (isBoardPatch) {
+    const { data: current, error: readError } = await sb
+      .from('rooms')
+      .select('board, updated_at')
+      .eq('id', liveRoomId)
+      .single();
+
+    if (readError || !current) {
+      console.error('Could not read the current room board:', readError);
+      return false;
+    }
+
+    if (
+      lastServerBoardFingerprint &&
+      boardFingerprint(current.board) !== lastServerBoardFingerprint
+    ) {
+      const { data: latest, error: latestError } = await sb
+        .from('rooms')
+        .select('board, players, settings')
+        .eq('id', liveRoomId)
+        .single();
+
+      if (latestError || !latest) {
+        console.error('Could not refresh the changed room board:', latestError);
+        return false;
+      }
+
+      applyLiveRoomState(latest);
+      console.warn('Board changed elsewhere; discarded this stale edit.');
+      return false;
+    }
+
+    let update = sb
+      .from('rooms')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('id', liveRoomId);
+
+    update = current.updated_at == null
+      ? update.is('updated_at', null)
+      : update.eq('updated_at', current.updated_at);
+
+    const { data, error } = await update
+      .select('board, players, settings')
+      .maybeSingle();
+
+    if (error) {
+      console.error('Could not publish the room board:', error);
+      return false;
+    }
+
+    if (!data) {
+      const { data: latest, error: latestError } = await sb
+        .from('rooms')
+        .select('board, players, settings')
+        .eq('id', liveRoomId)
+        .single();
+
+      if (latestError || !latest) {
+        console.error('Could not refresh the room after a write conflict:', latestError);
+        return false;
+      }
+
+      applyLiveRoomState(latest);
+      console.warn('Board changed during the write; discarded this stale edit.');
+      return false;
+    }
+
+    applyLiveRoomState(data);
+
+    if (liveChannel) {
+      liveChannel.send({
+        type: 'broadcast',
+        event: 'room-state',
+        payload: { state: data, sender: livePlayerId }
+      });
+    }
+    return true;
   }
 
   const { data, error } = await sb
@@ -3306,11 +3398,26 @@ async function publishLivePatch(patch) {
   return true;
 }
 
+function publishLivePatch(patch) {
+  const task = liveBoardWriteQueue.then(
+    () => writeLivePatch(patch),
+    () => writeLivePatch(patch)
+  );
+
+  liveBoardWriteQueue = task.then(
+    () => undefined,
+    () => undefined
+  );
+
+  return task;
+}
+
 async function pushLiveBoard() {
   if (!canPublishLiveBoard()) {
-    console.warn('Blocked: player cannot push board updates.');
-    return;
+    console.warn('Blocked: only spymasters and hosts may edit the live board.');
+    return false;
   }
+
   return publishLivePatch({ board: getLiveBoardSnapshot() });
 }
 
@@ -8122,18 +8229,27 @@ function loadSavedState() {
 }
 
 function saveCurrentState() {
-    const cellsData = Array.from(board.getElementsByClassName('cell')).map(cell => ({
-        text: getText(cell),
-        colorClass: getColor(cell),
-        isPlayFlipped: cell.classList.contains('play-active'),
-        isThink: cell.classList.contains('think'),
-        seq: +cell.dataset.seq || 0
-    }));
-    localStorage.setItem('wordBoardState', JSON.stringify({ currentRotation, isFlipped, cellsData }));
+  pushHistory();
 
-    pushHistory();
+  if (window.liveRoomId) {
+    pushLiveBoard().catch(error => {
+      console.error('Could not save the live board:', error);
+    });
+    return;
+  }
 
-    if (typeof pushLiveBoard === 'function') pushLiveBoard();
+  const cellsData = Array.from(board.getElementsByClassName('cell')).map(cell => ({
+    text: getText(cell),
+    colorClass: getColor(cell),
+    isPlayFlipped: cell.classList.contains('play-active'),
+    isThink: cell.classList.contains('think'),
+    seq: +cell.dataset.seq || 0
+  }));
+
+  localStorage.setItem(
+    'wordBoardState',
+    JSON.stringify({ currentRotation, isFlipped, cellsData })
+  );
 }
 
 function initBoard(cellsData) {
