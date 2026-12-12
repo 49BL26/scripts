@@ -1475,13 +1475,15 @@ function getPlayerColor(player) {
 
 function updateLiveNameButton(players = {}) {
   const button = document.getElementById('live-name-button');
+  const input = document.getElementById('live-name-input');
   const me = players[livePlayerId];
 
   if (!button) return;
 
-  const color = getPlayerColor(me);
-  const name = me?.name || 'Name';
-  const icon = me?.charIcon || '';
+  const savedName = localStorage.getItem('termkryt-player-name') || '';
+  const color = me ? getPlayerColor(me) : 'beige';
+  const name = me?.name || (input && input.value.trim()) || savedName || 'Name';
+  const icon = me?.charIcon || (name !== 'Name' && typeof assignCharIcon === 'function' ? assignCharIcon(name) : '');
   button.textContent = icon ? `${icon} ${name}` : name;
   button.dataset.team = color;
   button.classList.remove('name-red', 'name-blue', 'name-beige');
@@ -6113,7 +6115,12 @@ function assignCharIcon(rawName) {
 function prefillLiveName() {
   const input = document.getElementById('live-name-input');
   if (!input) return;
-  if (!input.value.trim()) input.value = defaultLiveName();
+  const saved = sanitizeLiveName(localStorage.getItem('termkryt-player-name'));
+  if (saved) {
+    input.value = saved;
+  } else if (!input.value.trim()) {
+    input.value = defaultLiveName();
+  }
   updateLiveNameButton();
 }
 
@@ -6138,9 +6145,10 @@ if (nameInput) {
   // Wait until the script has finished initializing BROWSER_ANIMALS and OS_ANIMALS.
   setTimeout(() => {
     if (!nameInput.value.trim()) {
-      nameInput.value = defaultLiveName();
-      updateLiveNameButton()
+      const saved = sanitizeLiveName(localStorage.getItem('termkryt-player-name'));
+      nameInput.value = saved || defaultLiveName();
     }
+    updateLiveNameButton();
   }, 0);
 }
 
@@ -8299,17 +8307,18 @@ window.updateLiveNameButton = function () {
   if (!input || !button) return;
 
   const player = (window.lastKnownPlayers || {})[window.livePlayerId] || null;
-  const name = input.value.trim() || player?.name || 'Name';
+  const savedName = localStorage.getItem('termkryt-player-name') || '';
+  const name = player?.name || input.value.trim() || savedName || 'Name';
   const icon = player?.charIcon || '';
   button.textContent = icon ? `${icon} ${name}` : name;
   button.classList.remove('name-red', 'name-blue', 'name-beige');
-  if (!window.liveRoomId || !player) return;
 
-  const color = player.role === 'bystander' || player.team === 'beige'
+  const color = (!window.liveRoomId || !player || player.role === 'bystander' || player.team === 'beige')
     ? 'beige'
     : player.team === 'blue' ? 'blue' : 'red';
   button.classList.add(`name-${color}`);
 };
+
 
 window.editLiveName = async function () {
   const input = document.getElementById('live-name-input');
@@ -10131,17 +10140,21 @@ function uiSync() {
 
 const setup = l1 === 'setup', adv = l1 === 'advanced', host = l1 === 'host';
 
-// First time entering Online Play → ask for codename
+// Entering Online Play without a saved username → prompt for one
 if (host && !localStorage.getItem('termkryt-player-name')) {
   (async () => {
-    const answer = await uiPrompt('What is your codename?', '');
+    const input = document.getElementById('live-name-input');
+    const suggested = (input && input.value.trim()) || '';
+    const answer = await uiPrompt('What is your username?', suggested, {
+      title: 'Choose Username',
+      okLabel: 'Save'
+    });
     if (answer === null) return;
     const name = String(answer).trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
     if (!name) {
       await uiAlert('Enter a name (1–10 letters or numbers only).');
       return;
     }
-    const input = document.getElementById('live-name-input');
     if (input) input.value = name;
     localStorage.setItem('termkryt-player-name', name);
     updateLiveNameButton();
