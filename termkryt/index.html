@@ -598,9 +598,36 @@ body.grid-align-open {
 .host-advanced-body button {
   align-self: center;
 }
+.host-ban-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.host-ban-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+.host-ban-text.clamped {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.host-ban-toggle {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
 .host-swap-teams {
   order: -1;          /* forces it to the far left */
 }
+
 
 .host-auto-option {
   display: flex;
@@ -1318,6 +1345,7 @@ body.chat-view-mode .live-chat-messages {
   let liveHasExitedRoom = false;
   let hostPanelMinimized = false;
   let hostAdvancedMinimized = true; // Advanced options collapsed by default
+  let hostBanRangesExpanded = false; // show 1 line of banned ranges until '+' is clicked
   let hostDragAssignEnabled = true; // drag players onto team / spymaster slots
 
 let liveRoomSettings = { autoAssign: true };
@@ -4684,11 +4712,40 @@ function renderPlayersPanel(players = {}) {
     advBody.appendChild(clearBanBtn);
 
     if (typeof formatBannedWordIndexRanges === 'function') {
-      const banInfo = document.createElement('div');
-      banInfo.style.fontSize = '12px';
-      banInfo.style.opacity = '0.85';
-      banInfo.textContent = 'Banned word ranges: ' + formatBannedWordIndexRanges();
-      advBody.appendChild(banInfo);
+      const banRow = document.createElement('div');
+      banRow.className = 'host-ban-row';
+
+      const banText = document.createElement('div');
+      banText.className = 'host-ban-text' + (hostBanRangesExpanded ? '' : ' clamped');
+      banText.textContent = 'Banned word ranges: ' + formatBannedWordIndexRanges();
+
+      const banToggle = document.createElement('button');
+      banToggle.type = 'button';
+      banToggle.className = 'host-ban-toggle';
+      banToggle.textContent = hostBanRangesExpanded ? '−' : '+';
+      banToggle.title = hostBanRangesExpanded
+        ? 'Collapse banned word ranges'
+        : 'Show all banned word ranges';
+      banToggle.setAttribute('aria-label', banToggle.title);
+      banToggle.addEventListener('click', () => {
+        hostBanRangesExpanded = !hostBanRangesExpanded;
+        banText.classList.toggle('clamped', !hostBanRangesExpanded);
+        banToggle.textContent = hostBanRangesExpanded ? '−' : '+';
+        banToggle.title = hostBanRangesExpanded
+          ? 'Collapse banned word ranges'
+          : 'Show all banned word ranges';
+        banToggle.setAttribute('aria-label', banToggle.title);
+      });
+
+      banRow.append(banText, banToggle);
+      advBody.appendChild(banRow);
+
+      // Only show the '+' button if the text actually overflows 1 line when clamped
+      requestAnimationFrame(() => {
+        if (!hostBanRangesExpanded && banText.scrollWidth <= banText.clientWidth) {
+          banToggle.style.display = 'none';
+        }
+      });
     }
 
     // Auto-flip
