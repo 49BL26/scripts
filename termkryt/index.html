@@ -2245,6 +2245,13 @@ function applyLiveBoard(board, asSpymaster) {
   let raw = board.cellsData || board.cells;
   if (!raw || !raw.length) return;
 
+  if (window.__pendingLocalReveals && window.__pendingLocalReveals.size) {
+    raw = raw.map((cell, idx) =>
+      window.__pendingLocalReveals.has(idx) ? { ...cell, isPlayFlipped: true } : cell
+    );
+  }
+
+
   // Personal view rotation (non-host only)
   if (!liveIsHost && localBoardRotation) {
     raw = rotateCellsArray(raw, localBoardRotation);
@@ -4044,9 +4051,20 @@ async function writeLivePatch(
     return true;
   }
 
+  let resolvedPatch = { ...patch };
+  if (typeof patch.settingsPatch === 'function') {
+    const { data: latestRoom } = await sb
+      .from('rooms')
+      .select('settings')
+      .eq('id', liveRoomId)
+      .single();
+    resolvedPatch.settings = patch.settingsPatch(latestRoom?.settings);
+    delete resolvedPatch.settingsPatch;
+  }
+
   const { data, error } = await sb
     .from('rooms')
-    .update({ ...patch, updated_at: new Date().toISOString() })
+    .update({ ...resolvedPatch, updated_at: new Date().toISOString() })
     .eq('id', liveRoomId)
     .select('board, players, settings')
     .single();
@@ -6434,30 +6452,18 @@ function ensureLivePlayerName() {
 
 async function persist() {
     if (!window.liveRoomId || typeof window.publishLivePatch !== 'function') return;
-
-    // Re-fetch full settings so we never destroy settings.clue
-    let base = window.liveRoomSettings || {};
-    try {
-      const { data: room } = await window.sb
-        .from('rooms')
-        .select('settings')
-        .eq('id', window.liveRoomId)
-        .single();
-      if (room?.settings) base = room.settings;
-    } catch (err) {
-      console.error('persist(): could not read room settings, using local copy', err);
-    }
-
-    const liveClue = window.liveClueState;
-    const hasLiveClue = !!(liveClue && liveClue.word && liveClue.byTeam);
-
-    const settings = {
-      ...base,
-      chat: snapshot(),
-      // A live in-memory clue always wins over a possibly stale base
-      clue: hasLiveClue ? liveClue : (base.clue ?? liveClue ?? null)
-    };
-    await window.publishLivePatch({ settings });
+    await window.publishLivePatch({
+      settingsPatch: (currentSettings) => {
+        const base = currentSettings || window.liveRoomSettings || {};
+        const liveClue = window.liveClueState;
+        const hasLiveClue = !!(liveClue && liveClue.word && liveClue.byTeam);
+        return {
+          ...base,
+          chat: snapshot(),
+          clue: hasLiveClue ? liveClue : (base.clue ?? liveClue ?? null)
+        };
+      }
+    });
   }
 
   async function broadcast(event, payload) {
@@ -9332,12 +9338,13 @@ async function handleCellClick(cell) {
         const action = document.getElementById('spy-action').value;
         if (action === 'flip') {
             const nowRevealed = !cell.classList.contains('play-active');
-            let revealedIndex = null;
+            let revealedIndex = Number(cell.dataset.index);
             let revealedColor = null;
             cell.classList.toggle('play-active', nowRevealed);
             if (nowRevealed) {
+              if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
+              window.__pendingLocalReveals.add(revealedIndex);
               unthink(cell);
-              revealedIndex = Number(cell.dataset.index);
               // Prefer true color in live games (player view may show white)
               revealedColor = ['red', 'blue', 'white', 'black'].find(k => cell.classList.contains(k)) || 'white';
               const trueCells = window.lastTrueBoardCells;
@@ -9354,11 +9361,21 @@ async function handleCellClick(cell) {
             }
             updateStats();
             if (typeof window.pushLiveBoard === 'function') {
-              const saved = await window.pushLiveBoard({
-                preserveRevealed: nowRevealed
-              });
+              let saved = false;
+              try {
+                saved = await window.pushLiveBoard({
+                  preserveRevealed: nowRevealed
+                });
+              } finally {
+                if (nowRevealed && window.__pendingLocalReveals) {
+                  window.__pendingLocalReveals.delete(revealedIndex);
+                }
+              }
               if (!saved) return;
             } else {
+              if (nowRevealed && window.__pendingLocalReveals) {
+                window.__pendingLocalReveals.delete(revealedIndex);
+              }
               saveCurrentState();
             }
             if (nowRevealed && typeof window.LiveChat?.onCardRevealed === 'function') {
