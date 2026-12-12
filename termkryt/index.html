@@ -1750,16 +1750,21 @@ async function hostifySelf() {
   liveRoomSettings = room.settings || getAutoAssignmentSettings();
 
   // 5. Refresh the UI and board identically to hostGame()
-  showRoomCode(liveRoomId);
-  showHostPlayersPanel(true);
-  applyLiveRoomState({
+  const nextState = {
+    host_id: livePlayerId,
     board: room.board,
     players: updatedPlayers,
     settings: liveRoomSettings
-  });
+  };
+  showRoomCode(liveRoomId);
+  showHostPlayersPanel(true);
+  applyLiveRoomState(nextState);
   updateLiveNameButton(updatedPlayers);
   enterLiveMode({ isHost: true });
+  saveLiveSession();
+  await broadcastLiveState(nextState);
 }
+
 
 window.hostifySelf = hostifySelf;
 
@@ -3029,7 +3034,6 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
     settings.gameReview = { rounds: [] };
     liveRoomSettings = settings;
 
-    await publishLiveClueState(clueState);
     await publishLivePatch({ board: snap, settings });
   } finally {
     suppressGameOverReview = false;
@@ -4693,11 +4697,25 @@ function renderPlayersPanel(players = {}) {
     banBtn.addEventListener('click', () => {
       if (typeof banCurrentBoardWordsForSession === 'function') {
         banCurrentBoardWordsForSession();
+        renderPlayersPanel(players);
       } else {
         alert('Ban helper not loaded.');
       }
     });
     advBody.appendChild(banBtn);
+
+    const clearBanBtn = document.createElement('button');
+    clearBanBtn.type = 'button';
+    clearBanBtn.textContent = 'Clear Banlist';
+    clearBanBtn.addEventListener('click', () => {
+      if (typeof clearSessionBanlist === 'function') {
+        clearSessionBanlist();
+        renderPlayersPanel(players);
+      } else {
+        alert('Clear banlist helper not loaded.');
+      }
+    });
+    advBody.appendChild(clearBanBtn);
 
     const clearBanBtn = document.createElement('button');
     clearBanBtn.type = 'button';
@@ -6448,8 +6466,19 @@ function ensureLivePlayerName() {
   }
 
   function renderReactions() {
+    const rot = (!window.liveIsHost && typeof window.getLocalBoardRotation === 'function')
+      ? window.getLocalBoardRotation()
+      : 0;
+    const unrotIdx = (i) => {
+      const t = ((4 - (rot % 4)) % 4);
+      let r = Math.floor(i / 5), c = i % 5;
+      for (let k = 0; k < t; k++) { const nr = c; c = 4 - r; r = nr; }
+      return r * 5 + c;
+    };
     document.querySelectorAll('#board .cell').forEach(cell => {
-      const key = String(cell.dataset.index);
+      const screenIdx = Number(cell.dataset.index);
+      const rootIdx = Number.isFinite(screenIdx) && rot ? unrotIdx(screenIdx) : screenIdx;
+      const key = String(rootIdx);
       let layer = cell.querySelector('.cell-reactions');
       if (!layer) {
         layer = document.createElement('div');
