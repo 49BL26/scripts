@@ -205,6 +205,7 @@
     .game-over-round-header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
     .game-over-round-header h3 { margin:0; }
     .game-over-round-tables { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; align-items:start; }
+    .game-over-round-tables[hidden] { display:none !important; }
     .game-over-turn { min-width:0; }
     .game-over-turn-heading { margin:0 0 6px; font-size:14px; }
     .game-over-table-wrap { overflow-x:auto; }
@@ -3303,6 +3304,7 @@ function showGameOverReview(state, force = false) {
       tables.append(makeTurnTable(startingTurn), makeTurnTable(otherTurn));
       toggle.addEventListener('click', () => {
         tables.hidden = !tables.hidden;
+        header.style.marginBottom = tables.hidden ? '0' : '';
         toggle.textContent = tables.hidden ? '+' : '−';
         toggle.setAttribute(
           'aria-label',
