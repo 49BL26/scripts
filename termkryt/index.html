@@ -4710,19 +4710,6 @@ function renderPlayersPanel(players = {}) {
     clearBanBtn.addEventListener('click', () => {
       if (typeof clearSessionBanlist === 'function') {
         clearSessionBanlist();
-        renderPlayersPanel(players);
-      } else {
-        alert('Clear banlist helper not loaded.');
-      }
-    });
-    advBody.appendChild(clearBanBtn);
-
-    const clearBanBtn = document.createElement('button');
-    clearBanBtn.type = 'button';
-    clearBanBtn.textContent = 'Clear Banlist';
-    clearBanBtn.addEventListener('click', () => {
-      if (typeof clearSessionBanlist === 'function') {
-        clearSessionBanlist();
       } else {
         alert('Clear banlist helper not loaded.');
       }
