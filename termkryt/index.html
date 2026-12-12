@@ -1070,7 +1070,7 @@ body.chat-view-mode .live-chat-messages {
   <!-- Host only: player list + role controls -->
   <div id="live-players-panel" style="display:none; margin-top:10px; padding:10px; border:1px solid #444;border-radius:8px; max-width:420px;"></div>
 
-  </div>
+
 </div>
 
 
@@ -5243,19 +5243,15 @@ function renderSelfRoleControls(players = {}) {
 
   if (!canChoose) return;
 
-  teamSelect.value =
-    me.role === 'bystander' && me.team === 'beige'
-      ? 'beige'
-      : (me.role === 'bystander'
-          ? (me.previousTeam || 'red')
-          : me.team);
-
-  roleSelect.value = me.role || 'player';
+  teamSelect.value = me.role === 'bystander'
+    ? 'beige'
+    : (me.team || 'red');
 
   roleSelect.value = me.role || 'player';
 
   teamSelect.disabled = false;
   roleSelect.disabled = false;
+
 }
 	
 function hasTeamSpymaster(players, team, exceptPlayerId) {
@@ -8086,11 +8082,11 @@ paintGrid(best, 'Final');
 
 // Final safety pass: force any remaining duplicate text to blank
 const seen = new Set();
-cells.forEach(cell => {
+cells.forEach((cell, i) => {
   const text = (cell.querySelector('.cell-text')?.textContent || '').trim().toLowerCase();
   if (!text || text.startsWith('card ')) return;
   if (seen.has(text)) {
-    cell.querySelector('.cell-text').textContent = `Card ${i+1}`;   // or `Card ${i+1}` if you prefer
+    cell.querySelector('.cell-text').textContent = `Card ${i+1}`;
   } else {
     seen.add(text);
   }
@@ -8590,7 +8586,7 @@ function executeCommand(raw) {
 		'host':            () => hostifySelf(),
 		'end':             () => endLiveGameAsHost(),
 		'exit':            () => exitLiveGame(),
-		'kick':            () => kickLivePlayer(uiPrompt('Kick who?', '')),
+		'kick':            async () => { const id = await uiPrompt('Kick who?', ''); if (id) kickLivePlayer(id); },
 		'j':               () => joinGame(prompt('What is the room code?')),
 		'jubilee':         () => clearSessionBanlist(),
 		'wban':            () => banCurrentBoardWordsForSession(),
@@ -9132,9 +9128,8 @@ function pushHistory() {
     boardHistory.push(snap);
     if (boardHistory.length > HISTORY_MAX) {
         boardHistory.shift();
-    } else {
-        historyIndex++;
     }
+    historyIndex = boardHistory.length - 1;
 
     updateHistoryButtons();
 }
@@ -10277,13 +10272,13 @@ document.getElementById('scan-camera').addEventListener('change', handleScanFile
 
   function refreshDragMode() {
     const l1 = (document.getElementById('op1') || {}).value;
-    const tool = (document.getElementById('op2-setup') || {}).value;
-    dragEnabled = (l1 === 'setup' && tool === 'words');
+    const mode = (document.getElementById('mode-select') || {}).value;
+    dragEnabled = (l1 === 'setup' && mode === 'text');
     boardEl.classList.toggle('drag-mode', dragEnabled);
     if (!dragEnabled) cleanup();
   }
 
-  ['op1', 'op2-setup'].forEach(function (id) {
+  ['op1', 'mode-select'].forEach(function (id) {
     const el = document.getElementById(id);
     if (el) el.addEventListener('change', function () { setTimeout(refreshDragMode, 0); });
   });
