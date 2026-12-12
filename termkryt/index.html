@@ -1113,18 +1113,6 @@ body.chat-view-mode .live-chat-messages {
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
 			<input type="file" id="scan-camera" accept="image/*" capture="environment" style="display:none;">
-		<button onclick="hostGame()">Host Game</button>
-		<button onclick="joinGame(prompt('Room code?'))">Join Game</button>
-		<span id="live-room-label" style="
-		  display:none;
-		  margin-left:8px;
-		  padding:6px 12px;
-		  border-radius:8px;
-		  background:#222;
-		  color:#fff;
-		  font:14px system-ui;
-		  vertical-align:middle;
-		"></span>
     </div>
 
     <div class="control-group" id="g-words">
@@ -6280,10 +6268,6 @@ function ensureLivePlayerName() {
   return name;
 }
 	
-function randomPlayerId() {
-  return 'p_' + Math.random().toString(36).slice(2, 10);
-}
-	
   // Expose for onclick handlers + LiveChat module
   window.hostGame = hostGame;
   window.joinGame = joinGame;
@@ -10259,13 +10243,6 @@ loadSavedState();
 </script>
 
 <script>
-document.getElementById('scan-file').addEventListener('change', function (e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
-  startGridAlign(file);          // opens the draggable grid on the photo
-  e.target.value = '';
-});
-
 function handleScanFile(e) {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
