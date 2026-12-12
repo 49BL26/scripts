@@ -3145,14 +3145,19 @@ function showGameOverReview(state, force = false) {
   boardSection.appendChild(boardTitle);
   const board = document.createElement('div');
   board.className = 'game-over-board';
-  const boardCells = Array.from(document.querySelectorAll('#board .cell'));
-  boardCells.forEach((cell, index) => {
+  let stateCells = state.board?.cellsData || state.board?.cells || [];
+  if (!liveIsHost && localBoardRotation && stateCells.length === 25) {
+    stateCells = rotateCellsArray(stateCells, localBoardRotation);
+  }
+  stateCells.forEach((cellData, index) => {
     const finalCell = document.createElement('div');
-    const revealed = !!window.lastTrueBoardCells?.[index]?.isPlayFlipped;
+    const color = ['red', 'blue', 'white', 'black'].includes(cellData?.colorClass || cellData?.color)
+      ? (cellData.colorClass || cellData.color)
+      : trueCellsColor(index);
+    const revealed = !!cellData?.isPlayFlipped;
     finalCell.className =
-      `game-over-cell ${trueCellsColor(index)}${revealed ? ' revealed' : ''}`;
-    finalCell.textContent =
-      cell.querySelector('.cell-text')?.textContent?.trim() || '';
+      `game-over-cell ${color}${revealed ? ' revealed' : ''}`;
+    finalCell.textContent = (cellData?.text || '').trim();
     board.appendChild(finalCell);
   });
   boardSection.appendChild(board);
@@ -6200,25 +6205,7 @@ async function saveOwnRoleChoice() {
   players[livePlayerId] = normalizePlayerState(me, {
     team,
     role,
-	charIcon: assignCharIcon(name)
-  });
-
-  if (!['red', 'blue', 'beige'].includes(team)) return;
-
-  if (role === 'spymaster' &&
-      hasTeamSpymaster(players, team, livePlayerId)) {
-    await uiAlert(
-      `The ${team} team already has a spymaster.`
-    );
-
-    renderSelfRoleControls(players);
-    return;
-  }
-
-  players[livePlayerId] = normalizePlayerState(me, {
-    team,
-    role,
-	charIcon: assignCharIcon(name)
+    charIcon: assignCharIcon(me.name)
   });
 
   const { data: updated, error: updateError } = await sb
@@ -8150,6 +8137,12 @@ function showModal(cfg) {
 
         modalInput.style.display = 'none';
         modalArea.style.display  = 'none';
+        const qrEl = document.getElementById('modal-qr');
+        if (qrEl && !cfg.keepQr) {
+            qrEl.style.display = 'none';
+            qrEl.innerHTML = '';
+            overlay.classList.remove('fullscreen');
+        }
         modalField = null;
         if (cfg.input === 'text') modalField = modalInput;
         if (cfg.input === 'area') modalField = modalArea;
@@ -10116,7 +10109,6 @@ const sel = document.getElementById('mode-select');
 if (sel) sel.value = mode;
 handleModeChange();
 if (typeof refreshDragMode === 'function') refreshDragMode();
-    if (typeof refreshDragMode === 'function') refreshDragMode();
 }
 
 /* ===== COLOR KEY CARD ASSISTANT ===== */
