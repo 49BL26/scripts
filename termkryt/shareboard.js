@@ -172,6 +172,7 @@ function shareBoardUrl(colorblind = false) {
     return showModal({
         title: currentTitle(),
         message: '',
+        keepQr: true,
         dismiss: null,
         buttons: [
             {
