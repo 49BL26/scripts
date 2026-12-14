@@ -1129,6 +1129,7 @@ body.chat-view-mode .live-chat-messages {
 		<button onclick="switchPairs()">Flip Cards 🙃</button>
 		<button onclick="clearBoard(false)">New Board 🗑️</button>
 		<button onclick="clearBoardColors()">Clear Colors ▢</button>
+		<button onclick="applyNewWordsOnly()">Draw New Words 📝</button>
 		<button onclick="applyNewKeyOnly()" alt="Assign colors to cards">Apply New Key 🗝️</button>
 		<button onclick="randomizeBoard()">Generate New Game 🎲</button>
 		<button id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
@@ -8512,6 +8513,52 @@ async function applyNewKeyOnly() {
 
   thinkCounter = 1;
   keyReset();
+  updateStats();
+
+  if (typeof pushHistory === 'function') pushHistory();
+  try {
+    const cellsData = Array.from(board.getElementsByClassName('cell')).map(cell => ({
+      text: getText(cell),
+      colorClass: getColor(cell),
+      isPlayFlipped: cell.classList.contains('play-active'),
+      isThink: cell.classList.contains('think'),
+      seq: +cell.dataset.seq || 0
+    }));
+    localStorage.setItem(
+      'wordBoardState',
+      JSON.stringify({ currentRotation, isFlipped, cellsData })
+    );
+  } catch (e) { /* ignore */ }
+
+  if (typeof window.clearLiveClueForNewBoard === 'function') {
+    try {
+      await window.clearLiveClueForNewBoard();
+    } catch (err) {
+      console.error('clearLiveClueForNewBoard failed:', err);
+    }
+  }
+}
+
+async function applyNewWordsOnly() {
+  if (!Array.isArray(WORD_PAIRS) || !WORD_PAIRS.length) {
+    uiAlert('wordpairs.js not loaded — check script order.');
+    return;
+  }
+
+  const cells = [...board.getElementsByClassName('cell')];
+  const words = randomWords(25);
+  if (words.length < 25) {
+    uiAlert('Not enough unbanned word pairs remain to fill all 25 cards.');
+    return;
+  }
+
+  cells.forEach((cell, i) => {
+    cell.classList.remove('play-active', 'think');
+    delete cell.dataset.seq;
+    cell.querySelector('.cell-text').textContent = words[i];
+  });
+
+  thinkCounter = 1;
   updateStats();
 
   if (typeof pushHistory === 'function') pushHistory();
