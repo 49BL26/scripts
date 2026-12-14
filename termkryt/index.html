@@ -10427,6 +10427,29 @@ keyInit();
 uiSync();          // must run BEFORE the board loads
 loadSavedState();
 
+(function handleAppShortcut() {
+    const params = new URLSearchParams(location.search);
+    const shortcut = params.get('shortcut');
+    if (!shortcut) return;
+
+    // Clean ?shortcut= from the URL so refreshing doesn't re-trigger it
+    const cleanUrl = new URL(location.href);
+    cleanUrl.searchParams.delete('shortcut');
+    history.replaceState({}, '', cleanUrl);
+
+    if (shortcut === 'host') {
+        const op1 = document.getElementById('op1');
+        if (op1) { op1.value = 'host'; uiSync(); }
+    } else if (shortcut === 'new') {
+        const op1 = document.getElementById('op1');
+        if (op1) { op1.value = 'spymaster'; uiSync(); }
+        if (typeof randomizeBoard === 'function') randomizeBoard();
+    } else if (shortcut === 'scan') {
+        setTimeout(() => {
+            if (typeof scanShareQR === 'function') scanShareQR();
+        }, 150);
+    }
+})();
 
 (function autoImportFromUrl() {
     const raw = decodeURIComponent(location.hash.slice(1));
