@@ -1,0 +1,8 @@
+{
+  "name": "TermKryt",
+  "short_name": "TermKryt",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f0f2f5",
+  "theme_color": "#1976d2"
+}
