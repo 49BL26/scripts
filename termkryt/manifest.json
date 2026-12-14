@@ -11,5 +11,25 @@
       "sizes": "512x512",
       "type": "image/png"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Host Online Game",
+      "short_name": "Host",
+      "url": "./index.html?shortcut=host",
+      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+    },
+    {
+      "name": "Generate New Game",
+      "short_name": "New Game",
+      "url": "./index.html?shortcut=new",
+      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+    },
+    {
+      "name": "Scan QR Code",
+      "short_name": "Scan QR",
+      "url": "./index.html?shortcut=scan",
+      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+    }
   ]
 }
