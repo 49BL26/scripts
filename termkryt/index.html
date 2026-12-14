@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TermKryt</title>
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
     * { box-sizing: border-box; }
     body {
@@ -1127,20 +1130,20 @@ body.chat-view-mode .live-chat-messages {
 		<button onclick="clearBoard(false)">New Board 🗑️</button>
 		<button onclick="clearBoardColors()">Clear Colors ▢</button>
 		<button onclick="randomizeBoard()">Generate New Game 🎲</button>
-
 		<button id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
-
 		<label for="key-majority">Majority:</label>
         <select id="key-majority" onchange="keyUpdate()">
             <option value="r">Red</option>
             <option value="b">Blue</option>
         </select>
-
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
 			<input type="file" id="scan-camera" accept="image/*" capture="environment" style="display:none;">
+        <button type="button" onclick="banCurrentBoardWordsForSession(); updateSetupBanRanges();">Ban Current Words 🚫</button>
+        <button type="button" onclick="clearSessionBanlist(); updateSetupBanRanges();">Clear Banlist 🧹</button>
+        <span id="setup-ban-ranges" style="font-size:12px; color:#555; width:100%; text-align:center;"></span>
     </div>
 
     <div class="control-group" id="g-words">
@@ -8594,6 +8597,7 @@ function banCurrentBoardWordsForSession({ silent = false } = {}) {
     }
   });
   saveSessionBannedWords();
+  updateSetupBanRanges();
   if (!silent) {
     alert(
       'Banned ' + added + ' visible word(s) this board.\n' +
@@ -8606,7 +8610,19 @@ function banCurrentBoardWordsForSession({ silent = false } = {}) {
 function clearSessionBanlist() {
   sessionBannedWords.clear();
   saveSessionBannedWords();
+  updateSetupBanRanges();
+  if (typeof renderPlayersPanel === 'function' && window.lastKnownPlayers) {
+    renderPlayersPanel(window.lastKnownPlayers);
+  }
   alert('Session banlist cleared.');
+}
+
+function updateSetupBanRanges() {
+  const el = document.getElementById('setup-ban-ranges');
+  if (!el) return;
+  el.textContent = sessionBannedWords.size
+    ? 'Banned word ranges: ' + formatBannedWordIndexRanges()
+    : '';
 }
 
 function randomWords(n = 25) {
@@ -10169,6 +10185,7 @@ if (host && !localStorage.getItem('termkryt-player-name')) {
 	show('g-spy',      l1 === 'spymaster');
 	show('g-host',    host);
     show('g-setup',    setup);
+    if (setup) updateSetupBanRanges();
     show('g-adv',      adv);
     show('g-colors',   adv && sec === 'colors');
     show('g-reorient', adv && sec === 'reorient');
@@ -10511,6 +10528,7 @@ const OFFLINE_CACHE = 'termkryt-offline';
 const CORE_ASSETS = [
   './',
   './index.html',
+  './manifest.json',
   './keycards.js',
   './wordpairs.js',
   './wordscanner.js',
