@@ -1129,6 +1129,7 @@ body.chat-view-mode .live-chat-messages {
 		<button onclick="switchPairs()">Flip Cards 🙃</button>
 		<button onclick="clearBoard(false)">New Board 🗑️</button>
 		<button onclick="clearBoardColors()">Clear Colors ▢</button>
+		<button onclick="applyNewKeyOnly()" alt="Assign colors to cards">Apply New Key 🗝️</button>
 		<button onclick="randomizeBoard()">Generate New Game 🎲</button>
 		<button id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
 		<label for="key-majority">Majority:</label>
@@ -8483,6 +8484,51 @@ async function randomizeBoard() {
   } catch (e) { /* ignore */ }
 
   // MUST go through the live IIFE helper (liveRoomId is not in scope here)
+  if (typeof window.clearLiveClueForNewBoard === 'function') {
+    try {
+      await window.clearLiveClueForNewBoard();
+    } catch (err) {
+      console.error('clearLiveClueForNewBoard failed:', err);
+    }
+  }
+}
+
+async function applyNewKeyOnly() {
+  if (!KEY_POOL.length) {
+    uiAlert('keycards.js not loaded — check script order.');
+    return;
+  }
+
+  const cells = [...board.getElementsByClassName('cell')];
+  const currentCells = cells.map(cell => ({ colorClass: getColor(cell) }));
+  const layout = chooseDifferentKeyLayout(currentCells)
+    || KEY_POOL[Math.floor(Math.random() * KEY_POOL.length)];
+
+  cells.forEach((cell, i) => {
+    const c = layout.g[i];
+    cell.className = 'cell ' + (c === 'd' ? 'black' : c === 'r' ? 'red' : c === 'b' ? 'blue' : 'white');
+    delete cell.dataset.seq;
+  });
+
+  thinkCounter = 1;
+  keyReset();
+  updateStats();
+
+  if (typeof pushHistory === 'function') pushHistory();
+  try {
+    const cellsData = Array.from(board.getElementsByClassName('cell')).map(cell => ({
+      text: getText(cell),
+      colorClass: getColor(cell),
+      isPlayFlipped: cell.classList.contains('play-active'),
+      isThink: cell.classList.contains('think'),
+      seq: +cell.dataset.seq || 0
+    }));
+    localStorage.setItem(
+      'wordBoardState',
+      JSON.stringify({ currentRotation, isFlipped, cellsData })
+    );
+  } catch (e) { /* ignore */ }
+
   if (typeof window.clearLiveClueForNewBoard === 'function') {
     try {
       await window.clearLiveClueForNewBoard();
