@@ -1205,6 +1205,8 @@ body.chat-view-mode .live-chat-messages {
         <button onclick="shareBoardUrl()">Copy Share Link</button>
         <button onclick="shareBoardUrl(true)">Copy Colorblind Share Link</button>
         <button onclick="importDataString()">Import Board Setup</button>
+		<button onclick="cacheWebappForOffline()">Cache Webapp for Offline Play</button>
+        <button onclick="clearOfflineCache()">Un-Cache Webapp</button>
     </div>
 </div>
 	
@@ -1330,7 +1332,9 @@ body.chat-view-mode .live-chat-messages {
   const SUPABASE_ANON = 'sb_publishable_E607zJubcmiDofo4XwKBjQ_6HhIBuQG';
 
   // Use a dedicated name so we never clash with the library's window.supabase
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+const sb = window.supabase
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON)
+  : null;
 
   let liveRoomId = null;
   let gameOverOverlay = null;
@@ -10500,5 +10504,80 @@ document.getElementById('scan-camera').addEventListener('change', handleScanFile
   document.addEventListener('touchcancel', function () { cleanup(); });
 })();
 </script>
+
+<script>
+const OFFLINE_CACHE = 'termkryt-offline';
+
+const CORE_ASSETS = [
+  './',
+  './index.html',
+  './keycards.js',
+  './wordpairs.js',
+  './wordscanner.js',
+  './shareboard.js',
+  'https://jsdelivr.net',
+  'https://jsdelivr.net',
+  'https://jsdelivr.net'
+];
+
+async function populateOfflineCache() {
+  const cache = await caches.open(OFFLINE_CACHE);
+  await Promise.all(
+    CORE_ASSETS.map((url) =>
+      fetch(url)
+        .then((res) => { if (res.ok) return cache.put(url, res); })
+        .catch(() => {})
+    )
+  );
+}
+
+async function cacheWebappForOffline() {
+  if (!('serviceWorker' in navigator)) {
+    await uiAlert('Offline caching is not supported in this browser.');
+    return;
+  }
+
+  showModal({
+    title: 'Caching Webapp…',
+    message: 'Saving core files (~350 KB) for offline play…',
+    buttons: [],
+    dismiss: null
+  });
+
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js');
+    await reg.update();
+    await navigator.serviceWorker.ready;
+    await populateOfflineCache();
+
+    settleModal(true);
+    await uiAlert('TermKryt is cached (~350 KB) and ready for offline play!', 'Cached');
+  } catch (err) {
+    settleModal(null);
+    await uiAlert('Caching failed: ' + err.message, 'Error');
+  }
+}
+
+async function clearOfflineCache() {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.getRegistration('./sw.js');
+  if (reg) await reg.unregister();
+  await caches.delete(OFFLINE_CACHE);
+  await uiAlert('Offline cache deleted and phone storage freed.', 'Un-Cached');
+}
+
+// Silently refresh ONLY if the user previously opted into caching
+window.addEventListener('load', async () => {
+  if (!('serviceWorker' in navigator) || !navigator.onLine) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('./sw.js');
+    if (!reg || !(await caches.has(OFFLINE_CACHE))) return;
+    await reg.update();
+    await populateOfflineCache();
+  } catch (e) { /* ignore offline errors */ }
+});
+</script>
+
+
 </body>
 </html>
