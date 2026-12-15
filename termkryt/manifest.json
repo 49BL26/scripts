@@ -22,6 +22,12 @@
       "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
     },
     {
+      "name": "Join Room",
+      "short_name": "Join",
+      "url": "./index.html?shortcut=join",
+      "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
+    },
+    {
       "name": "Generate New Game",
       "short_name": "New Game",
       "url": "./index.html?shortcut=new",
