@@ -10713,20 +10713,19 @@ window.addEventListener('load', () => {
     cleanUrl.searchParams.delete('shortcut');
     history.replaceState({}, '', cleanUrl);
 
-    const op1 = document.getElementById('op1');
+    setTimeout(() => {
+        const op1 = document.getElementById('op1');
 
-    if (shortcut === 'host') {
-        if (op1) { op1.value = 'host'; uiSync(); }
-        if (typeof window.hostGame === 'function') window.hostGame();
-    } else if (shortcut === 'join') {
-        if (op1) { op1.value = 'host'; uiSync(); }
-        if (typeof window.joinGame === 'function') window.joinGame();
-    } else if (shortcut === 'new') {
-        if (op1) { op1.value = 'spymaster'; uiSync(); }
-        if (typeof randomizeBoard === 'function') randomizeBoard();
-    } else if (shortcut === 'scan') {
-        if (typeof scanShareQR === 'function') scanShareQR();
-    }
+        if (shortcut === 'host') {
+            if (op1) { op1.value = 'host'; uiSync(); }
+            if (typeof window.hostGame === 'function') window.hostGame();
+        } else if (shortcut === 'join') {
+            if (op1) { op1.value = 'host'; uiSync(); }
+            if (typeof window.joinGame === 'function') window.joinGame();
+        } else if (shortcut === 'scan') {
+            if (typeof scanShareQR === 'function') scanShareQR();
+        }
+    }, 200);
 });
 </script>
 
