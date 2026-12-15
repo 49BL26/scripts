@@ -1,35 +1,44 @@
 {
+  "id": "/scripts/termkryt/index.html",
   "name": "TermKryt",
   "short_name": "TermKryt",
-  "start_url": "./index.html",
+  "start_url": "/scripts/termkryt/index.html",
+  "scope": "/scripts/termkryt/",
   "display": "standalone",
   "background_color": "#f0f2f5",
   "theme_color": "#1976d2",
   "icons": [
     {
-      "src": "icon-512.png?v=3",
+      "src": "icon-512.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ],
   "shortcuts": [
     {
       "name": "Host Online Game",
       "short_name": "Host",
-      "url": "./index.html?shortcut=host",
-      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+      "url": "/scripts/termkryt/index.html?shortcut=host",
+      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Generate New Game",
       "short_name": "New Game",
-      "url": "./index.html?shortcut=new",
-      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+      "url": "/scripts/termkryt/index.html?shortcut=new",
+      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Scan QR Code",
       "short_name": "Scan QR",
-      "url": "./index.html?shortcut=scan",
-      "icons": [{ "src": "icon-512.png?v=3", "sizes": "512x512" }]
+      "url": "/scripts/termkryt/index.html?shortcut=scan",
+      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
