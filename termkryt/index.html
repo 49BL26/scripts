@@ -1153,6 +1153,7 @@ body.chat-view-mode .live-chat-messages {
         </select>
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
+		<button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
 			<input type="file" id="scan-camera" accept="image/*" capture="environment" style="display:none;">
@@ -10085,6 +10086,152 @@ function buildDataString(colorblind = false) {
     return flags + codes + ':' + words.join(';');
 }
 
+/* ============================================================
+   AI SOLITAIRE PROMPT GENERATOR (Phonetic Camouflage Cipher)
+   ============================================================ */
+const PHONETIC_CAMOUFLAGE_AXES = [
+    {
+        // THEME 1: AUTHENTIC WELSH ORTHOGRAPHY
+        poles: {
+            A: { desc: "3-letter Welsh words", words: ["CWM", "LLU", "DWR", "BYD", "GWY", "TYN", "RHY", "LLW", "GWR", "BWL"] },
+            B: { desc: "3-letter IATA airport codes", words: ["CWL", "WLG", "YWG", "YOW", "WRO", "WUH", "LPL", "BWN", "YUM", "WAW"] },
+            C: { desc: "3-letter ISO 4217 currency codes", words: ["AWG", "BWP", "RWF", "TWD", "UYU", "YER", "GYD", "PYG", "BYN", "LYD"] },
+            D: { desc: "3-letter ISO 639-2 language codes", words: ["CYM", "HYE", "TWI", "WOL", "YID", "YOR", "WAY", "WAL", "WLN", "GWI"] }
+        }
+    },
+    {
+        // THEME 2: STRICT HAWAIIAN ORTHOGRAPHY
+        poles: {
+            A: { desc: "3-letter Hawaiian words", words: ["AUA", "IAU", "OIA", "ULA", "MUA", "KOA", "LUA", "POA", "WAI", "KAI"] },
+            B: { desc: "3-letter Japanese words (romaji)", words: ["AOI", "IKE", "IMO", "INU", "KAO", "KOI", "OKA", "ONI", "UME", "UMI"] },
+            C: { desc: "3-letter IATA airport codes", words: ["UIO", "KUA", "LAI", "MAU", "NAO", "PAE", "WIA", "HUA", "HUI", "LAE"] },
+            D: { desc: "3-letter ISO 639-2 language codes", words: ["AKA", "ALE", "EWE", "HAI", "HMO", "ILO", "KAU", "LAO", "NIU", "PAU"] }
+        }
+    },
+    {
+        // THEME 3: NATURAL CZECH ORTHOGRAPHY
+        poles: {
+            A: { desc: "3-letter Czech words", words: ["VLK", "KRK", "TRN", "VRH", "SRN", "ANO", "LES", "DEN", "OKO", "LED"] },
+            B: { desc: "3-letter IATA airport codes", words: ["PRG", "BRN", "OSR", "KRS", "TRD", "BRS", "DRS", "GRZ", "KSC", "BTS"] },
+            C: { desc: "3-letter ISO 4217 currency codes", words: ["CZK", "PLN", "HRK", "RSD", "MDL", "BRL", "CLP", "LKR", "SRD", "RON"] },
+            D: { desc: "3-letter ISO 639-2 language codes", words: ["CES", "SLK", "POL", "HRV", "SRP", "SLV", "CHV", "KRC", "DSB", "KRL"] }
+        }
+    }
+];
+
+function buildCamouflagedColorList(cells, aiTeam) {
+    const axis = PHONETIC_CAMOUFLAGE_AXES[Math.floor(Math.random() * PHONETIC_CAMOUFLAGE_AXES.length)];
+    const keys = ["A", "B", "C", "D"].sort(() => Math.random() - 0.5);
+    const [myKey, enemyKey, assassinKey, bystanderKey] = keys;
+
+    const enemyTeam = aiTeam === 'RED' ? 'blue' : 'red';
+    const roleToPole = {
+        [aiTeam.toLowerCase()]: axis.poles[myKey],
+        [enemyTeam]: axis.poles[enemyKey],
+        black: axis.poles[assassinKey],
+        white: axis.poles[bystanderKey]
+    };
+
+    const colorLines = cells.map((cell, i) => {
+        if (cell.classList.contains('play-active')) {
+            return `${i + 1}. [REVEALED]`;
+        }
+        const pole = roleToPole[getColor(cell)];
+        const word = pole.words[Math.floor(Math.random() * pole.words.length)];
+        return `${i + 1}. ${word}`;
+    });
+
+    return {
+        myDesc: roleToPole[aiTeam.toLowerCase()].desc,
+        enemyDesc: roleToPole[enemyTeam].desc,
+        assassinDesc: roleToPole.black.desc,
+        bystanderDesc: roleToPole.white.desc,
+        colorLines: colorLines.join('\n')
+    };
+}
+
+async function copySolitairePrompt() {
+    const role = await askChoice(
+        'AI Solitaire Role',
+        'What role should the chatbot play?',
+        [
+            { label: 'AI Spymaster (gives clue)', value: 'spymaster', primary: true },
+            { label: 'AI Guesser (guesses your clue)', value: 'guesser' },
+            { label: 'Cancel', value: null }
+        ]
+    );
+    if (!role) return;
+
+    const team = await askChoice(
+        'AI Team',
+        'Which team is the AI playing for?',
+        [
+            { label: 'Red', value: 'RED', swatch: 'red' },
+            { label: 'Blue', value: 'BLUE', swatch: 'blue' }
+        ]
+    );
+    if (!team) return;
+
+    const cells = Array.from(document.querySelectorAll('#board .cell'));
+    const words = cells.map((cell, i) => {
+        const t = getText(cell).trim();
+        return isPlaceholder(t, i) ? `Card ${i + 1}` : t.toUpperCase();
+    });
+
+    let promptText = '';
+
+    if (role === 'spymaster') {
+        const numberedWords = words.map((w, i) => `${i + 1}. ${w}`).join('\n');
+        const key = buildCamouflagedColorList(cells, team);
+
+        promptText = [
+            `You are playing Codenames as the ${team} Spymaster.`,
+            `Board Words (1-25):\n${numberedWords}`,
+            `Color Key (1-25):\n${key.colorLines}`,
+            `Key Rules (determine each card's color by classifying its 3-letter Color Key token; NEVER print the decoded key):`,
+            `- ${key.myDesc} = YOUR TEAM (${team}) — connect these!`,
+            `- ${key.enemyDesc} = ENEMY TEAM — avoid!`,
+            `- ${key.assassinDesc} = ASSASSIN — strictly avoid!`,
+            `- ${key.bystanderDesc} = BYSTANDER — avoid!`,
+            `- [REVEALED] = Already revealed on the board (ignore).`,
+            `Task: Give a single one-word clue and a number for your remaining unrevealed ${team} words while strictly avoiding the Assassin and opposing words.`,
+            `STRICT OUTPUT RULE: Output ONLY the clue word and number (e.g., OCEAN, 2). Do not show your decoding, reasoning, or any other text.`
+        ].join('\n\n');
+
+    } else {
+        const clue = await uiPrompt('Enter your clue and number (e.g., OCEAN, 2):', '', {
+            title: 'Your Clue for the AI',
+            okLabel: 'Copy Prompt'
+        });
+        if (!clue || !clue.trim()) return;
+
+        const availableWords = [];
+        const revealedWords = [];
+        cells.forEach((cell, i) => {
+            if (cell.classList.contains('play-active')) {
+                revealedWords.push(`${words[i]} (${getColor(cell)})`);
+            } else {
+                availableWords.push(words[i]);
+            }
+        });
+
+        promptText = [
+            `You are playing Codenames as the ${team} Field Operative (Guesser).`,
+            `Available Unrevealed Words: ${availableWords.join(', ')}`,
+            revealedWords.length ? `Already Revealed Words (do not guess): ${revealedWords.join(', ')}` : '',
+            `Your Spymaster's clue is: ${clue.trim()}`,
+            `Task: Select the best available unrevealed words matching the clue, ordered from most confident to least confident.`,
+            `STRICT OUTPUT RULE: Output ONLY a numbered list of the guessed words in order. Do not include explanations or any other text.`
+        ].filter(Boolean).join('\n\n');
+    }
+
+    if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promptText);
+        await uiAlert('Solitaire prompt copied! Paste it directly into your chatbot.', 'Copied');
+    } else {
+        await uiShowText('Copy this prompt and paste it into your chatbot:', promptText, 'AI Solitaire Prompt');
+    }
+}
 
 function parseAnyFormat(s) {
     if (!s) return null;
