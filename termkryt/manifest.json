@@ -28,12 +28,6 @@
       "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
     },
     {
-      "name": "Generate New Game",
-      "short_name": "New Game",
-      "url": "./index.html?shortcut=new",
-      "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
-    },
-    {
       "name": "Scan QR Code",
       "short_name": "Scan QR",
       "url": "./index.html?shortcut=scan",
