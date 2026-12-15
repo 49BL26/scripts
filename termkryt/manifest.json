@@ -10,12 +10,6 @@
   "icons": [
     {
       "src": "icon-512.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
@@ -26,19 +20,19 @@
       "name": "Host Online Game",
       "short_name": "Host",
       "url": "/scripts/termkryt/index.html?shortcut=host",
-      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
     },
     {
       "name": "Generate New Game",
       "short_name": "New Game",
       "url": "/scripts/termkryt/index.html?shortcut=new",
-      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
     },
     {
       "name": "Scan QR Code",
       "short_name": "Scan QR",
       "url": "/scripts/termkryt/index.html?shortcut=scan",
-      "icons": [{ "src": "icon-512.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
     }
   ]
 }
