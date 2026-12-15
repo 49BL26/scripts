@@ -1153,6 +1153,7 @@ body.chat-view-mode .live-chat-messages {
         </select>
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
+		<button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
 		<button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
@@ -10234,6 +10235,25 @@ async function copySolitairePrompt() {
     } else {
         await uiShowText('Copy this prompt and paste it into your chatbot:', promptText, 'AI Solitaire Prompt');
     }
+}
+
+async function startSolitaireGuesserGame() {
+    // 1. Mask the board FIRST so colors never flash on screen
+    board.classList.add('solitaire-blind');
+    
+    // 2. Generate a fresh random board in the background
+    await randomizeBoard();
+    
+    // 3. Switch mode to Spymaster -> Flip so clicking a card reveals its true hidden color
+    const op1 = document.getElementById('op1');
+    if (op1) {
+        op1.value = 'spymaster';
+        uiSync();
+    }
+    const spyAction = document.getElementById('spy-action');
+    if (spyAction) spyAction.value = 'flip';
+    
+    await uiAlert('New game generated with hidden colors! Click "Copy AI Solitaire Prompt" to get the bot\'s first clue, then click cards to reveal your guesses.', 'Solitaire Ready');
 }
 
 function parseAnyFormat(s) {
