@@ -10151,25 +10151,28 @@ function buildCamouflagedColorList(cells, aiTeam) {
 }
 
 async function copySolitairePrompt() {
-    const role = await askChoice(
-        'AI Solitaire Role',
-        'What role should the chatbot play?',
-        [
+    const role = await showModal({
+        title: 'AI Solitaire Role',
+        message: 'What role should the chatbot play?',
+        dismiss: null,
+        buttons: [
             { label: 'AI Spymaster (gives clue)', value: 'spymaster', primary: true },
             { label: 'AI Guesser (guesses your clue)', value: 'guesser' },
             { label: 'Cancel', value: null }
         ]
-    );
+    });
     if (!role) return;
 
-    const team = await askChoice(
-        'AI Team',
-        'Which team is the AI playing for?',
-        [
+    const team = await showModal({
+        title: 'AI Team',
+        message: 'Which team is the AI playing for?',
+        dismiss: null,
+        buttons: [
             { label: 'Red', value: 'RED', swatch: 'red' },
-            { label: 'Blue', value: 'BLUE', swatch: 'blue' }
+            { label: 'Blue', value: 'BLUE', swatch: 'blue' },
+            { label: 'Cancel', value: null }
         ]
-    );
+    });
     if (!team) return;
 
     const cells = Array.from(document.querySelectorAll('#board .cell'));
