@@ -10261,7 +10261,12 @@ async function copySolitairePrompt() {
             `- ${key.bystanderDesc} = BYSTANDER — avoid!`,
             `- [REVEALED] = Already revealed on the board (ignore).`,
             `Task: Give a single one-word clue and a number for your remaining unrevealed ${team} words while strictly avoiding the Assassin and opposing words.`,
-            `STRICT OUTPUT RULE: Output ONLY the clue word and number (e.g., OCEAN, 2). Do not show your decoding, reasoning, or any other text.`
+            `STRICT OUTPUT RULE: Output ONLY the clue word and number (e.g., OCEAN, 2). Do not show your decoding, reasoning, or any other text other than whatever anallysis you need strictly in Georgian script (ქართული) verifying the sorted buckets, candidate connections, and trap check—NEVER include any English words, numbers, or Latin letters in the Georgian section. Then, on a new final line, output ONLY the English clue word and number (e.g., OCEAN, 2)..`
+			`1. KEY SEPARATION: Use the 3-letter Color Key ONLY to sort the 25 English board words into buckets (RED, ENEMY, ASSASSIN, BYSTANDER). Completely discard the meanings of the foreign words/codes immediately after sorting—base your clue 100% on the English board words, as the guesser cannot see the key.`
+			`2. EXACT COUNT: Never assume a target count before decoding. Only group RED words that share a strong, natural English association. If only 1 or 2 connect cleanly, give a 1 or 2.`
+			`3. FALSE-POSITIVE TRAP CHECK: Before finalizing your clue, scan every unrevealed ENEMY, ASSASSIN, and BYSTANDER English word on the board. Ask: "Would a normal English speaker pick any of these non-RED words for my clue?" If a non-RED word is an obvious or stronger match than your intended targets (e.g., cluing BODY when TOOTH is an enemy word), reject the clue and pick a safer one.`
+			`4. LEGALITY CHECK: Ensure your clue is a single word and is not a substring, superstring, or root form of any unrevealed board word.`
+
         ].join('\n\n');
 
     } else {
