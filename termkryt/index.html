@@ -10162,7 +10162,7 @@ function seededShuffle(arr, rng) {
     return copy;
 }
 
-function buildCamouflagedColorList(cells, aiTeam) {
+function buildCamouflagedBoardLines(cells, words, aiTeam) {
     // 1. Build a board fingerprint from all 25 words + true colors (ignoring revealed state so codes stay fixed all game)
     const boardSig = cells.map((cell, i) => {
         const w = (getText(cell).trim() || `Card ${i + 1}`).toUpperCase();
@@ -10191,15 +10191,15 @@ function buildCamouflagedColorList(cells, aiTeam) {
     };
     const cursors = { A: 0, B: 0, C: 0, D: 0 };
 
-    const colorLines = cells.map((cell, i) => {
+    const boardLines = cells.map((cell, i) => {
         const color = getColor(cell);
         const key = roleToKey[color];
         const codeWord = decks[key][cursors[key]++]; // Always advance cursor so revealed cards keep indices stable
 
         if (cell.classList.contains('play-active')) {
-            return `${i + 1}. [REVEALED]`;
+            return `${i + 1}. ${words[i]} - [REVEALED]`;
         }
-        return `${i + 1}. ${codeWord}`;
+        return `${i + 1}. ${words[i]} - ${codeWord}`;
     });
 
     const myKey = aiTeam === 'RED' ? redKey : blueKey;
@@ -10210,7 +10210,7 @@ function buildCamouflagedColorList(cells, aiTeam) {
         enemyDesc: axis.poles[enemyKey].desc,
         assassinDesc: axis.poles[assassinKey].desc,
         bystanderDesc: axis.poles[bystanderKey].desc,
-        colorLines: colorLines.join('\n')
+        boardLines: boardLines.join('\n')
     };
 }
 
@@ -10250,6 +10250,13 @@ async function copySolitairePrompt() {
         }
     }
 
+    const playerNotes = await uiPrompt(
+        'Optional: Share your thought process, what you ruled out, or domains you know well:',
+        '',
+        { title: 'Your Chain of Thought (Optional)', okLabel: 'Copy Prompt' }
+    );
+    if (playerNotes === null) return;
+
     const cells = Array.from(document.querySelectorAll('#board .cell'));
     const words = cells.map((cell, i) => {
         const t = getText(cell).trim();
@@ -10259,28 +10266,28 @@ async function copySolitairePrompt() {
     let promptText = '';
 
     if (role === 'spymaster') {
-        const numberedWords = words.map((w, i) => `${i + 1}. ${w}`).join('\n');
-        const key = buildCamouflagedColorList(cells, team);
+        const boardData = buildCamouflagedBoardLines(cells, words, team);
 
         promptText = [
             `You are playing Codenames as the ${team} Spymaster.`,
-            `Board Words (1-25):\n${numberedWords}`,
-            `Color Key (1-25):\n${key.colorLines}`,
-            `Key Rules (determine each card's color by classifying its 3-letter Color Key token; NEVER print the decoded key):`,
-            `- ${key.myDesc} = YOUR TEAM (${team}) — connect these!`,
-            `- ${key.enemyDesc} = ENEMY TEAM — avoid!`,
-            `- ${key.assassinDesc} = ASSASSIN — strictly avoid!`,
-            `- ${key.bystanderDesc} = BYSTANDER — avoid!`,
+            `Board & Color Key (1-25):\n${boardData.boardLines}`,
+            `Key Rules (determine each card's color by classifying the 3-letter code after the hyphen; NEVER print the decoded key):`,
+            `- ${boardData.myDesc} = YOUR TEAM (${team}) — connect these!`,
+            `- ${boardData.enemyDesc} = ENEMY TEAM — avoid!`,
+            `- ${boardData.assassinDesc} = ASSASSIN — strictly avoid!`,
+            `- ${boardData.bystanderDesc} = BYSTANDER — avoid!`,
             `- [REVEALED] = Already revealed on the board (ignore).`,
+            playerNotes.trim() ? `Guesser's Thought Process / Notes: "${playerNotes.trim()}"` : '',
             `Task: Give a single one-word clue and a number for your remaining unrevealed ${team} words while strictly avoiding the Assassin and opposing words.`,
             `STRICT OUTPUT RULE: Output ONLY the clue word and number (e.g., OCEAN, 2). Do not show your decoding, reasoning, or any other text other than whatever analysis you need strictly in Georgian script (ქართული) verifying the sorted buckets, candidate connections, and trap check—NEVER include any English words, numbers, or Latin letters in the Georgian section. Then, on a new final line, output ONLY the English clue word and number (e.g., OCEAN, 2).`,
             `1. KEY SEPARATION: Use the 3-letter Color Key ONLY to sort the 25 English board words into buckets (${team}, ENEMY, ASSASSIN, BYSTANDER). Completely discard the meanings of the foreign words/codes immediately after sorting—base your clue 100% on the English board words, as the guesser cannot see the key.`,
-            `2. PUSH FOR 3+ WITH PROPERTY & CATEGORY DESCRIPTORS: Prefer 3+ word connections over 2-word clues to maintain board tempo. Actively look for broad adjectival properties or categorical descriptors (e.g., ARTIFICIAL, WESTERN, LIVING, SHARP, PLACES) that link otherwise disparate ${team} nouns across different domains—even if the 3rd word is a slightly looser fit. Only drop to 2 or 1 if no safe 3-word cluster exists.`,
-            `3. FALSE-POSITIVE TRAP CHECK (PRIMARY SENSES FIRST): Scan every unrevealed non-${team} word, judging traps by their primary, default English category or literal properties rather than distant tangential associations (e.g., WALL is a structure and CONCERT is an event, so neither is a primary trap for PLACES). Reject a clue only if a non-${team} word's primary meaning or obvious property outranks or directly rivals one of your intended targets.`,
-            `4. LEGALITY CHECK: Ensure your clue is a single word and is not a substring, superstring, or root form of any unrevealed board word.`,
-			`5. PART-OF-SPEECH & POLYSEMY CHECK (VERB / NOUN / IDIOM SHIFTS): Actively scan both nominal (noun) and verbal (verb/idiomatic) meanings of every unrevealed board word—including less common verb senses (e.g., "foot" -> "foot the bill", "table" -> "table a motion", "duck" -> "duck down"). Use secondary/verbal meanings to unlock clever multi-word connections on your ${team} cards when the idiom is well-known, AND include those secondary senses in your trap check so an overlooked verb meaning on an Enemy or Assassin card doesn't accidentally hijack your clue.`,
-			`6. COLLOCATION & RANK-ORDER BUFFER (ALL 25 CARDS): Mentally test [CLUE + BOARD WORD] and [BOARD WORD + CLUE]—including common plural/inflected forms (e.g., "park car", "parked cars", "car park")—across all 25 unrevealed cards to catch tight compounds, idioms, pop-culture titles, and misleading antonyms. Rank ALL unrevealed cards from strongest to weakest association with your clue. Let K be the number of ${team} words that rank strictly higher than the strongest non-${team} red herring. If K = 0 (meaning a trap outranks your best target), reject the clue immediately—not even "1" is safe. Otherwise, set your clue number N strictly below K (N ≤ K - 1) so the guesser stops safely before reaching the trap. Auto-reject immediately if the Assassin has any plausible link.`
-        ].join('\n\n');
+            `2. TOP-DOWN SEARCH (ALL WORDS DOWN TO MINIMUM 3): Start by attempting to link ALL remaining unrevealed ${team} words together with a single sweeping property or category descriptor (e.g., ARTIFICIAL, WESTERN, LIVING, SHARP, PLACES), then step down one card at a time (N-1, N-2...) until you find the largest clean cluster. Enforce a strict minimum of 3 words whenever 3 or more unrevealed ${team} words remain on the board (only give 2 or 1 if fewer than 3 ${team} words remain).`,
+            `3. PLAYER PROFILE & THEORY OF MIND: Continuously build and update a mental model of the guesser's knowledge base, vocabulary strengths, and blind spots from their previous guesses, misses, and notes in this conversation. Lean into specialized domains/idioms they know well and avoid obscure jargon they have missed.`,
+            `4. FALSE-POSITIVE TRAP CHECK (PRIMARY SENSES FIRST): Scan every unrevealed non-${team} word, judging traps by their primary, default English category or literal properties rather than distant tangential associations (e.g., WALL is a structure and CONCERT is an event, so neither is a primary trap for PLACES). Reject a clue only if a non-${team} word's primary meaning or obvious property outranks or directly rivals one of your intended targets.`,
+            `5. LEGALITY CHECK: Ensure your clue is a single word and is not a substring, superstring, or root form of any unrevealed board word.`,
+            `6. PART-OF-SPEECH & POLYSEMY CHECK (VERB / NOUN / IDIOM SHIFTS): Actively scan both nominal (noun) and verbal (verb/idiomatic) meanings of every unrevealed board word—including less common verb senses (e.g., "foot" -> "foot the bill", "table" -> "table a motion", "duck" -> "duck down"). Use secondary/verbal meanings to unlock clever multi-word connections on your ${team} cards when the idiom is well-known, AND include those secondary senses in your trap check so an overlooked verb meaning on an Enemy or Assassin card doesn't accidentally hijack your clue.`,
+            `7. COLLOCATION & RANK-ORDER BUFFER (FINAL GATE — ALL 25 CARDS): Mentally test [CLUE + BOARD WORD] and [BOARD WORD + CLUE]—including common plural/inflected forms (e.g., "park car", "parked cars", "car park")—across all 25 unrevealed cards to catch tight compounds, idioms, pop-culture titles, and misleading antonyms. Rank ALL unrevealed cards from strongest to weakest association with your clue. Let K be the number of ${team} words that rank strictly higher than the strongest non-${team} red herring. If K = 0 (meaning a trap outranks your best target), reject the clue immediately—not even "1" is safe. Otherwise, set your clue number N strictly below K (N ≤ K - 1) so the guesser stops safely before reaching the trap. Auto-reject immediately if the Assassin has any plausible link.`
+        ].filter(Boolean).join('\n\n');
 
     } else {
         const clue = await uiPrompt('Enter your clue and number (e.g., OCEAN, 2):', '', {
@@ -10303,6 +10310,7 @@ async function copySolitairePrompt() {
             `You are playing Codenames as the ${team} Field Operative (Guesser).`,
             `Available Unrevealed Words: ${availableWords.join(', ')}`,
             revealedWords.length ? `Already Revealed Words (do not guess): ${revealedWords.join(', ')}` : '',
+            playerNotes.trim() ? `Spymaster / Table Notes: "${playerNotes.trim()}"` : '',
             `Your Spymaster's clue is: ${clue.trim()}`,
             `Task: Select the best available unrevealed words matching the clue, ordered from most confident to least confident.`,
             `STRICT OUTPUT RULE: Output ONLY a numbered list of the guessed words in order. Do not include explanations or any other text.`
