@@ -3,9 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TermKryt</title>
-<link rel="manifest" href="manifest.json">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 
 <!-- Browser tab & Home Screen icons -->
@@ -10102,7 +10099,7 @@ const PHONETIC_CAMOUFLAGE_AXES = [
             A: { desc: "3-letter Welsh words", words: ["CWM", "LLU", "DWR", "BYD", "GWY", "TYN", "RHY", "LLW", "GWR", "BWL"] },
             B: { desc: "3-letter IATA airport codes", words: ["CWL", "WLG", "YWG", "YOW", "WRO", "WUH", "LPL", "BWN", "YUM", "WAW"] },
             C: { desc: "3-letter ISO 4217 currency codes", words: ["AWG", "BWP", "RWF", "TWD", "UYU", "YER", "GYD", "PYG", "BYN", "LYD"] },
-            D: { desc: "3-letter ISO 639-2 language codes", words: ["CYM", "HYE", "TWI", "WOL", "YID", "YOR", "WAY", "WAL", "WLN", "GWI"] }
+            D: { desc: "3-letter ISO 639-2 language codes", words: ["CYM", "HYE", "TWI", "WOL", "YID", "YOR", "WAY", "FRY", "WLN", "GWI"] }
         }
     },
     {
@@ -10123,35 +10120,95 @@ const PHONETIC_CAMOUFLAGE_AXES = [
             D: { desc: "3-letter ISO 639-2 language codes", words: ["CES", "SLK", "POL", "HRV", "SRP", "SLV", "CHV", "KRC", "DSB", "KRL"] }
         }
     }
+	{
+        // THEME 4: NORTH GERMANIC / ICELANDIC ORTHOGRAPHY (Zero double vowels, zero cross-pole collisions)
+        poles: {
+            A: { desc: "3-letter Icelandic words", words: ["BYR", "DYN", "GNY", "HUG", "KYL", "LOK", "MYR", "RYK", "VIK", "LOG"] },
+            B: { desc: "3-letter IATA airport codes", words: ["AEY", "BGO", "BDU", "FAE", "GOT", "KEF", "OSL", "RVN", "SVG", "TOS"] },
+            C: { desc: "3-letter ISO 4217 currency codes", words: ["TJS", "FIM", "LVL", "LTL", "ANG", "GIP", "FKP", "SHP", "VUV", "WST"] },
+            D: { desc: "3-letter ISO 639-2 language codes", words: ["FAO", "FRO", "FRR", "FRS", "GEM", "GML", "NON", "NNO", "NOB", "SMA"] }
+        }
+    }
 ];
 
-function buildCamouflagedColorList(cells, aiTeam) {
-    const axis = PHONETIC_CAMOUFLAGE_AXES[Math.floor(Math.random() * PHONETIC_CAMOUFLAGE_AXES.length)];
-    const keys = ["A", "B", "C", "D"].sort(() => Math.random() - 0.5);
-    const [myKey, enemyKey, assassinKey, bystanderKey] = keys;
+// Deterministic 32-bit hash + seeded PRNG (Mulberry32)
+function hashBoardSeed(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
 
-    const enemyTeam = aiTeam === 'RED' ? 'blue' : 'red';
-    const roleToPole = {
-        [aiTeam.toLowerCase()]: axis.poles[myKey],
-        [enemyTeam]: axis.poles[enemyKey],
-        black: axis.poles[assassinKey],
-        white: axis.poles[bystanderKey]
+function makeSeededRng(seed) {
+    let a = seed >>> 0;
+    return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function seededShuffle(arr, rng) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
+function buildCamouflagedColorList(cells, aiTeam) {
+    // 1. Build a board fingerprint from all 25 words + true colors (ignoring revealed state so codes stay fixed all game)
+    const boardSig = cells.map((cell, i) => {
+        const w = (getText(cell).trim() || `Card ${i + 1}`).toUpperCase();
+        return `${i}:${w}:${getColor(cell)}`;
+    }).join('|');
+
+    const rng = makeSeededRng(hashBoardSeed(boardSig));
+
+    // 2. Deterministically pick 1 theme and assign the 4 poles (A, B, C, D) to Red, Blue, Black, White
+    const axis = PHONETIC_CAMOUFLAGE_AXES[Math.floor(rng() * PHONETIC_CAMOUFLAGE_AXES.length)];
+    const [redKey, blueKey, assassinKey, bystanderKey] = seededShuffle(["A", "B", "C", "D"], rng);
+
+    const roleToKey = {
+        red: redKey,
+        blue: blueKey,
+        black: assassinKey,
+        white: bystanderKey
     };
 
+    // 3. Deterministically shuffle each pole's 10 words and deal WITHOUT replacement (1 unique code per card)
+    const decks = {
+        A: seededShuffle(axis.poles.A.words, rng),
+        B: seededShuffle(axis.poles.B.words, rng),
+        C: seededShuffle(axis.poles.C.words, rng),
+        D: seededShuffle(axis.poles.D.words, rng)
+    };
+    const cursors = { A: 0, B: 0, C: 0, D: 0 };
+
     const colorLines = cells.map((cell, i) => {
+        const color = getColor(cell);
+        const key = roleToKey[color];
+        const codeWord = decks[key][cursors[key]++]; // Always advance cursor so revealed cards keep indices stable
+
         if (cell.classList.contains('play-active')) {
             return `${i + 1}. [REVEALED]`;
         }
-        const pole = roleToPole[getColor(cell)];
-        const word = pole.words[Math.floor(Math.random() * pole.words.length)];
-        return `${i + 1}. ${word}`;
+        return `${i + 1}. ${codeWord}`;
     });
 
+    const myKey = aiTeam === 'RED' ? redKey : blueKey;
+    const enemyKey = aiTeam === 'RED' ? blueKey : redKey;
+
     return {
-        myDesc: roleToPole[aiTeam.toLowerCase()].desc,
-        enemyDesc: roleToPole[enemyTeam].desc,
-        assassinDesc: roleToPole.black.desc,
-        bystanderDesc: roleToPole.white.desc,
+        myDesc: axis.poles[myKey].desc,
+        enemyDesc: axis.poles[enemyKey].desc,
+        assassinDesc: axis.poles[assassinKey].desc,
+        bystanderDesc: axis.poles[bystanderKey].desc,
         colorLines: colorLines.join('\n')
     };
 }
