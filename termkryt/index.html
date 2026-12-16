@@ -1415,9 +1415,9 @@ const SUGGESTED_HTML_COLORS = [
 
 // Reserved board colors that teams cannot resemble
 const RESERVED_COLORS = [
-  { name: 'Black (Assassin)', rgb:, minDist: 95 },
+  { name: 'Black (Assassin)',   rgb:, minDist: 95 },
   { name: 'White (Unrevealed)', rgb:, minDist: 95 },
-  { name: 'Beige (Bystander)', rgb:, minDist: 90 }
+  { name: 'Beige (Bystander)',  rgb:, minDist: 90 }
 ];
 
 window.activeTeamThemes = JSON.parse(
@@ -4856,18 +4856,6 @@ function renderPlayersPanel(players = {}) {
   advHeader.append(advTitle, advToggle);
   advanced.appendChild(advHeader);
 
-['red', 'blue'].forEach((slot, idx) => {
-  const lbl = document.createElement('label');
-  lbl.append(document.createTextNode(`Team ${idx + 1} color `));
-  const inp = document.createElement('input');
-  inp.setAttribute('list', 'team-color-list');
-  inp.style.width = '90px';
-  inp.value = window.teamLabel(slot);
-  inp.addEventListener('change', () => changeTeamTheme(slot, inp.value, inp));
-  lbl.appendChild(inp);
-  advBody.appendChild(lbl); // or content.insertBefore(colorBar, advanced) for top-level visibility
-});
-
   if (hostDragAssignEnabled) {
     advanced.addEventListener('dragover', event => {
       event.preventDefault();
@@ -4934,17 +4922,17 @@ function renderPlayersPanel(players = {}) {
     swapButton.addEventListener('click', swapLiveTeams);
     advBody.appendChild(swapButton);
 
-	['red', 'blue'].forEach((slot, idx) => {
+['red', 'blue'].forEach((slot, idx) => {
   const lbl = document.createElement('label');
   lbl.append(document.createTextNode(`Team ${idx + 1} color `));
   const inp = document.createElement('input');
   inp.setAttribute('list', 'team-color-list');
   inp.style.width = '90px';
-  inp.value = TEAM_PALETTE[window.activeTeamThemes?.[slot] || slot]?.label || '';
-  inp.addEventListener('change', () => changeTeamTheme(slot, inp.value));
+  inp.value = window.teamLabel(slot);
+  inp.addEventListener('change', () => changeTeamTheme(slot, inp.value, inp));
   lbl.appendChild(inp);
   advBody.appendChild(lbl);
-	});
+});
 
     // Auto-assign
     const label = document.createElement('label');
@@ -5218,7 +5206,7 @@ function renderPlayersPanel(players = {}) {
     box.style.cssText =
       'flex:1; min-height:52px; border:2px dashed rgba(0,0,0,.25); border-radius:8px; padding:6px;';
     const h = document.createElement('h4');
-    h.textContent = (team === 'red' ? 'Red' : 'Blue') + ' Spymaster';
+	h.textContent = `${teamLabel(team)} Spymaster`;
     h.style.margin = '0 0 4px';
     h.style.fontSize = '12px';
     // ▶️ / ⏸️ — grant clue turn to this spymaster
