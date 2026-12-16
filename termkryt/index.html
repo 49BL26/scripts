@@ -1048,9 +1048,18 @@ body.chat-view-mode .live-chat-messages {
 body.team-bg-red { background-color: var(--t1-page) !important; }
 body.team-bg-blue { background-color: var(--t2-page) !important; }
 
-.tc-red, .roster-red, .host-roster-column.roster-red { border-color: var(--t1-border) !important; background: var(--t1-page) !important; color: var(--t1-fg) !important; }
+
+.tc-red, .roster-red, .host-roster-column.roster-red, .host-spymaster-slot.roster-red {
+  border-color: var(--t1-border) !important;
+  background: var(--t1-page) !important;
+  color: var(--t1-fg) !important;
+}
+.tc-blue, .roster-blue, .host-roster-column.roster-blue, .host-spymaster-slot.roster-blue {
+  border-color: var(--t2-border) !important;
+  background: var(--t2-page) !important;
+  color: var(--t2-fg) !important;
+}
 .tc-red h4, .game-over-team.red h3 { color: var(--t1-fg) !important; }
-.tc-blue, .roster-blue, .host-roster-column.roster-blue { border-color: var(--t2-border) !important; background: var(--t2-page) !important; color: var(--t2-fg) !important; }
 .tc-blue h4, .game-over-team.blue h3 { color: var(--t2-fg) !important; }
 
 .name-red, .modal-btn.c-red, .game-over-cell.red.revealed, .game-over-table tr.guess-red td {
@@ -3358,7 +3367,7 @@ const GAME_OVER_MESSAGES = {
 
 function gameOverMessage(outcome, viewerTeam) {
   const winner = outcome.winner;
-  const winnerName = winner[0].toUpperCase() + winner.slice(1);
+  const winnerName = teamLabel(winner);
   if (outcome.reason === 'all-agents-found' && viewerTeam === winner) {
     return `${winnerName}${GAME_OVER_MESSAGES.cleanWin}`;
   }
@@ -3367,8 +3376,8 @@ function gameOverMessage(outcome, viewerTeam) {
       ? GAME_OVER_MESSAGES.enemyLastCardWin
       : GAME_OVER_MESSAGES.enemyLastCardLoss;
     if (viewerTeam === winner) {
-      const opponent = oppositeTeam(winner);
-      return `${opponent[0].toUpperCase() + opponent.slice(1)}${parts[0]}${winnerName}${parts[1]}`;
+		const opponentName = teamLabel(oppositeTeam(winner));
+		return `${opponentName}${parts[0]}${winnerName}${parts[1]}`;
     }
     return `${parts[0]}${winnerName}${parts[1]}`;
   }
@@ -3463,7 +3472,7 @@ function showGameOverReview(state, force = false) {
     const teamSection = document.createElement('section');
     teamSection.className = `game-over-team ${team}`;
     const title = document.createElement('h3');
-    title.textContent = `${team[0].toUpperCase()}${team.slice(1)} team`;
+    title.textContent = `${teamLabel(team)} team`;
     teamSection.appendChild(title);
     const list = document.createElement('ul');
     const members = players
@@ -3524,7 +3533,7 @@ function showGameOverReview(state, force = false) {
       section.appendChild(heading);
       return section;
     }
-    const teamName = turn.team[0].toUpperCase() + turn.team.slice(1);
+    const teamName = teamLabel(turn.team);
     const clueNumber = turn.number == null ? '' : ` (${turn.number})`;
     heading.textContent = `Clue: ${turn.clue || ''}${clueNumber} | Team: ${teamName}`;
     section.appendChild(heading);
@@ -3566,7 +3575,8 @@ function showGameOverReview(state, force = false) {
       }
       wordCell.appendChild(guessContent);
       const colorCell = document.createElement('td');
-      colorCell.textContent = guess?.pass || !guess ? '' : color;
+		const displayColor = (color === 'red' || color === 'blue') ? teamLabel(color).toLowerCase() : color;
+		colorCell.textContent = guess?.pass || !guess ? '' : displayColor;
       row.append(wordCell, colorCell);
       body.appendChild(row);
     });
@@ -4800,7 +4810,7 @@ function renderPlayersPanel(players = {}) {
   const swapButton = document.createElement('button');
   swapButton.type = 'button';
   swapButton.className = 'host-swap-teams';
-  swapButton.textContent = '⇄ Swap Red / Blue Teams';
+  swapButton.textContent = `⇄ Swap ${teamLabel('red')} / ${teamLabel('blue')} Teams`;
   swapButton.addEventListener('click', swapLiveTeams);
   autoOptions.appendChild(swapButton);
 
@@ -4845,6 +4855,19 @@ function renderPlayersPanel(players = {}) {
 
   advHeader.append(advTitle, advToggle);
   advanced.appendChild(advHeader);
+
+['red', 'blue'].forEach((slot, idx) => {
+  const lbl = document.createElement('label');
+  lbl.append(document.createTextNode(`Team ${idx + 1} color `));
+  const inp = document.createElement('input');
+  inp.setAttribute('list', 'team-color-list');
+  inp.style.width = '90px';
+  inp.value = window.teamLabel(slot);
+  inp.addEventListener('change', () => changeTeamTheme(slot, inp.value, inp));
+  lbl.appendChild(inp);
+  advBody.appendChild(lbl); // or content.insertBefore(colorBar, advanced) for top-level visibility
+});
+
   if (hostDragAssignEnabled) {
     advanced.addEventListener('dragover', event => {
       event.preventDefault();
@@ -5166,8 +5189,7 @@ function renderPlayersPanel(players = {}) {
     section.style.minHeight = '72px';
 
     const heading = document.createElement('h4');
-    heading.textContent =
-      team.charAt(0).toUpperCase() + team.slice(1);
+	heading.textContent = teamLabel(team);
     // ▶️ / ⏸️ — grant guessing turn to this team
     if (typeof attachHostTurnGrantButton === 'function') {
       attachHostTurnGrantButton(heading, 'team', team);
@@ -5195,8 +5217,6 @@ function renderPlayersPanel(players = {}) {
     box.dataset.spyTeam = team;
     box.style.cssText =
       'flex:1; min-height:52px; border:2px dashed rgba(0,0,0,.25); border-radius:8px; padding:6px;';
-    if (team === 'red') box.style.background = '#fff5f5';
-    if (team === 'blue') box.style.background = '#f3f9ff';
     const h = document.createElement('h4');
     h.textContent = (team === 'red' ? 'Red' : 'Blue') + ' Spymaster';
     h.style.margin = '0 0 4px';
@@ -5345,11 +5365,11 @@ if (!player.isHost) {
     const team = document.createElement('select');
     team.setAttribute('aria-label', `Team for ${player.name}`);
 
-    [
-	  ['red', 'Red'],
-      ['blue', 'Blue'],
-      ['beige', 'Beige (watch)']
-    ].forEach(([value, label]) => {
+[
+  ['red', teamLabel('red')],
+  ['blue', teamLabel('blue')],
+  ['beige', 'Beige (watch)']
+].forEach(([value, label]) => {
       const option = document.createElement('option');
 
       option.value = value;
