@@ -6104,40 +6104,30 @@ function simpleHash(str) {
  * 5. fuzzy hash fallback
  */
 function assignCharIcon(rawName) {
-  const original = String(rawName || '').trim();
-  if (!original) return '👤';
+  const clean = deLeet(stripNumbers(rawName)).toLowerCase().trim();
+  if (!clean) return '👤';
 
-  // If the library is still loading, return a temporary icon;
-  // the name-save / join path will re-run once ready if needed.
-  if (!emojiReady || !emojiKeywordIndex) {
-    return FUZZY_POOL[simpleHash(original) % FUZZY_POOL.length];
-  }
+  let bestEmoji = null;
+  let bestScore = 0;
 
-  const candidates = [
-    deLeet(original),
-    stripNumbers(original).toLowerCase(),
-    deLeet(stripNumbers(original)),
-    original.toLowerCase()
-  ].filter(Boolean);
+  for (const [emoji, words] of Object.entries(AVATAR_EMOJIS)) {
+    for (const w of words) {
+      let score = 0;
+      if (clean === w) score = 100;
+      else if (w.startsWith(clean) && clean.length >= 3) score = 80;
+      else if (clean.includes(w) && w.length >= 3) score = 60;
+      else if (w.includes(clean) && clean.length >= 4) score = 40;
 
-  let best = null;
-
-  for (const cand of candidates) {
-    const hits = searchEmojilib(cand);
-    if (hits.length && hits[0].score >= 40) {   // accept anything that is at least a substring match
-      // Prefer the highest-scoring hit
-      if (!best || hits[0].score > best.score) {
-        best = hits[0];
+      if (score > bestScore) {
+        bestScore = score;
+        bestEmoji = emoji;
       }
-      // Early exit on a strong exact/prefix match
-      if (hits[0].score >= 70) break;
     }
   }
 
-  if (best) return best.emoji;
-
-  // Truly fuzzy / no sensible match
-  return FUZZY_POOL[simpleHash(original) % FUZZY_POOL.length];
+  if (bestEmoji) return bestEmoji;
+  const pool = Object.keys(AVATAR_EMOJIS);
+  return pool[simpleHash(rawName) % pool.length];
 }
 
 function prefillLiveName() {
