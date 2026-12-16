@@ -7,8 +7,8 @@
 
   const AVATAR_EMOJIS = {
     // Animals & Creatures
-    "🦊": ["fox", "vixen", "kitsune", "red", "cunning", "robert", "rob", "bob", "bobby", "flynn", "finn"],
-    "🐱": ["cat", "kitty", "kitten", "feline", "meow", "gary"],
+    "🦊": ["fox", "vixen", "kitsune", "red", "robert", "rob", "bob", "bobby", "flynn", "finn"],
+    "🐱": ["cat", "kitty", "kitten", "feline", "meow", "gary", "whiskers", "mittens", "fluffy","sylvester","felix","tom"],
     "🐶": ["dog", "puppy", "hound", "woof", "nina", "alexander", "chimera", "tucker", "caleb", "cal"],
     "🐺": ["wolf", "howl", "grimm", "jacob", "jake", "wilhelm", "william", "will", "bill", "billy", "liam", "fairytale", "lorcan"],
     "🦁": ["lion", "mane", "roar", "daniel", "dan", "danny", "judah", "aslan", "samson", "richard", "rick", "ricky", "dick", "rich", "mark", "marc", "andrew", "andy", "drew", "andrea", "ariel", "ari", "leonard", "leo", "lenny", "anders", "caspian"],
@@ -17,7 +17,7 @@
     "🐼": ["panda", "bamboo", "china", "cute"],
     "🐨": ["koala", "marsupial", "gumtree", "australia"],
     "🐗": ["boar", "wildboar", "warthog", "everett", "wilbur", "pumbaa", "pig"],
-    "🐸": ["frog", "toad", "ribbit", "amphibian", "pond", "jeremiah", "jerry", "jeremy"],
+    "🐸": ["frog", "toad", "ribbit", "amphibian", "pond", "jeremiah"],
     "🦉": ["owl", "hoot", "night", "wise", "bird", "gregory", "greg"],
     "🦅": ["eagle", "hawk", "falcon", "raptor", "adler"],
     "🐧": ["penguin", "arctic", "tuxedo", "ice", "linux"],
@@ -39,7 +39,7 @@
     "🦝": ["raccoon", "trash", "bandit", "mask"],
     "🦨": ["skunk", "polecat", "zorrillo", "civet", "stinkbadger", "teledu", "hognose", "pepe", "lepew"],
     "🐰": ["rabbit", "bunny", "hare", "hop", "ears"],
-    "🐭": ["mouse", "rat", "rodent", "cheese", "squeak"],
+    "🐭": ["mouse", "rat", "rodent", "cheese", "squeak","jerry"],
     "🐹": ["hamster", "gerbil", "guinea", "wheel", "cheeks"],
     "🐷": ["piggy", "hog", "oink"],
     "🐮": ["cow", "cattle", "moo", "dogcow"],
@@ -78,7 +78,7 @@
     "🧑‍🚒": ["firefighter", "fireman", "rescue", "firetruck"],
     "👮": ["police", "cop", "officer", "patrol"],
     "🧑‍🌾": ["farmer", "rancher", "gardener", "harvest", "tractor"],
-    "🧑‍🔬": ["scientist", "chemist", "biologist", "lab", "research", "thomas", "tom", "tommy"],
+    "🧑‍🔬": ["scientist", "chemist", "biologist", "lab", "research"],
     "🧑‍💻": ["programmer", "coder", "developer", "hacker", "tech"],
     "🧑‍🎨": ["painter", "illustrator", "designer", "canvas", "studio", "lisa"],
     "🧑‍🎤": ["singer", "rockstar", "vocalist", "popstar", "idol", "eulalie"],
@@ -157,7 +157,7 @@
     "🌸": ["blossom", "sakura", "cherry", "spring", "susan", "sue", "susie", "sharon", "heather", "linda", "bryony"],
     "🌹": ["rose", "roses", "samwise", "gamgee", "shire", "gardener", "rosie"],
     "🌻": ["sunflower", "flower", "ukraine", "ukrainian", "kyiv", "slava"],
-    "🍀": ["clover", "shamrock", "irish", "four", "patrick", "pat", "paddy", "patricia", "patty", "trish", "brian", "bryan", "laura", "lauren", "kathleen", "kate", "katie", "kathy"],
+    "🍀": ["clover", "shamrock", "irish", "four", "patrick", "pat", "paddy", "patricia", "patty", "trish", "brian", "bryan", "laura", "lauren", "kathleen", "kate", "katie", "kathy","cathy"],
     "🎄": ["christmas", "xmas", "evergreen", "yuletide", "natalie", "nat", "noel", "noelle"],
 
     // Inside Jokes, References and Allusions
