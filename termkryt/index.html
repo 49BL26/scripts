@@ -1463,10 +1463,36 @@ function rgbDistance(a, b) {
 }
 
 function buildPaletteFromRgb([r, g, b], label) {
+  const key = String(label || '').trim().toLowerCase();
+
+  // Preserve the original, softer Material Red & Blue palettes when selected
+  if (key === 'red') {
+    return {
+      label: 'Red',
+      rgb: new Array(211, 47, 47),
+      solid: '#d32f2f',
+      solidFg: '#ffffff',
+      bg: '#ffcdd2',
+      border: '#ef5350',
+      fg: '#b71c1c',
+      page: '#fff5f5'
+    };
+  }
+  if (key === 'blue') {
+    return {
+      label: 'Blue',
+      rgb: new Array(25, 118, 210),
+      solid: '#1976d2',
+      solidFg: '#ffffff',
+      bg: '#bbdefb',
+      border: '#42a5f5',
+      fg: '#0d47a1',
+      page: '#f3f9ff'
+    };
+  }
+
   const mix = (c, target, amt) => Math.round(c + (target - c) * amt);
   const toHex = (arr) => '#' + arr.map(v => v.toString(16).padStart(2, '0')).join('');
-
-  // Perceived brightness for readable text on revealed cards
   const luma = 0.299 * r + 0.587 * g + 0.114 * b;
 
   return {
