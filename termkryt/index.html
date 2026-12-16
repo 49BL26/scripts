@@ -1156,7 +1156,7 @@ body.chat-view-mode .live-chat-messages {
         </select>
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
-		<button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
+		<button type="button" onclick="">New AI Spymaster Game 🙈</button>
 		<button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
@@ -10332,22 +10332,6 @@ async function copySolitairePrompt() {
 }
 
 async function startSolitaireGuesserGame() {
-    solitaireSession = { role: null, team: null };
-    board.classList.add('solitaire-blind');
-    await randomizeBoard();
-
-    const op1 = document.getElementById('op1');
-    if (op1) {
-        op1.value = 'spymaster';
-        uiSync();
-    }
-    const spyAction = document.getElementById('spy-action');
-    if (spyAction) spyAction.value = 'flip';
-
-    await uiAlert('New game generated with hidden colors! Click "Copy AI Solitaire Prompt" to get the bot\'s first clue, then click cards to reveal your guesses.', 'Solitaire Ready');
-}
-
-async function startSolitaireGuesserGame() {
     // 1. Mask the board FIRST so colors never flash on screen
     board.classList.add('solitaire-blind');
     
@@ -10918,9 +10902,9 @@ const CORE_ASSETS = [
   './wordpairs.js',
   './wordscanner.js',
   './shareboard.js',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net',
-  'https://jsdelivr.net'
+  './icon-512.png',
+  'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js'
 ];
 
 async function populateOfflineCache() {
