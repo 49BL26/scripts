@@ -32,7 +32,7 @@ const AVATAR_EMOJIS = {
   "🦥": ["sloth", "slow", "lazy", "hang", "chill"],
   "🦡": ["badger", "honey", "stripe", "burrow", "tough"],
   "🦝": ["raccoon", "trash", "bandit", "mask", "night"],
-  "🦨": ["skunk", "stripe", "smell", "stink", "forest"],
+  "🦨": ["skunk", "polecat", "zorrillo", "civet", "stinkbadger", "teledu", "hognose", "pepe", "lepew"],
   "🐰": ["rabbit", "bunny", "hare", "hop", "ears"],
   "🐭": ["mouse", "rat", "rodent", "cheese", "squeak"],
   "🐹": ["hamster", "gerbil", "guinea", "wheel", "cheeks"],
@@ -124,7 +124,7 @@ const AVATAR_EMOJIS = {
 
   // Objects, Games & Travel
   "🚀": ["rocket", "spaceship", "launch", "nasa", "shuttle"],
-  "🛸": ["ufo", "saucer", "flying", "alien", "abduct"],
+  "🛸": ["ufo", "saucer", "flying", "abduct"],
   "🚂": ["train", "locomotive", "steam", "rail", "choo"],
   "⛵": ["sailboat", "boat", "yacht", "sail", "ocean"],
   "⚓": ["anchor", "navy", "harbor", "ship", "marine"],
@@ -147,4 +147,105 @@ const AVATAR_EMOJIS = {
   "🔑": ["key", "lock", "secret", "password", "unlock"],
   "💡": ["bulb", "idea", "light", "bright", "think"]
 
+  // Inside jokes, references and allusions
+  "💍": ["ring", "sauron", "frodo", "gollum", "precious", "mordor", "hobbit", "bilbo", "samwise"],
+  "🧙": ["wizard", "mage", "sorcerer", "gandalf", "mithrandir", "saruman", "radagast", "istari"],
+  "🧝": ["elf", "legolas", "elrond", "galadriel", "arwen", "feanor", "sindar", "quenya"],
+  "🌋": ["volcano", "lava", "mordor", "orodruin", "mountdoom", "mayon", "taal"],
+  "🗡️": ["sword", "blade", "dagger", "anduril", "narsil", "sting", "glamdring", "aragorn", "strider"],
+  "🌲": ["pine", "tree", "forest", "woods", "ent", "treebeard", "fangorn", "mallorn", "gondor"],
+  "🦾": ["edward", "elric", "fullmetal", "automail", "prosthetic", "bionic"],
+  "🛡️": ["shield", "armor", "alphonse", "soulseal", "bloodseal", "knight"],
+  "🐶": ["dog", "puppy", "hound", "woof", "nina", "alexander", "chimera", "tucker"],
+  "🔥": ["fire", "flame", "blaze", "mustang", "roy", "hawkeye", "alchemist"],
+  "⚗️": ["alchemy", "transmute", "equivalent", "philosopher", "homunculus", "amestris"],
+  "👁️": ["truth", "gate", "pride", "selim", "father", "eye"],
+  "🐜": ["ant", "bugger", "formic", "ender", "wiggin", "hivequeen"],
+  "🐲": ["dragon", "drake", "wyvern", "salamander", "bonzo", "petra", "dragonarmy"],
+  "🚀": ["rocket", "spaceship", "battleschool", "eros", "mauler", "graff", "bean"],
+  "🎂": ["cake", "lie", "glados", "aperture", "chell", "wheatley", "birthday"],
+  "🐺": ["wolf", "howl", "grimm", "jacob", "wilhelm", "william", "fairytale"],
+  "🗣️": ["schwa", "phoneme", "ipa", "glottal", "uvular", "linguist", "syntax", "morpheme"],
+  "📜": ["sanskrit", "pie", "proto", "indo", "cognate", "etymology", "rosetta", "lexicon"],
+  "🗼": ["babel", "tower", "translate", "translator", "wycliffe", "sil"],
+  "🐻": ["bear", "grizzly", "medved", "misha", "russia", "russian", "siberian"],
+  "🥨": ["pretzel", "brezel", "german", "deutsch", "bavaria", "oktoberfest"],
+  "🥟": ["pierogi", "varenyky", "pelmeni", "poland", "polish", "ukraine", "ukrainian", "dumpling"],
+  "🌻": ["sunflower", "flower", "yellow", "ukraine", "ukrainian", "kyiv", "slava"],
+  "🏛️": ["greek", "hellas", "athens", "koine", "logos", "sparta"],
+  "🥭": ["mango", "manila", "pinoy", "tagalog", "philippines", "adobo"],
+  "🚌": ["jeepney", "bus", "transit", "commute"],
+  "🤠": ["cowboy", "texas", "texan", "lonestar", "alamo", "howdy", "yall"],
+  "🐂": ["longhorn", "bevo", "bull", "steer", "cattle", "ranch"],
+  "🌽": ["corn", "maize", "illinois", "midwest", "lincoln", "prairie", "chicago"],
+  "✝️": ["sola", "fide", "gratia", "scriptura", "gospel", "cross"],
+  "⛪": ["baptist", "sbc", "church", "pastor", "deacon"],
+  "🐋": ["whale", "jonah", "leviathan", "nineveh", "tarshish", "orca"],
+  "🦁": ["lion", "mane", "roar", "daniel", "judah", "aslan", "samson"],
+  "🐑": ["sheep", "lamb", "shepherd", "psalm", "david", "flock"]
 };
+
+const LEET_MAP = {
+'0': 'o', '1': 'i', '3': 'e', '4': 'a',
+'5': 's', '7': 't', '8': 'b', '9': 'g'
+};
+
+function deLeet(str) {
+return String(str || '')
+.toLowerCase()
+.split('')
+.map(c => LEET_MAP[c] || c)
+.join('');
+}
+function stripNumbers(str) {
+return String(str || '').replace(/[0-9]/g, '');
+}
+function simpleHash(str) {
+let h = 0;
+const s = String(str || '');
+for (let i = 0; i < s.length; i++) {
+h = ((h << 5) - h) + s.charCodeAt(i);
+h |= 0;
+}
+return Math.abs(h);
+}
+function assignCharIcon(rawName) {
+const clean = deLeet(stripNumbers(rawName)).toLowerCase().trim();
+if (!clean) return '👤';
+let bestEmoji = null;
+let bestScore = 0;
+for (const [emoji, words] of Object.entries(AVATAR_EMOJIS)) {
+let exactScore = 0;
+let subTotal = 0;
+let hasPrimarySub = false;
+for (const w of words) {
+if (clean === w) {
+exactScore = Math.max(exactScore, 100 + w.length);
+} else if (w.length >= 4 && w.startsWith(clean) && clean.length >= 3) {
+subTotal += 50 + clean.length;
+hasPrimarySub = true;
+} else if (w.length >= 4 && clean.includes(w)) {
+subTotal += 40 + w.length;
+hasPrimarySub = true;
+} else if (clean.length >= 4 && w.includes(clean)) {
+subTotal += 30 + clean.length;
+hasPrimarySub = true;
+} else if (w.length === 3 && clean.includes(w)) {
+subTotal += 25;
+}
+}
+const totalScore = exactScore > 0
+? exactScore
+: (hasPrimarySub ? Math.min(99, subTotal) : 0);
+if (totalScore > bestScore) {
+bestScore = totalScore;
+bestEmoji = emoji;
+}
+}
+if (bestEmoji) return bestEmoji;
+const pool = Object.keys(AVATAR_EMOJIS);
+return pool[simpleHash(rawName) % pool.length];
+}
+global.AVATAR_EMOJIS = AVATAR_EMOJIS;
+global.assignCharIcon = assignCharIcon;
+})(window);
