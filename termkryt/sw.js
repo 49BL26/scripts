@@ -9,7 +9,8 @@ const BLOCKED_SUBSTRINGS = [
   'supabase.co',
   'opencv.js',
   'tesseract',
-  'tessdata'
+  'tessdata',
+  'emojilib'
 ];
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -22,15 +23,21 @@ self.addEventListener('fetch', (event) => {
   if (!ALLOWED_HOSTS.includes(url.hostname)) return;
   if (BLOCKED_SUBSTRINGS.some((s) => url.href.includes(s))) return;
 
+  // Serve from cache immediately if available, and update in the background
   event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request, { ignoreSearch: true }))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cached = await cache.match(event.request, { ignoreSearch: true });
+
+      const networkFetch = fetch(event.request)
+        .then((res) => {
+          if (res && res.status === 200) {
+            cache.put(event.request, res.clone());
+          }
+          return res;
+        })
+        .catch(() => null);
+
+      return cached || networkFetch;
+    })
   );
 });
