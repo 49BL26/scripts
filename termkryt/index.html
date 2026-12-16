@@ -1402,7 +1402,23 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 <script src="shareboard.js"></script>
 <script src="../shared/emoji-avatars.js"></script>
 <script>
-// Realistic one-word HTML color names for autocomplete (excluding reserved black/white/beige tones)
+function nearestSuggestedColorName(targetRgb) {
+  let bestName = 'Custom';
+  let bestDist = Infinity;
+
+  for (const name of SUGGESTED_HTML_COLORS) {
+    const candidateRgb = parseHtmlColorToRgb(name);
+    if (!candidateRgb) continue;
+    const dist = rgbDistance(targetRgb, candidateRgb);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestName = name;
+    }
+  }
+  return bestName;
+}
+
+// One-word HTML color names for autocomplete (excluding reserved black/white/beige tones)
 const SUGGESTED_HTML_COLORS = [
   'Red', 'Crimson', 'Maroon', 'Gray', 'Coral', 'Tomato', 'Salmon',
   'Orange', 'Silver', 'Gold', 'Yellow', 'Olive', 'Lime', 'Red',
@@ -1558,9 +1574,14 @@ async function changeTeamTheme(slot, rawInput, inputEl = null) {
     return;
   }
 
+  const isHex = String(rawInput || '').trim().startsWith('#');
+  const label = isHex
+    ? nearestSuggestedColorName(rgb)
+    : formatColorLabel(rawInput);
+
   const next = {
     ...window.activeTeamThemes,
-    [slot]: { label: formatColorLabel(rawInput), rgb }
+    [slot]: { label, rgb }
   };
 
   applyTeamThemes(next);
