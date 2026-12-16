@@ -1337,7 +1337,6 @@ body.chat-view-mode .live-chat-messages {
         <div class="modal-buttons" id="modal-buttons"></div>
     </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/emojilib@4.0.3/dist/emoji-en-US.json" type="application/json" id="emojilib-data"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
@@ -1347,6 +1346,7 @@ body.chat-view-mode .live-chat-messages {
 <script src="wordpairs.js"></script>
 <script src="wordscanner.js"></script>
 <script src="shareboard.js"></script>
+<script src="../shared/emoji-avatars.js"></script>
 <script>
 //END OF CHAT AND REACT BLOCKS
 	
@@ -5965,169 +5965,6 @@ function defaultLiveName() {
   // Last resort: word from wordpairs.js + digits
   const word = randomWordFromPairs(8);
   return withSuffix(word, false);
-}
-
-const LEET_MAP = {
-  '0': 'o', '1': 'i', '3': 'e', '4': 'a',
-  '5': 's', '7': 't', '8': 'b', '9': 'g'
-};
-
-function deLeet(str) {
-  return String(str || '')
-    .toLowerCase()
-    .split('')
-    .map(c => LEET_MAP[c] || c)
-    .join('');
-}
-
-function stripNumbers(str) {
-  return String(str || '').replace(/[0-9]/g, '');
-}
-
-// ---------- emojilib index ----------
-let emojiKeywordIndex = null;   // keyword → [emoji, emoji, ...]
-let emojiReady = false;
-
-function buildEmojiIndex(lib) {
-  const index = Object.create(null);
-  for (const [emoji, keywords] of Object.entries(lib)) {
-    if (!Array.isArray(keywords)) continue;
-    for (const kw of keywords) {
-      // Normalize and reject noise (single letters, symbols, pure numbers)
-      const key = String(kw)
-        .toLowerCase()
-        .replace(/_/g, ' ')
-        .replace(/[^\p{L}\p{N}\s]/gu, '') // strip ® and similar
-        .trim();
-      if (key.length < 3) continue;          // ← kill "e", "li", "us", etc.
-      if (!index[key]) index[key] = [];
-      if (!index[key].includes(emoji)) index[key].push(emoji);
-    }
-  }
-  return index;
-}
-
-function scoreMatch(candidate, keyword) {
-  if (!candidate || !keyword) return 0;
-
-  // Exact
-  if (candidate === keyword) return 100;
-
-  // Keyword starts with the candidate (candidate is a prefix of a longer keyword)
-  // e.g. "eagle" vs "eagle face" — only if candidate is meaningful length
-  if (keyword.startsWith(candidate) && candidate.length >= 4) return 80;
-
-  // Candidate contains the whole keyword (name has the keyword inside it)
-  // e.g. "eagleittb" contains "eagle"
-  if (candidate.includes(keyword) && keyword.length >= 4) return 60;
-
-  // Keyword contains the candidate (rarer, weaker)
-  if (keyword.includes(candidate) && candidate.length >= 4) return 40;
-
-  return 0;
-}
-
-function searchEmojilib(term) {
-  if (!emojiKeywordIndex || !term) return [];
-
-  const results = [];
-  const lower = term.toLowerCase();
-
-  for (const [keyword, emojis] of Object.entries(emojiKeywordIndex)) {
-    const score = scoreMatch(lower, keyword);
-    if (score > 0) {
-      for (const emoji of emojis) {
-        results.push({ emoji, score, keyword });
-      }
-    }
-  }
-
-  // Higher score first, then LONGER keyword (more specific)
-  results.sort((a, b) => b.score - a.score || b.keyword.length - a.keyword.length);
-  return results;
-}
-
-function initEmojilib() {
-  // Try the <script type="application/json"> tag first
-  const el = document.getElementById('emojilib-data');
-  if (el && el.textContent) {
-    try {
-      const lib = JSON.parse(el.textContent);
-      emojiKeywordIndex = buildEmojiIndex(lib);
-      emojiReady = true;
-      return;
-    } catch (e) {
-      console.warn('emojilib JSON parse failed', e);
-    }
-  }
-
-  // Fallback: fetch from CDN
-  fetch('https://cdn.jsdelivr.net/npm/emojilib@4.0.3/dist/emoji-en-US.json')
-    .then(r => r.json())
-    .then(lib => {
-      emojiKeywordIndex = buildEmojiIndex(lib);
-      emojiReady = true;
-    })
-    .catch(err => {
-      console.warn('Could not load emojilib', err);
-      emojiReady = true; // still mark ready so we fall back to fuzzy
-    });
-}
-
-// Call once early
-initEmojilib();
-
-// Deterministic fuzzy fallback when nothing good is found
-const FUZZY_POOL = [
-  '🦊','🐱','🐶','🦁','🐯','🐻','🐼','🐨','🐸','🦉',
-  '🦄','🤖','👽','👻','⭐','🔥','🌙','🚀','🎮','🕵️',
-  '🐧','🦆','🐘','🦔','🦚','🐡','🐄','🐵','🐰','🐍'
-];
-
-function simpleHash(str) {
-  let h = 0;
-  const s = String(str || '');
-  for (let i = 0; i < s.length; i++) {
-    h = ((h << 5) - h) + s.charCodeAt(i);
-    h |= 0;
-  }
-  return Math.abs(h);
-}
-
-/**
- * Assign a character emoji from a player name.
- * Order:
- * 1. de-leet version (strongest)
- * 2. original with numbers stripped
- * 3. de-leet + numbers stripped
- * 4. raw lower-case
- * 5. fuzzy hash fallback
- */
-function assignCharIcon(rawName) {
-  const clean = deLeet(stripNumbers(rawName)).toLowerCase().trim();
-  if (!clean) return '👤';
-
-  let bestEmoji = null;
-  let bestScore = 0;
-
-  for (const [emoji, words] of Object.entries(AVATAR_EMOJIS)) {
-    for (const w of words) {
-      let score = 0;
-      if (clean === w) score = 100;
-      else if (w.startsWith(clean) && clean.length >= 3) score = 80;
-      else if (clean.includes(w) && w.length >= 3) score = 60;
-      else if (w.includes(clean) && clean.length >= 4) score = 40;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestEmoji = emoji;
-      }
-    }
-  }
-
-  if (bestEmoji) return bestEmoji;
-  const pool = Object.keys(AVATAR_EMOJIS);
-  return pool[simpleHash(rawName) % pool.length];
 }
 
 function prefillLiveName() {
