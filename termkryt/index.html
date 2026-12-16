@@ -1415,9 +1415,9 @@ const SUGGESTED_HTML_COLORS = [
 
 // Reserved board colors that teams cannot resemble
 const RESERVED_COLORS = [
-  { name: 'Black (Assassin)',   rgb:, minDist: 95 },
-  { name: 'White (Unrevealed)', rgb:, minDist: 95 },
-  { name: 'Beige (Bystander)',  rgb:, minDist: 90 }
+  { name: 'Black (Assassin)',   rgb: new Array(33, 33, 33),    minDist: 95 },
+  { name: 'White (Unrevealed)', rgb: new Array(255, 255, 255), minDist: 95 },
+  { name: 'Beige (Bystander)',  rgb: new Array(223, 209, 165), minDist: 90 }
 ];
 
 window.activeTeamThemes = JSON.parse(
