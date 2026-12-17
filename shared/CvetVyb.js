@@ -149,35 +149,129 @@ function buildPaletteFromRgb([r, g, b], label) {
   };
 }
 
+function ensureCvetStyles() {
+  if (document.getElementById('cvet-picker-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'cvet-picker-styles';
+  style.textContent = `
+    .cvet-wrap { position: relative; display: inline-block; }
+    .cvet-btn {
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 10px; font-size: 13px; font-weight: 700; border-radius: 8px;
+      border: 1px solid #ccd0d5; cursor: pointer; min-width: 132px;
+    }
+    .cvet-menu {
+      display: none; position: absolute; left: 0; top: calc(100% + 4px); z-index: 3000;
+      min-width: 185px; max-height: 240px; overflow-y: auto; padding: 4px;
+      background: #fff; border: 1px solid #ccd0d5; border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+    }
+    .cvet-menu.open { display: block; }
+    .cvet-opt {
+      display: flex; align-items: center; gap: 8px; width: 100%;
+      padding: 6px 8px; border: none; border-radius: 6px; background: transparent;
+      color: #222; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer;
+    }
+    .cvet-opt:hover { background: #f0f2f5; }
+    .cvet-opt.selected { font-weight: 700; background: #e3f2fd; }
+    .cvet-swatch {
+      width: 22px; height: 14px; border-radius: 4px; flex-shrink: 0;
+      border: 1px solid rgba(0,0,0,0.25);
+    }
+  `;
+  document.head.appendChild(style);
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.cvet-wrap')) {
+      document.querySelectorAll('.cvet-menu.open').forEach(m => m.classList.remove('open'));
+    }
+  });
+}
+
 function populateCvetSelect(selectEl, employedColors = [], chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE, selectedId = null) {
   if (!selectEl) return;
+  ensureCvetStyles();
+
   const available = cvetVyb(employedColors, chromaticPersonalSpace);
   const current = selectedId ? findCvetColor(selectedId) : null;
-
   const options = (current && !available.some(c => c.id === current.id))
     ? [current, ...available]
     : available;
 
+  // Keep hidden <select> in sync for existing form/onchange handlers
   selectEl.replaceChildren();
   options.forEach(entry => {
-    const pal = buildPaletteFromRgb(entry.rgb, entry.label);
     const opt = document.createElement('option');
     opt.value = entry.id;
-    opt.textContent = `■ ${entry.label}`;
-    opt.style.backgroundColor = pal.solid;
-    opt.style.color = pal.solidFg;
+    opt.textContent = entry.label;
     opt.selected = !!current && entry.id === current.id;
     selectEl.appendChild(opt);
   });
+  selectEl.style.display = 'none';
+
+  // Create or reuse adjacent custom picker wrapper
+  let wrap = selectEl.nextElementSibling;
+  if (!wrap || !wrap.classList.contains('cvet-wrap')) {
+    wrap = document.createElement('div');
+    wrap.className = 'cvet-wrap';
+    selectEl.insertAdjacentElement('afterend', wrap);
+  }
+  wrap.replaceChildren();
 
   const activeEntry = current || options[0];
-  if (activeEntry) {
-    const activePal = buildPaletteFromRgb(activeEntry.rgb, activeEntry.label);
-    selectEl.style.backgroundColor = activePal.solid;
-    selectEl.style.color = activePal.solidFg;
-    selectEl.style.borderColor = activePal.fg;
-    selectEl.style.fontWeight = '700';
+  const activePal = activeEntry ? buildPaletteFromRgb(activeEntry.rgb, activeEntry.label) : null;
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'cvet-btn';
+  if (activePal) {
+    btn.style.backgroundColor = activePal.solid;
+    btn.style.color = activePal.solidFg;
+    btn.style.borderColor = activePal.fg;
   }
+  const lblSpan = document.createElement('span');
+  lblSpan.textContent = activeEntry ? activeEntry.label : 'Select color';
+  const caret = document.createElement('span');
+  caret.textContent = '▾';
+  caret.style.fontSize = '11px';
+  btn.append(lblSpan, caret);
+
+  const menu = document.createElement('div');
+  menu.className = 'cvet-menu';
+
+  options.forEach(entry => {
+    const pal = buildPaletteFromRgb(entry.rgb, entry.label);
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'cvet-opt' + (activeEntry && entry.id === activeEntry.id ? ' selected' : '');
+
+    const swatch = document.createElement('span');
+    swatch.className = 'cvet-swatch';
+    // Split pill: left half = revealed solid color, right half = unrevealed card tint
+    swatch.style.background = `linear-gradient(90deg, ${pal.solid} 50%, ${pal.bg} 50%)`;
+    swatch.style.borderColor = pal.fg;
+
+    const text = document.createElement('span');
+    text.textContent = entry.label;
+
+    item.append(swatch, text);
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menu.classList.remove('open');
+      selectEl.value = entry.id;
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    menu.appendChild(item);
+  });
+
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasOpen = menu.classList.contains('open');
+    document.querySelectorAll('.cvet-menu.open').forEach(m => m.classList.remove('open'));
+    if (!wasOpen) menu.classList.add('open');
+  });
+
+  wrap.append(btn, menu);
 }
 
 window.TEAM_COLOR_CATALOG = TEAM_COLOR_CATALOG;
