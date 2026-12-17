@@ -1517,6 +1517,10 @@ function applyTeamThemes(themes) {
   const blueEntry = { id: normBlue.id || rawBlue.id, label: normBlue.label, rgb: normBlue.rgb || rawBlue.rgb };
   window.activeTeamThemes = { red: redEntry, blue: blueEntry };
 
+  const t1 = buildPaletteFromRgb(redEntry.rgb, redEntry.label);
+  const t2 = buildPaletteFromRgb(blueEntry.rgb, blueEntry.label);
+  const r = document.documentElement.style;
+
   [['1', t1], ['2', t2]].forEach(([n, t]) => {
     r.setProperty(`--t${n}-bg`, t.bg);
     r.setProperty(`--t${n}-fg`, t.fg);
