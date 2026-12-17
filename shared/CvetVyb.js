@@ -57,46 +57,79 @@ const TEAM_COLOR_CATALOG = [
   { id: 'pure-white',        label: 'Pure White',        rgb: [255, 255, 255] }
 ];
 
+function resolveChannelSpace(spaceInput) {
+  // Explicit 3-number array: [rSpace, gSpace, bSpace]
+  if (Array.isArray(spaceInput) && spaceInput.length >= 3) {
+    return [
+      Math.max(1, Number(spaceInput[0]) || 1),
+      Math.max(1, Number(spaceInput[1]) || 1),
+      Math.max(1, Number(spaceInput[2]) || 1)
+    ];
+  }
+
+  // Single mean number: auto-adjust per channel by human eye sensitivity (mean weight = 1.0)
+  // Green is most sensitive (tighter radius 0.75x), Red is medium (0.95x), Blue is least sensitive (wider radius 1.30x)
+  const mean = (typeof spaceInput === 'number' && spaceInput > 0)
+    ? spaceInput
+    : DEFAULT_CHROMATIC_SPACE;
+
+  return [mean * 0.95, mean * 0.75, mean * 1.30];
+}
+
 function normalizeEmployedEntry(item, defaultSpace) {
   if (!item) return null;
-  const minDist = typeof item === 'object' && !Array.isArray(item) && typeof item.minDist === 'number'
+  const rawSpace = (typeof item === 'object' && !Array.isArray(item) && item.minDist !== undefined)
     ? item.minDist
     : defaultSpace;
+  const spaceVec = resolveChannelSpace(rawSpace);
 
   const raw = (typeof item === 'object' && !Array.isArray(item)) ? (item.rgb || item.id || item.label) : item;
-  if (Array.isArray(raw) && raw.length >= 3) return { rgb: raw, minDist };
+  if (Array.isArray(raw) && raw.length >= 3) return { rgb: raw, spaceVec };
 
   if (typeof raw === 'string') {
     const clean = raw.trim().toLowerCase();
     const byCatalog = TEAM_COLOR_CATALOG.find(c => c.id === clean || c.label.toLowerCase() === clean);
-    if (byCatalog) return { rgb: byCatalog.rgb, minDist };
+    if (byCatalog) return { rgb: byCatalog.rgb, spaceVec };
 
     const hex = clean.startsWith('#') ? clean.slice(1) : clean;
     if (/^[0-9a-f]{6}$/.test(hex)) {
       return {
         rgb: [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)],
-        minDist
+        spaceVec
       };
     }
   }
   return null;
 }
 
-function rgbDistance(a, b) {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-}
-
-function cvetVyb(employedColors = [], chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE) {
-  const space = typeof chromaticPersonalSpace === 'number' && chromaticPersonalSpace >= 0
-    ? chromaticPersonalSpace
-    : DEFAULT_CHROMATIC_SPACE;
-
+function cvetVyb(employedColors = [], chromaticPersonalDistance = DEFAULT_CHROMATIC_SPACE) {
   const constraints = (Array.isArray(employedColors) ? employedColors : [employedColors])
-    .map(item => normalizeEmployedEntry(item, space))
+    .map(item => normalizeEmployedEntry(item, chromaticPersonalDistance))
     .filter(Boolean);
 
   return TEAM_COLOR_CATALOG.filter(candidate =>
-    constraints.every(c => rgbDistance(candidate.rgb, c.rgb) >= c.minDist)
+    constraints.every(c => {
+      const normDist = Math.hypot(
+        (candidate.rgb[0] - c.rgb[0]) / c.spaceVec[0],
+        (candidate.rgb[1] - c.rgb[1]) / c.spaceVec[1],
+        (candidate.rgb[2] - c.rgb[2]) / c.spaceVec[2]
+      );
+      return normDist >= 1;
+    })
+  );
+}
+
+
+function rgbDistance(a, b) {
+  // Perceptual (Redmean) distance: prevents Pure Blue vs Cobalt Blue or Red vs Dark Crimson
+  const rMean = (a[0] + b[0]) / 2;
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt(
+    (2 + rMean / 256) * dr * dr +
+    4 * dg * dg +
+    (2 + (255 - rMean) / 256) * db * db
   );
 }
 
