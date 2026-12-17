@@ -1509,7 +1509,6 @@ function applyTeamThemes(themes) {
   const rawRed  = themes?.red?.rgb  ? themes.red  : DEFAULT_THEMES.red;
   const rawBlue = themes?.blue?.rgb ? themes.blue : DEFAULT_THEMES.blue;
 
-  // Re-resolve through TERM_PROST_CVETA so cached "Crimson Red" -> "Red", etc.
   const normRed  = (typeof findCvetColor === 'function' && findCvetColor(rawRed.id || rawRed.label, TERM_PROST_CVETA)) || rawRed;
   const normBlue = (typeof findCvetColor === 'function' && findCvetColor(rawBlue.id || rawBlue.label, TERM_PROST_CVETA)) || rawBlue;
 
