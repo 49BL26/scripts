@@ -3486,10 +3486,10 @@ async function ensureWordDistancesLoaded() {
 
   return wordDistanceLoadPromise;
 }
-
 function getMaxClevernessScore() {
-  // 9-word clue: 1 + 0.14 * (9 - 3) = 1.84x max dataset distance
-  return wordDistanceDatasetMax * (1 + 0.14 * (9 - 3));
+  // 9-word base (2.60) * max distance modifier (1.25) = 3.250
+  const maxBase = 0.50 + 0.35 * (9 - 3);
+  return maxBase * 1.25;
 }
 
 function evaluateTurnCleverness(turn, roundAvgDistance) {
@@ -3514,13 +3514,20 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
   if (!pairCount) return null;
 
   const correctedMean = distanceSum / pairCount;
-  // Steeply penalize clues with fewer than 3 guessed words (0.65x for 2 words)
-  const wordCountMultiplier = k < 3 ? 0.65 : (1 + 0.14 * (k - 3));
-  const score = correctedMean * wordCountMultiplier;
+  const baseline = roundAvgDistance ?? wordDistanceDatasetMean;
+
+  // 1. Word count drives the score: 2 words is heavily discounted (0.15), 3+ scales steeply
+  const baseScore = k === 2 ? 0.15 : (0.50 + 0.35 * (k - 3));
+
+  // 2. Distance is a bounded secondary modifier (0.75x to 1.25x)
+  const relDist = baseline > 0 ? (correctedMean / baseline) : 1;
+  const distModifier = Math.max(0.75, Math.min(1.25, 1 + 0.35 * (relDist - 1)));
+
+  const score = baseScore * distModifier;
   const maxScore = getMaxClevernessScore();
 
-  const baseline = roundAvgDistance ?? wordDistanceDatasetMean;
-  const label = score > baseline ? 'Clever' : 'Routine';
+  // Grade as Clever if 3+ words with solid stretch, or 4+ words
+  const label = (k >= 4 || (k === 3 && score >= 0.48)) ? 'Clever' : 'Routine';
 
   return { score, maxScore, label, wordCount: k };
 }
