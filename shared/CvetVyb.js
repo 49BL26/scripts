@@ -175,9 +175,9 @@ function buildPaletteFromRgb([r, g, b], label) {
     rgb: [r, g, b],
     solid:   toHex([r, g, b]),
     solidFg: luma > 155 ? '#111111' : '#ffffff',
-    bg:      toHex([mix(r, 255, 0.78), mix(g, 255, 0.78), mix(b, 255, 0.78)]),
-    border:  toHex([mix(r, 255, 0.35), mix(g, 255, 0.35), mix(b, 255, 0.35)]),
-    fg:      toHex([mix(r, 0, 0.45),   mix(g, 0, 0.45),   mix(b, 0, 0.45)]),
+    bg:      toHex([mix(r, 255, 0.62), mix(g, 255, 0.58), mix(b, 255, 0.58)]),
+    border:  toHex([mix(r, 255, 0.25), mix(g, 255, 0.25), mix(b, 255, 0.25)]),
+    fg:      toHex([mix(r, 0, 0.55),   mix(g, 0, 0.55),   mix(b, 0, 0.55)]),
     page:    toHex([mix(r, 255, 0.93), mix(g, 255, 0.93), mix(b, 255, 0.93)])
   };
 }
