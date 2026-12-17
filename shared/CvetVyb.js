@@ -57,6 +57,21 @@ const TEAM_COLOR_CATALOG = [
   { id: 'pure-white',        label: 'Pure White',        rgb: [255, 255, 255] }
 ];
 
+function displayLabelFor(entry, prostCveta = {}) {
+  if (!entry) return '';
+  if (prostCveta && typeof prostCveta === 'object') {
+    const match = Object.entries(prostCveta).find(([, target]) => {
+      const t = String(target || '').trim().toLowerCase();
+      return t === entry.id || t === entry.label.toLowerCase();
+    });
+    if (match) {
+      const alias = match[0].trim();
+      return alias.charAt(0).toUpperCase() + alias.slice(1);
+    }
+  }
+  return entry.label;
+}
+
 function resolveProstCvet(idOrLabel, prostCveta = {}) {
   const key = String(idOrLabel || '').trim().toLowerCase();
   if (prostCveta && typeof prostCveta === 'object') {
@@ -72,10 +87,17 @@ function resolveProstCvet(idOrLabel, prostCveta = {}) {
 function findCvetColor(idOrLabel, prostCveta = {}) {
   const resolved = resolveProstCvet(idOrLabel, prostCveta);
   if (Array.isArray(resolved) && resolved.length >= 3) {
-    return { id: String(idOrLabel).toLowerCase(), label: String(idOrLabel), rgb: resolved };
+    const cap = String(idOrLabel).trim();
+    return {
+      id: cap.toLowerCase(),
+      label: cap.charAt(0).toUpperCase() + cap.slice(1),
+      rgb: resolved
+    };
   }
   const key = String(resolved || '').trim().toLowerCase();
-  return TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key) || null;
+  const found = TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key);
+  if (!found) return null;
+  return { ...found, label: displayLabelFor(found, prostCveta) };
 }
 
 function resolveChannelSpace(spaceInput) {
@@ -153,9 +175,20 @@ function rgbDistance(a, b) {
   );
 }
 
-function findCvetColor(idOrLabel) {
-  const key = String(idOrLabel || '').trim().toLowerCase();
-  return TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key) || null;
+function findCvetColor(idOrLabel, prostCveta = {}) {
+  const resolved = resolveProstCvet(idOrLabel, prostCveta);
+  if (Array.isArray(resolved) && resolved.length >= 3) {
+    const cap = String(idOrLabel).trim();
+    return {
+      id: cap.toLowerCase(),
+      label: cap.charAt(0).toUpperCase() + cap.slice(1),
+      rgb: resolved
+    };
+  }
+  const key = String(resolved || '').trim().toLowerCase();
+  const found = TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key);
+  if (!found) return null;
+  return { ...found, label: displayLabelFor(found, prostCveta) };
 }
 
 function buildPaletteFromRgb([r, g, b], label) {
