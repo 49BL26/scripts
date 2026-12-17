@@ -1506,13 +1506,16 @@ window.teamLabel = function (slot) {
 };
 
 function applyTeamThemes(themes) {
-  const redEntry  = themes?.red?.rgb  ? themes.red  : DEFAULT_THEMES.red;
-  const blueEntry = themes?.blue?.rgb ? themes.blue : DEFAULT_THEMES.blue;
-  window.activeTeamThemes = { red: redEntry, blue: blueEntry };
+  const rawRed  = themes?.red?.rgb  ? themes.red  : DEFAULT_THEMES.red;
+  const rawBlue = themes?.blue?.rgb ? themes.blue : DEFAULT_THEMES.blue;
 
-  const t1 = buildPaletteFromRgb(redEntry.rgb, redEntry.label);
-  const t2 = buildPaletteFromRgb(blueEntry.rgb, blueEntry.label);
-  const r = document.documentElement.style;
+  // Re-resolve through TERM_PROST_CVETA so cached "Crimson Red" -> "Red", etc.
+  const normRed  = (typeof findCvetColor === 'function' && findCvetColor(rawRed.id || rawRed.label, TERM_PROST_CVETA)) || rawRed;
+  const normBlue = (typeof findCvetColor === 'function' && findCvetColor(rawBlue.id || rawBlue.label, TERM_PROST_CVETA)) || rawBlue;
+
+  const redEntry  = { id: normRed.id || rawRed.id,   label: normRed.label,  rgb: normRed.rgb  || rawRed.rgb };
+  const blueEntry = { id: normBlue.id || rawBlue.id, label: normBlue.label, rgb: normBlue.rgb || rawBlue.rgb };
+  window.activeTeamThemes = { red: redEntry, blue: blueEntry };
 
   [['1', t1], ['2', t2]].forEach(([n, t]) => {
     r.setProperty(`--t${n}-bg`, t.bg);
