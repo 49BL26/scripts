@@ -57,6 +57,27 @@ const TEAM_COLOR_CATALOG = [
   { id: 'pure-white',        label: 'Pure White',        rgb: [255, 255, 255] }
 ];
 
+function resolveProstCvet(idOrLabel, prostCveta = {}) {
+  const key = String(idOrLabel || '').trim().toLowerCase();
+  if (prostCveta && typeof prostCveta === 'object') {
+    // Match alias case-insensitively (e.g. 'red' -> 'crimson-red')
+    const aliasMatch = Object.entries(prostCveta).find(
+      ([alias]) => alias.trim().toLowerCase() === key
+    );
+    if (aliasMatch) return aliasMatch[1];
+  }
+  return idOrLabel;
+}
+
+function findCvetColor(idOrLabel, prostCveta = {}) {
+  const resolved = resolveProstCvet(idOrLabel, prostCveta);
+  if (Array.isArray(resolved) && resolved.length >= 3) {
+    return { id: String(idOrLabel).toLowerCase(), label: String(idOrLabel), rgb: resolved };
+  }
+  const key = String(resolved || '').trim().toLowerCase();
+  return TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key) || null;
+}
+
 function resolveChannelSpace(spaceInput) {
   // Explicit 3-number array: [rSpace, gSpace, bSpace]
   if (Array.isArray(spaceInput) && spaceInput.length >= 3) {
@@ -102,9 +123,9 @@ function normalizeEmployedEntry(item, defaultSpace) {
   return null;
 }
 
-function cvetVyb(employedColors = [], chromaticPersonalDistance = DEFAULT_CHROMATIC_SPACE) {
+function cvetVyb(employedColors = [], chromaticPersonalDistance = DEFAULT_CHROMATIC_SPACE, prostCveta = {}) {
   const constraints = (Array.isArray(employedColors) ? employedColors : [employedColors])
-    .map(item => normalizeEmployedEntry(item, chromaticPersonalDistance))
+    .map(item => normalizeEmployedEntry(item, chromaticPersonalDistance, prostCveta))
     .filter(Boolean);
 
   return TEAM_COLOR_CATALOG.filter(candidate =>
@@ -118,7 +139,6 @@ function cvetVyb(employedColors = [], chromaticPersonalDistance = DEFAULT_CHROMA
     })
   );
 }
-
 
 function rgbDistance(a, b) {
   // Perceptual (Redmean) distance: prevents Pure Blue vs Cobalt Blue or Red vs Dark Crimson
@@ -139,45 +159,65 @@ function findCvetColor(idOrLabel) {
 }
 
 function buildPaletteFromRgb([r, g, b], label) {
+  const isDark = document.body.classList.contains('dark-mode');
   const key = String(label || '').trim().toLowerCase();
 
   if (key === 'crimson red' || key === 'red') {
-    return {
-      label: 'Crimson Red',
-      rgb: new Array(211, 47, 47),
-      solid: '#d32f2f',
-      solidFg: '#ffffff',
-      bg: '#ffcdd2',
-      border: '#ef5350',
-      fg: '#b71c1c',
-      page: '#fff5f5'
-    };
+    return isDark
+      ? {
+          label: 'Crimson Red',
+          rgb: new Array(211, 47, 47),
+          solid: '#d32f2f', solidFg: '#ffffff',
+          bg: '#4a151b', border: '#ef5350', fg: '#ffcdd2', page: '#1c0d10'
+        }
+      : {
+          label: 'Crimson Red',
+          rgb: new Array(211, 47, 47),
+          solid: '#d32f2f', solidFg: '#ffffff',
+          bg: '#ffcdd2', border: '#ef5350', fg: '#b71c1c', page: '#fff5f5'
+        };
   }
   if (key === 'cobalt blue' || key === 'blue') {
-    return {
-      label: 'Cobalt Blue',
-      rgb: new Array(25, 118, 210),
-      solid: '#1976d2',
-      solidFg: '#ffffff',
-      bg: '#bbdefb',
-      border: '#42a5f5',
-      fg: '#0d47a1',
-      page: '#f3f9ff'
-    };
+    return isDark
+      ? {
+          label: 'Cobalt Blue',
+          rgb: new Array(25, 118, 210),
+          solid: '#1976d2', solidFg: '#ffffff',
+          bg: '#0f294a', border: '#42a5f5', fg: '#bbdefb', page: '#0b1524'
+        }
+      : {
+          label: 'Cobalt Blue',
+          rgb: new Array(25, 118, 210),
+          solid: '#1976d2', solidFg: '#ffffff',
+          bg: '#bbdefb', border: '#42a5f5', fg: '#0d47a1', page: '#f3f9ff'
+        };
   }
 
   const mix = (c, target, amt) => Math.round(c + (target - c) * amt);
   const toHex = (arr) => '#' + arr.map(v => v.toString(16).padStart(2, '0')).join('');
   const luma = 0.299 * r + 0.587 * g + 0.114 * b;
 
+  if (isDark) {
+    return {
+      label,
+      rgb: [r, g, b],
+      solid:   toHex([r, g, b]),
+      solidFg: luma > 155 ? '#111111' : '#ffffff',
+      bg:      toHex([mix(r, 18, 0.72),  mix(g, 18, 0.72),  mix(b, 18, 0.72)]),
+      border:  toHex([mix(r, 255, 0.25), mix(g, 255, 0.25), mix(b, 255, 0.25)]),
+      fg:      toHex([mix(r, 255, 0.75), mix(g, 255, 0.75), mix(b, 255, 0.75)]),
+      page:    toHex([mix(r, 12, 0.88),  mix(g, 12, 0.88),  mix(b, 12, 0.88)])
+    };
+  }
+
   return {
     label,
     rgb: [r, g, b],
     solid:   toHex([r, g, b]),
     solidFg: luma > 155 ? '#111111' : '#ffffff',
-    bg:      toHex([mix(r, 255, 0.62), mix(g, 255, 0.58), mix(b, 255, 0.58)]),
-    border:  toHex([mix(r, 255, 0.25), mix(g, 255, 0.25), mix(b, 255, 0.25)]),
-    fg:      toHex([mix(r, 0, 0.55),   mix(g, 0, 0.55),   mix(b, 0, 0.55)]),
+    bg:      toHex([mix(r, 255, 0.65), mix(g, 255, 0.65), mix(b, 255, 0.65)]),
+    border:  toHex([mix(r, 255, 0.30), mix(g, 255, 0.30), mix(b, 255, 0.30)]),
+    fg:      toHex([mix(r, 0, 0.50),   mix(g, 0, 0.50),   mix(b, 0, 0.50)]),
     page:    toHex([mix(r, 255, 0.93), mix(g, 255, 0.93), mix(b, 255, 0.93)])
   };
 }
@@ -221,12 +261,18 @@ function ensureCvetStyles() {
   });
 }
 
-function populateCvetSelect(selectEl, employedColors = [], chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE, selectedId = null) {
+function populateCvetSelect(
+  selectEl,
+  employedColors = [],
+  chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE,
+  selectedId = null,
+  prostCveta = {}
+) {
   if (!selectEl) return;
   ensureCvetStyles();
 
-  const available = cvetVyb(employedColors, chromaticPersonalSpace);
-  const current = selectedId ? findCvetColor(selectedId) : null;
+  const available = cvetVyb(employedColors, chromaticPersonalSpace, prostCveta);
+  const current = selectedId ? findCvetColor(selectedId, prostCveta) : null;
   const options = (current && !available.some(c => c.id === current.id))
     ? [current, ...available]
     : available;
