@@ -1471,17 +1471,17 @@ const RESERVED_BOARD_COLORS = [
   { rgb: new Array(223, 209, 165), minDist: 90 }  // Beige (Bystander)
 ];
 
+const DEFAULT_THEMES = {
+  red:  { id: 'crimson-red', label: 'Red',  rgb: new Array(211, 47, 47) },
+  blue: { id: 'cobalt-blue', label: 'Blue', rgb: new Array(25, 118, 210) }
+};
+
 function refreshSlotDropdown(selectEl, slot) {
   const otherSlot = slot === 'red' ? 'blue' : 'red';
   const otherRgb = window.activeTeamThemes?.[otherSlot]?.rgb;
   const employed = otherRgb ? [...RESERVED_BOARD_COLORS, otherRgb] : RESERVED_BOARD_COLORS;
-  populateCvetSelect(selectEl, employed, 175, window.activeTeamThemes?.[slot]?.id);
+  populateCvetSelect(selectEl, employed, 175, window.activeTeamThemes?.[slot]?.id, TERM_PROST_CVETA);
 }
-
-const DEFAULT_THEMES = {
-  red:  { id: 'crimson-red', label: 'Crimson Red', rgb: new Array(211, 47, 47) },
-  blue: { id: 'cobalt-blue', label: 'Cobalt Blue', rgb: new Array(25, 118, 210) }
-};
 
 window.activeTeamThemes = (() => {
   try {
@@ -1543,7 +1543,7 @@ function applyTeamThemes(themes) {
 }
 
 async function changeTeamTheme(slot, selectedId) {
-  const entry = findCvetColor(selectedId);
+  const entry = findCvetColor(selectedId, TERM_PROST_CVETA);
   if (!entry) return;
 
   const next = {
