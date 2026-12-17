@@ -1,0 +1,176 @@
+/* ==========================================================================
+   shared/CvetVyb.js
+   Curated 50-color catalog and Euclidean RGB distance filter (cvetVyb).
+   ========================================================================== */
+const DEFAULT_CHROMATIC_SPACE = 115;
+
+const TEAM_COLOR_CATALOG = [
+  { id: 'crimson-red',       label: 'Crimson Red',       rgb: [211, 47, 47] },
+  { id: 'dark-crimson',      label: 'Dark Crimson',      rgb: [168, 0, 0] },
+  { id: 'pure-red',          label: 'Pure Red',          rgb: [255, 0, 0] },
+  { id: 'coral-salmon',      label: 'Coral Salmon',      rgb: [255, 135, 87] },
+  { id: 'vivid-orange',      label: 'Vivid Orange',      rgb: [255, 111, 0] },
+  { id: 'russet-brown',      label: 'Russet Brown',      rgb: [132, 75, 0] },
+  { id: 'amber-gold',        label: 'Amber Gold',        rgb: [249, 189, 0] },
+  { id: 'muted-khaki',       label: 'Muted Khaki',       rgb: [171, 159, 93] },
+  { id: 'lemon-yellow',      label: 'Lemon Yellow',      rgb: [255, 240, 60] },
+  { id: 'olive-gold',        label: 'Olive Gold',        rgb: [174, 162, 0] },
+  { id: 'pale-sage',         label: 'Pale Sage',         rgb: [219, 231, 159] },
+  { id: 'electric-lime',     label: 'Electric Lime',     rgb: [198, 255, 0] },
+  { id: 'avocado-green',     label: 'Avocado Green',     rgb: [87, 171, 0] },
+  { id: 'spring-chartreuse', label: 'Spring Chartreuse', rgb: [150, 240, 66] },
+  { id: 'neon-green',        label: 'Neon Green',        rgb: [69, 255, 0] },
+  { id: 'moss-green',        label: 'Moss Green',        rgb: [75, 117, 66] },
+  { id: 'kelly-green',       label: 'Kelly Green',       rgb: [0, 168, 0] },
+  { id: 'meadow-green',      label: 'Meadow Green',      rgb: [81, 198, 90] },
+  { id: 'bright-emerald',    label: 'Bright Emerald',    rgb: [0, 249, 36] },
+  { id: 'mint-pastel',       label: 'Mint Pastel',       rgb: [114, 255, 162] },
+  { id: 'deep-forest',       label: 'Deep Forest',       rgb: [0, 84, 30] },
+  { id: 'jade-green',        label: 'Jade Green',        rgb: [0, 219, 108] },
+  { id: 'ice-aquamarine',    label: 'Ice Aquamarine',    rgb: [165, 255, 240] },
+  { id: 'turquoise',         label: 'Turquoise',         rgb: [42, 207, 189] },
+  { id: 'deep-teal',         label: 'Deep Teal',         rgb: [0, 126, 120] },
+  { id: 'pure-cyan',         label: 'Pure Cyan',         rgb: [0, 255, 255] },
+  { id: 'electric-sky',      label: 'Electric Sky',      rgb: [84, 252, 255] },
+  { id: 'slate-teal',        label: 'Slate Teal',        rgb: [108, 153, 156] },
+  { id: 'cerulean-blue',     label: 'Cerulean Blue',     rgb: [0, 177, 255] },
+  { id: 'cobalt-blue',       label: 'Cobalt Blue',       rgb: [25, 118, 210] },
+  { id: 'periwinkle-sky',    label: 'Periwinkle Sky',    rgb: [120, 177, 255] },
+  { id: 'midnight-navy',     label: 'Midnight Navy',     rgb: [0, 24, 126] },
+  { id: 'dusk-indigo',       label: 'Dusk Indigo',       rgb: [69, 69, 153] },
+  { id: 'pure-blue',         label: 'Pure Blue',         rgb: [0, 0, 255] },
+  { id: 'ultramarine',       label: 'Ultramarine',       rgb: [42, 3, 189] },
+  { id: 'electric-violet',   label: 'Electric Violet',   rgb: [90, 0, 252] },
+  { id: 'soft-lavender',     label: 'Soft Lavender',     rgb: [210, 177, 255] },
+  { id: 'amethyst-purple',   label: 'Amethyst Purple',   rgb: [147, 66, 255] },
+  { id: 'royal-plum',        label: 'Royal Plum',        rgb: [120, 0, 168] },
+  { id: 'neon-orchid',       label: 'Neon Orchid',       rgb: [255, 96, 255] },
+  { id: 'pure-magenta',      label: 'Pure Magenta',      rgb: [255, 0, 255] },
+  { id: 'fuchsia-berry',     label: 'Fuchsia Berry',     rgb: [195, 42, 186] },
+  { id: 'dusty-mauve',       label: 'Dusty Mauve',       rgb: [204, 129, 180] },
+  { id: 'deep-berry',        label: 'Deep Berry',        rgb: [180, 0, 108] },
+  { id: 'hot-pink',          label: 'Hot Pink',          rgb: [255, 0, 141] },
+  { id: 'muted-mulberry',    label: 'Muted Mulberry',    rgb: [147, 75, 114] },
+  { id: 'dark-burgundy',     label: 'Dark Burgundy',     rgb: [105, 0, 51] },
+  { id: 'flamingo-pink',     label: 'Flamingo Pink',     rgb: [255, 81, 144] },
+  { id: 'pure-black',        label: 'Pure Black',        rgb: [0, 0, 0] },
+  { id: 'pure-white',        label: 'Pure White',        rgb: [255, 255, 255] }
+];
+
+function normalizeEmployedEntry(item, defaultSpace) {
+  if (!item) return null;
+  const minDist = typeof item === 'object' && !Array.isArray(item) && typeof item.minDist === 'number'
+    ? item.minDist
+    : defaultSpace;
+
+  const raw = (typeof item === 'object' && !Array.isArray(item)) ? (item.rgb || item.id || item.label) : item;
+  if (Array.isArray(raw) && raw.length >= 3) return { rgb: raw, minDist };
+
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    const byCatalog = TEAM_COLOR_CATALOG.find(c => c.id === clean || c.label.toLowerCase() === clean);
+    if (byCatalog) return { rgb: byCatalog.rgb, minDist };
+
+    const hex = clean.startsWith('#') ? clean.slice(1) : clean;
+    if (/^[0-9a-f]{6}$/.test(hex)) {
+      return {
+        rgb: [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)],
+        minDist
+      };
+    }
+  }
+  return null;
+}
+
+function rgbDistance(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function cvetVyb(employedColors = [], chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE) {
+  const space = typeof chromaticPersonalSpace === 'number' && chromaticPersonalSpace >= 0
+    ? chromaticPersonalSpace
+    : DEFAULT_CHROMATIC_SPACE;
+
+  const constraints = (Array.isArray(employedColors) ? employedColors : [employedColors])
+    .map(item => normalizeEmployedEntry(item, space))
+    .filter(Boolean);
+
+  return TEAM_COLOR_CATALOG.filter(candidate =>
+    constraints.every(c => rgbDistance(candidate.rgb, c.rgb) >= c.minDist)
+  );
+}
+
+function findCvetColor(idOrLabel) {
+  const key = String(idOrLabel || '').trim().toLowerCase();
+  return TEAM_COLOR_CATALOG.find(c => c.id === key || c.label.toLowerCase() === key) || null;
+}
+
+function buildPaletteFromRgb([r, g, b], label) {
+  const key = String(label || '').trim().toLowerCase();
+
+  if (key === 'crimson red' || key === 'red') {
+    return {
+      label: 'Crimson Red',
+      rgb:,
+      solid: '#d32f2f',
+      solidFg: '#ffffff',
+      bg: '#ffcdd2',
+      border: '#ef5350',
+      fg: '#b71c1c',
+      page: '#fff5f5'
+    };
+  }
+  if (key === 'cobalt blue' || key === 'blue') {
+    return {
+      label: 'Cobalt Blue',
+      rgb:,
+      solid: '#1976d2',
+      solidFg: '#ffffff',
+      bg: '#bbdefb',
+      border: '#42a5f5',
+      fg: '#0d47a1',
+      page: '#f3f9ff'
+    };
+  }
+
+  const mix = (c, target, amt) => Math.round(c + (target - c) * amt);
+  const toHex = (arr) => '#' + arr.map(v => v.toString(16).padStart(2, '0')).join('');
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+  return {
+    label,
+    rgb: [r, g, b],
+    solid:   toHex([r, g, b]),
+    solidFg: luma > 155 ? '#111111' : '#ffffff',
+    bg:      toHex([mix(r, 255, 0.78), mix(g, 255, 0.78), mix(b, 255, 0.78)]),
+    border:  toHex([mix(r, 255, 0.35), mix(g, 255, 0.35), mix(b, 255, 0.35)]),
+    fg:      toHex([mix(r, 0, 0.45),   mix(g, 0, 0.45),   mix(b, 0, 0.45)]),
+    page:    toHex([mix(r, 255, 0.93), mix(g, 255, 0.93), mix(b, 255, 0.93)])
+  };
+}
+
+function populateCvetSelect(selectEl, employedColors = [], chromaticPersonalSpace = DEFAULT_CHROMATIC_SPACE, selectedId = null) {
+  if (!selectEl) return;
+  const available = cvetVyb(employedColors, chromaticPersonalSpace);
+  const current = selectedId ? findCvetColor(selectedId) : null;
+
+  // Ensure the currently active color stays visible in its own dropdown
+  const options = (current && !available.some(c => c.id === current.id))
+    ? [current, ...available]
+    : available;
+
+  selectEl.replaceChildren();
+  options.forEach(entry => {
+    const opt = document.createElement('option');
+    opt.value = entry.id;
+    opt.textContent = entry.label;
+    opt.selected = !!current && entry.id === current.id;
+    selectEl.appendChild(opt);
+  });
+}
+
+window.TEAM_COLOR_CATALOG = TEAM_COLOR_CATALOG;
+window.cvetVyb = cvetVyb;
+window.findCvetColor = findCvetColor;
+window.buildPaletteFromRgb = buildPaletteFromRgb;
+window.populateCvetSelect = populateCvetSelect;
