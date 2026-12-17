@@ -1402,8 +1402,19 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 <script src="../shared/emoji-avatars.js"></script>
 <script src="../shared/CvetVyb.js></script>
 <script>
-//END OF CHAT AND REACT BLOCKS
-	
+const RESERVED_BOARD_COLORS = [
+  { rgb:,    minDist: 95 }, // Black (Assassin)
+  { rgb:, minDist: 95 }, // White (Unrevealed)
+  { rgb:, minDist: 90 }  // Beige (Bystander)
+];
+
+function refreshSlotDropdown(selectEl, slot) {
+  const otherSlot = slot === 'red' ? 'blue' : 'red';
+  const otherRgb = window.activeTeamThemes?.[otherSlot]?.rgb;
+  const employed = otherRgb ? [...RESERVED_BOARD_COLORS, otherRgb] : RESERVED_BOARD_COLORS;
+  populateCvetSelect(selectEl, employed, 115, window.activeTeamThemes?.[slot]?.id);
+}
+
 (function () {
   const SUPABASE_URL = 'https://jvwrfdzlydkthksitayo.supabase.co';
   const SUPABASE_ANON = 'sb_publishable_E607zJubcmiDofo4XwKBjQ_6HhIBuQG';
