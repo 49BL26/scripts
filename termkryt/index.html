@@ -3838,7 +3838,7 @@ function renderLiveClueUI() {
   const gameOver = (typeof window.isLiveGameOver === 'function') && window.isLiveGameOver();
 
   if (hasClue && !turnLocked && !gameOver) {
-    const teamLabel = teamLabel(clue.byTeam).toUpperCase();
+    const clueTeamLabel = window.teamLabel(clue.byTeam).toUpperCase();
     const left = chatState && chatState.guessesRemaining;
     const guessPart =
       left == null ? '' :
@@ -3854,13 +3854,14 @@ function renderLiveClueUI() {
     //const passPart = ids.length ? (' (' + passN + '/' + ids.length + ')') : '';
 
     banner.style.display = 'flex';
-    banner.style.background = clue.byTeam === 'blue' ? 'var(--t2-solid)' : 'var(--t1-solid)'
+    banner.style.background = clue.byTeam === 'blue' ? 'var(--t2-solid)' : 'var(--t1-solid)';
+    banner.style.color = clue.byTeam === 'blue' ? 'var(--t2-solid-fg)' : 'var(--t1-solid-fg)';
     if (clueText) {
       clueText.textContent =
-        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
+        '🧶 ' + clueTeamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
     } else {
       banner.textContent =
-        '🧶 ' + teamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
+        '🧶 ' + clueTeamLabel + ': “' + clue.word + '” — ' + clue.number + guessPart;
     }
 
     const showPass =
