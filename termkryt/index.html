@@ -4834,25 +4834,26 @@ function renderPlayersPanel(players = {}) {
     summaryButton.addEventListener('click', openGameSummary);
     advBody.appendChild(summaryButton);
 
-    // Swap teams
+
+
+	// Swap teams
     const swapButton = document.createElement('button');
     swapButton.type = 'button';
     swapButton.className = 'host-swap-teams';
-    swapButton.textContent = '⇄ Swap Red / Blue Teams';
+    swapButton.textContent = `⇄ Swap ${teamLabel('red')} / ${teamLabel('blue')} Teams`;
     swapButton.addEventListener('click', swapLiveTeams);
     advBody.appendChild(swapButton);
 
-['red', 'blue'].forEach((slot, idx) => {
-  const lbl = document.createElement('label');
-  lbl.append(document.createTextNode(`Team ${idx + 1} color `));
-  const inp = document.createElement('input');
-  inp.setAttribute('list', 'team-color-list');
-  inp.style.width = '90px';
-  inp.value = window.teamLabel(slot);
-  inp.addEventListener('change', () => changeTeamTheme(slot, inp.value, inp));
-  lbl.appendChild(inp);
-  advBody.appendChild(lbl);
-});
+    ['red', 'blue'].forEach((slot, idx) => {
+      const lbl = document.createElement('label');
+      lbl.append(document.createTextNode(`Team ${idx + 1} color `));
+      const sel = document.createElement('select');
+      lbl.appendChild(sel);
+      advBody.appendChild(lbl);
+      refreshSlotDropdown(sel, slot);
+      sel.addEventListener('change', () => changeTeamTheme(slot, sel.value));
+    });
+
 
     // Auto-assign
     const label = document.createElement('label');
