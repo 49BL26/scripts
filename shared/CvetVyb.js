@@ -2,7 +2,7 @@
    shared/CvetVyb.js
    Curated 50-color catalog and Euclidean RGB distance filter (cvetVyb).
    ========================================================================== */
-const DEFAULT_CHROMATIC_SPACE = 115;
+const DEFAULT_CHROMATIC_SPACE = 175;
 
 const TEAM_COLOR_CATALOG = [
   { id: 'crimson-red',       label: 'Crimson Red',       rgb: [211, 47, 47] },
