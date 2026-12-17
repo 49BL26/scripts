@@ -3405,6 +3405,7 @@ function getLiveGameOutcome() {
 let wordDistanceLookup = null;
 let wordDistanceLoadPromise = null;
 let wordDistanceDatasetMean = 0.5;
+let wordDistanceDatasetMax = 1.0;
 
 function normalizeDistanceWord(w) {
   return String(w || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -3414,6 +3415,15 @@ function makeDistancePairKey(a, b) {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
+function getWordPairDistance(w1, w2) {
+  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
+  const a = normalizeDistanceWord(w1);
+  const b = normalizeDistanceWord(w2);
+  if (!a || !b || a === b) return null;
+  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
+  return typeof val === 'number' ? val : null;
+}
+
 async function ensureWordDistancesLoaded() {
   if (wordDistanceLookup) return wordDistanceLookup;
   if (wordDistanceLoadPromise) return wordDistanceLoadPromise;
@@ -3421,6 +3431,7 @@ async function ensureWordDistancesLoaded() {
   wordDistanceLoadPromise = (async () => {
     const map = new Map();
     let sum = 0;
+    let maxVal = -Infinity;
     let count = 0;
 
     const record = (w1, w2, rawVal) => {
@@ -3432,6 +3443,7 @@ async function ensureWordDistancesLoaded() {
       if (!map.has(key)) {
         map.set(key, d);
         sum += d;
+        if (d > maxVal) maxVal = d;
         count++;
       }
     };
@@ -3462,7 +3474,10 @@ async function ensureWordDistancesLoaded() {
       console.warn('Could not load termkryt_word_distance.json:', err);
     }
 
-    if (count > 0) wordDistanceDatasetMean = sum / count;
+    if (count > 0) {
+      wordDistanceDatasetMean = sum / count;
+      wordDistanceDatasetMax = maxVal;
+    }
     wordDistanceLookup = map;
     return map;
   })();
@@ -3470,17 +3485,7 @@ async function ensureWordDistancesLoaded() {
   return wordDistanceLoadPromise;
 }
 
-function getWordPairDistance(w1, w2) {
-  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
-  const a = normalizeDistanceWord(w1);
-  const b = normalizeDistanceWord(w2);
-  if (!a || !b || a === b) return null;
-  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
-  return typeof val === 'number' ? val : null;
-}
-
-function computeRoundDifficulty(cells) {
-  const words = (cells || []).map(c => c?.text).filter(Boolean);
+function gradeAverageDistance(words) {
   let sum = 0;
   let pairs = 0;
 
@@ -3494,14 +3499,11 @@ function computeRoundDifficulty(cells) {
     }
   }
 
-  if (!pairs) {
-    return { avgDistance: null, grade: 'Unavailable' };
-  }
+  if (!pairs) return { avgDistance: null, grade: 'Unavailable' };
 
   const avg = sum / pairs;
   const ratio = wordDistanceDatasetMean > 0 ? avg / wordDistanceDatasetMean : 1;
 
-  // Higher average semantic distance between board words = harder to connect
   let grade = 'Moderate';
   if (ratio >= 1.12) grade = 'Tough';
   else if (ratio >= 1.03) grade = 'Challenging';
@@ -3510,8 +3512,36 @@ function computeRoundDifficulty(cells) {
   return { avgDistance: avg, grade };
 }
 
+function computeRoundDifficulty(cells) {
+  const allWords = new Array();
+  const redWords = new Array();
+  const blueWords = new Array();
+
+  (cells || []).forEach((c, idx) => {
+    const word = (c?.text || '').trim();
+    if (!word) return;
+    allWords.push(word);
+    const color = new Array('red', 'blue', 'white', 'black').includes(c?.colorClass || c?.color)
+      ? (c.colorClass || c.color)
+      : trueCellsColor(idx);
+    if (color === 'red') redWords.push(word);
+    else if (color === 'blue') blueWords.push(word);
+  });
+
+  return {
+    overall: gradeAverageDistance(allWords),
+    red: gradeAverageDistance(redWords),
+    blue: gradeAverageDistance(blueWords)
+  };
+}
+
+function getMaxClevernessScore() {
+  // Perfect 9-word clue (k = 9 -> 1 + 0.12 * 7 = 1.84) with max dataset distance
+  return wordDistanceDatasetMax * (1 + 0.12 * (9 - 2));
+}
+
 function evaluateTurnCleverness(turn, roundAvgDistance) {
-  const validGuesses = (turn?.guesses || []).filter(
+  const validGuesses = (turn?.guesses || new Array()).filter(
     g => g && !g.pass && g.word && g.revealedType === turn.team
   );
   const k = validGuesses.length;
@@ -3531,18 +3561,17 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
 
   if (!pairCount) return null;
 
-  // 1. Correct for number of pairs: mean pairwise distance
   const correctedMean = distanceSum / pairCount;
-  // 2. Boost score by 12% for every word guessed over 2
   const boostMultiplier = 1 + 0.12 * Math.max(0, k - 2);
   const score = correctedMean * boostMultiplier;
+  const maxScore = getMaxClevernessScore();
 
   const baseline = roundAvgDistance ?? wordDistanceDatasetMean;
   const label = score > baseline ? 'Clever' : 'Routine';
 
-  return { score, label, wordCount: k };
+  return { score, maxScore, label, wordCount: k };
 }
-
+	
 function computeBestGuesser(rounds, chatSettings) {
   if (!chatSettings?.autoFlipEnabled) return null;
   const threshold = Number(chatSettings.autoFlipPercent ?? 100);
@@ -3661,12 +3690,14 @@ async function showGameOverReview(state, force = false) {
   }
 
   const difficulty = computeRoundDifficulty(stateCells);
+  const maxCleverness = getMaxClevernessScore();
   const turnEvaluations = new Map();
   let cleverestTurn = null;
 
   rounds.forEach(round => {
     (round.turns || new Array()).forEach(turn => {
-      const evalRes = evaluateTurnCleverness(turn, difficulty.avgDistance);
+      const teamAvg = difficulty[turn.team]?.avgDistance ?? difficulty.overall.avgDistance;
+      const evalRes = evaluateTurnCleverness(turn, teamAvg);
       if (!evalRes) return;
       turnEvaluations.set(turn, evalRes);
       if (!cleverestTurn || evalRes.score > cleverestTurn.eval.score) {
@@ -3721,13 +3752,18 @@ async function showGameOverReview(state, force = false) {
     return card;
   };
 
-  statsGrid.appendChild(
-    makeStatCard(
-      'Round difficulty',
-      difficulty.grade,
-      difficulty.avgDistance != null ? `Avg word distance: ${difficulty.avgDistance.toFixed(3)}` : 'Distance data not loaded'
-    )
-  );
+  new Array('red', 'blue').forEach(team => {
+    const teamDiff = difficulty[team];
+    statsGrid.appendChild(
+      makeStatCard(
+        `${teamLabel(team)} difficulty`,
+        teamDiff.grade,
+        teamDiff.avgDistance != null
+          ? `Avg team distance: ${teamDiff.avgDistance.toFixed(3)}`
+          : 'Distance data not loaded'
+      )
+    );
+  });
 
   statsGrid.appendChild(
     makeStatCard(
@@ -3736,8 +3772,8 @@ async function showGameOverReview(state, force = false) {
         ? `“${cleverestTurn.turn.clue}” (${cleverestTurn.turn.number ?? cleverestTurn.eval.wordCount})`
         : '—',
       cleverestTurn
-        ? `${teamLabel(cleverestTurn.turn.team)} · ${cleverestTurn.eval.label} (score ${cleverestTurn.eval.score.toFixed(3)})`
-        : 'Requires 2+ guessed words in a turn'
+        ? `${teamLabel(cleverestTurn.turn.team)} · ${cleverestTurn.eval.label} · ${cleverestTurn.eval.score.toFixed(3)} / ${maxCleverness.toFixed(3)}`
+        : `Requires 2+ guessed words (max ${maxCleverness.toFixed(3)})`
     )
   );
 
