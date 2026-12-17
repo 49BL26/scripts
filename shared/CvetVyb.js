@@ -111,7 +111,7 @@ function buildPaletteFromRgb([r, g, b], label) {
   if (key === 'crimson red' || key === 'red') {
     return {
       label: 'Crimson Red',
-      rgb:,
+      rgb: new Array(211, 47, 47),
       solid: '#d32f2f',
       solidFg: '#ffffff',
       bg: '#ffcdd2',
@@ -123,7 +123,7 @@ function buildPaletteFromRgb([r, g, b], label) {
   if (key === 'cobalt blue' || key === 'blue') {
     return {
       label: 'Cobalt Blue',
-      rgb:,
+      rgb: new Array(25, 118, 210),
       solid: '#1976d2',
       solidFg: '#ffffff',
       bg: '#bbdefb',
