@@ -11,6 +11,7 @@ const BLOCKED_SUBSTRINGS = [
   'tesseract',
   'tessdata',
   'emojilib'
+  'termkryt_word_distance.json'
 ];
 
 self.addEventListener('install', () => self.skipWaiting());
