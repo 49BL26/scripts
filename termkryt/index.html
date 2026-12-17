@@ -19,6 +19,19 @@
 <meta name="twitter:card" content="summary">
 
 <style>
+    .clue-score-tag {
+        display: inline-block; margin-left: 6px; font-size: 11px;
+        font-weight: 700; opacity: 0.78; vertical-align: middle;
+    }
+    .clue-grade-badge.sapper { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .clue-grade-badge.navigator { background: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; }
+    .clue-grade-badge.vigilant { background: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe; }
+    .tactical-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+    .tactical-pill {
+        display: inline-block; padding: 1px 6px; border-radius: 6px;
+        font-size: 11px; font-weight: 700; margin-right: 4px;
+        background: rgba(0,0,0,0.08);
+    }
 
 /* ---------- DARK MODE ---------- */
 body.dark-mode #btn-give-clue {
@@ -3405,24 +3418,8 @@ function getLiveGameOutcome() {
 let wordDistanceLookup = null;
 let wordDistanceLoadPromise = null;
 let wordDistanceDatasetMean = 0.5;
+let wordDistanceDatasetStd = 0.15;
 let wordDistanceDatasetMax = 1.0;
-
-function normalizeDistanceWord(w) {
-  return String(w || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-function makeDistancePairKey(a, b) {
-  return a < b ? `${a}|${b}` : `${b}|${a}`;
-}
-
-function getWordPairDistance(w1, w2) {
-  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
-  const a = normalizeDistanceWord(w1);
-  const b = normalizeDistanceWord(w2);
-  if (!a || !b || a === b) return null;
-  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
-  return typeof val === 'number' ? val : null;
-}
 
 async function ensureWordDistancesLoaded() {
   if (wordDistanceLookup) return wordDistanceLookup;
@@ -3430,9 +3427,9 @@ async function ensureWordDistancesLoaded() {
 
   wordDistanceLoadPromise = (async () => {
     const map = new Map();
+    const values = new Array();
     let sum = 0;
     let maxVal = -Infinity;
-    let count = 0;
 
     const record = (w1, w2, rawVal) => {
       const a = normalizeDistanceWord(w1);
@@ -3442,9 +3439,9 @@ async function ensureWordDistancesLoaded() {
       const key = makeDistancePairKey(a, b);
       if (!map.has(key)) {
         map.set(key, d);
+        values.push(d);
         sum += d;
         if (d > maxVal) maxVal = d;
-        count++;
       }
     };
 
@@ -3474,8 +3471,11 @@ async function ensureWordDistancesLoaded() {
       console.warn('Could not load termkryt_word_distance.json:', err);
     }
 
-    if (count > 0) {
-      wordDistanceDatasetMean = sum / count;
+    if (values.length > 0) {
+      const mean = sum / values.length;
+      const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / values.length;
+      wordDistanceDatasetMean = mean;
+      wordDistanceDatasetStd = Math.sqrt(variance) || 0.1;
       wordDistanceDatasetMax = maxVal;
     }
     wordDistanceLookup = map;
@@ -3483,6 +3483,235 @@ async function ensureWordDistancesLoaded() {
   })();
 
   return wordDistanceLoadPromise;
+}
+
+function getMaxClevernessScore() {
+  // 9-word clue: 1 + 0.14 * (9 - 3) = 1.84x max dataset distance
+  return wordDistanceDatasetMax * (1 + 0.14 * (9 - 3));
+}
+
+function evaluateTurnCleverness(turn, roundAvgDistance) {
+  const validGuesses = (turn?.guesses || new Array()).filter(
+    g => g && !g.pass && g.word && g.revealedType === turn.team
+  );
+  const k = validGuesses.length;
+  if (k < 2) return null;
+
+  let distanceSum = 0;
+  let pairCount = 0;
+  for (let i = 0; i < k; i++) {
+    for (let j = i + 1; j < k; j++) {
+      const d = getWordPairDistance(validGuesses[i].word, validGuesses[j].word);
+      if (d !== null) {
+        distanceSum += d;
+        pairCount++;
+      }
+    }
+  }
+
+  if (!pairCount) return null;
+
+  const correctedMean = distanceSum / pairCount;
+  // Steeply penalize clues with fewer than 3 guessed words (0.65x for 2 words)
+  const wordCountMultiplier = k < 3 ? 0.65 : (1 + 0.14 * (k - 3));
+  const score = correctedMean * wordCountMultiplier;
+  const maxScore = getMaxClevernessScore();
+
+  const baseline = roundAvgDistance ?? wordDistanceDatasetMean;
+  const label = score > baseline ? 'Clever' : 'Routine';
+
+  return { score, maxScore, label, wordCount: k };
+}
+
+function analyzeBoardTactics(cells, rounds) {
+  const closeThreshold = wordDistanceDatasetMean - 0.85 * wordDistanceDatasetStd;
+  const highThreshold = wordDistanceDatasetMean + 0.85 * wordDistanceDatasetStd;
+
+  const parsed = (cells || new Array()).map((c, idx) => ({
+    index: idx,
+    word: (c?.text || '').trim(),
+    norm: normalizeDistanceWord(c?.text || ''),
+    color: new Array('red', 'blue', 'white', 'black').includes(c?.colorClass || c?.color)
+      ? (c.colorClass || c.color)
+      : trueCellsColor(idx),
+    revealed: !!c?.isPlayFlipped
+  })).filter(c => c.word);
+
+  const byTeam = {
+    red: parsed.filter(c => c.color === 'red'),
+    blue: parsed.filter(c => c.color === 'blue')
+  };
+  const bystanders = parsed.filter(c => c.color === 'white');
+  const assassin = parsed.find(c => c.color === 'black') || null;
+
+  const countCloseLinks = (card, teamCards) =>
+    teamCards.reduce((n, tc) => {
+      const d = getWordPairDistance(card.word, tc.word);
+      return (d !== null && d <= closeThreshold) ? n + 1 : n;
+    }, 0);
+
+  const teams = {
+    red: { orphans: new Array(), adoptedOrphans: new Array(), obstacles: new Array(), turncoats: new Array(), landmine: null },
+    blue: { orphans: new Array(), adoptedOrphans: new Array(), obstacles: new Array(), turncoats: new Array(), landmine: null }
+  };
+
+  new Array('red', 'blue').forEach(team => {
+    const mine = byTeam[team];
+    const enemy = byTeam[oppositeTeam(team)];
+
+    // 1. Orphans: high distance from ALL other cards on the same team
+    mine.forEach(card => {
+      const others = mine.filter(o => o.index !== card.index);
+      if (!others.length) return;
+      const dists = others.map(o => getWordPairDistance(card.word, o.word)).filter(d => d !== null);
+      if (dists.length && Math.min(...dists) >= highThreshold) {
+        teams[team].orphans.push(card);
+        if (card.revealed) teams[team].adoptedOrphans.push(card);
+      }
+    });
+
+    // 2. Obstacles: bystander close to 3+ team cards (Large obstacle for 5+)
+    bystanders.forEach(b => {
+      const links = countCloseLinks(b, mine);
+      if (links >= 3) {
+        teams[team].obstacles.push({
+          ...b,
+          links,
+          tier: links >= 5 ? 'Large obstacle' : 'Obstacle'
+        });
+      }
+    });
+
+    // 3. Turncoats: enemy card close to 3+ team cards (Traitor 5+, Judas if all 8/9)
+    enemy.forEach(e => {
+      const links = countCloseLinks(e, mine);
+      if (links >= 3) {
+        const tier = links >= mine.length
+          ? 'Judas'
+          : links >= 5
+            ? 'Traitor'
+            : 'Turncoat';
+        teams[team].turncoats.push({ ...e, links, tier });
+      }
+    });
+
+    // 4. Landmine: assassin close to 3+ team cards (Large landmine for 5+)
+    if (assassin) {
+      const links = countCloseLinks(assassin, mine);
+      if (links >= 3) {
+        teams[team].landmine = {
+          ...assassin,
+          links,
+          tier: links >= 5 ? 'Large landmine' : 'Landmine'
+        };
+      }
+    }
+  });
+
+  // Evaluate turn avoidance badges & track player awards
+  const revealedBeforeTurn = new Set();
+  const turnBadges = new Map();
+  const awardTallies = {
+    sapper: new Map(),
+    navigator: new Map(),
+    vigilant: new Map()
+  };
+
+  const creditVoters = (map, guess, points = 1) => {
+    (guess?.voters || new Array()).forEach(voter => {
+      const key = voter.playerId || `${voter.emoji || ''}|${voter.name || 'Player'}`;
+      const cur = map.get(key) || {
+        name: voter.name || 'Player',
+        emoji: voter.emoji || '👤',
+        count: 0
+      };
+      cur.count += points;
+      map.set(key, cur);
+    });
+  };
+
+  (rounds || new Array()).forEach(round => {
+    (round.turns || new Array()).forEach(turn => {
+      if (!turn || (turn.team !== 'red' && turn.team !== 'blue')) return;
+      const tInfo = teams[turn.team];
+      const guesses = (turn.guesses || new Array()).filter(g => g && !g.pass && g.word);
+
+      // Active unrevealed hazards entering this turn
+      const activeLandmine = tInfo.landmine && !revealedBeforeTurn.has(tInfo.landmine.norm)
+        ? tInfo.landmine
+        : null;
+      const activeObstacles = tInfo.obstacles.filter(o => !revealedBeforeTurn.has(o.norm));
+      const activeTurncoats = tInfo.turncoats.filter(tc => !revealedBeforeTurn.has(tc.norm));
+
+      if (guesses.length > 0) {
+        const hitAssassin = guesses.some(g => g.revealedType === 'black');
+        const hitObstacleSet = new Set(
+          guesses.filter(g => g.revealedType === 'white').map(g => normalizeDistanceWord(g.word))
+        );
+        const hitTurncoatSet = new Set(
+          guesses.filter(g => g.revealedType === oppositeTeam(turn.team)).map(g => normalizeDistanceWord(g.word))
+        );
+
+        const avoidedObstacles = activeObstacles.filter(o => !hitObstacleSet.has(o.norm));
+        const avoidedTurncoats = activeTurncoats.filter(tc => !hitTurncoatSet.has(tc.norm));
+        const badges = new Array();
+
+        if (activeLandmine && !hitAssassin) {
+          badges.push({ type: 'sapper', text: 'Sapper' });
+        }
+        if (avoidedObstacles.length > 0) {
+          badges.push({ type: 'navigator', text: `Navigator (${avoidedObstacles.length})` });
+        }
+        if (avoidedTurncoats.length > 0) {
+          badges.push({ type: 'vigilant', text: `Vigilant (${avoidedTurncoats.length})` });
+        }
+
+        if (badges.length) turnBadges.set(turn, badges);
+
+        // Credit players who voted on safe team guesses during hazard turns
+        guesses.forEach(g => {
+          if (g.revealedType !== turn.team) return;
+          if (activeLandmine && !hitAssassin) creditVoters(awardTallies.sapper, g, 1);
+          if (avoidedObstacles.length > 0) creditVoters(awardTallies.navigator, g, avoidedObstacles.length);
+          if (avoidedTurncoats.length > 0) creditVoters(awardTallies.vigilant, g, avoidedTurncoats.length);
+        });
+      }
+
+      guesses.forEach(g => revealedBeforeTurn.add(normalizeDistanceWord(g.word)));
+    });
+  });
+
+  const pickWinner = map => {
+    const sorted = [...map.values()].filter(v => v.count > 0).sort((a, b) => b.count - a.count);
+    return sorted[0] || null;
+  };
+
+  return {
+    teams,
+    turnBadges,
+    awards: {
+      bestSapper: pickWinner(awardTallies.sapper),
+      bestNavigator: pickWinner(awardTallies.navigator),
+      mostVigilant: pickWinner(awardTallies.vigilant)
+    }
+  };
+}
+
+function normalizeDistanceWord(w) {
+  return String(w || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function makeDistancePairKey(a, b) {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+function getWordPairDistance(w1, w2) {
+  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
+  const a = normalizeDistanceWord(w1);
+  const b = normalizeDistanceWord(w2);
+  if (!a || !b || a === b) return null;
+  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
+  return typeof val === 'number' ? val : null;
 }
 
 function gradeAverageDistance(words) {
@@ -3533,43 +3762,6 @@ function computeRoundDifficulty(cells) {
     red: gradeAverageDistance(redWords),
     blue: gradeAverageDistance(blueWords)
   };
-}
-
-function getMaxClevernessScore() {
-  // Perfect 9-word clue (k = 9 -> 1 + 0.12 * 7 = 1.84) with max dataset distance
-  return wordDistanceDatasetMax * (1 + 0.12 * (9 - 2));
-}
-
-function evaluateTurnCleverness(turn, roundAvgDistance) {
-  const validGuesses = (turn?.guesses || new Array()).filter(
-    g => g && !g.pass && g.word && g.revealedType === turn.team
-  );
-  const k = validGuesses.length;
-  if (k < 2) return null;
-
-  let distanceSum = 0;
-  let pairCount = 0;
-  for (let i = 0; i < k; i++) {
-    for (let j = i + 1; j < k; j++) {
-      const d = getWordPairDistance(validGuesses[i].word, validGuesses[j].word);
-      if (d !== null) {
-        distanceSum += d;
-        pairCount++;
-      }
-    }
-  }
-
-  if (!pairCount) return null;
-
-  const correctedMean = distanceSum / pairCount;
-  const boostMultiplier = 1 + 0.12 * Math.max(0, k - 2);
-  const score = correctedMean * boostMultiplier;
-  const maxScore = getMaxClevernessScore();
-
-  const baseline = roundAvgDistance ?? wordDistanceDatasetMean;
-  const label = score > baseline ? 'Clever' : 'Routine';
-
-  return { score, maxScore, label, wordCount: k };
 }
 	
 function computeBestGuesser(rounds, chatSettings) {
@@ -3707,6 +3899,8 @@ async function showGameOverReview(state, force = false) {
   });
 
   const bestGuesser = computeBestGuesser(rounds, state.settings?.chat);
+  const bestGuesser = computeBestGuesser(rounds, state.settings?.chat);
+  const tactics = analyzeBoardTactics(stateCells, rounds);
 
   const overlay = document.createElement('div');
   overlay.id = 'game-over-overlay';
@@ -3785,6 +3979,41 @@ async function showGameOverReview(state, force = false) {
         `${bestGuesser.emoji} ${bestGuesser.name}`,
         `${bestGuesser.accurate} accurate guess${bestGuesser.accurate === 1 ? '' : 'es'} (${pct}%)`
       )
+    );
+  }
+
+  new Array('red', 'blue').forEach(team => {
+    const tData = tactics.teams[team];
+    const hazardBits = new Array();
+    if (tData.landmine) hazardBits.push(`${tData.landmine.tier}: ${tData.landmine.word}`);
+    tData.turncoats.forEach(tc => hazardBits.push(`${tc.tier}: ${tc.word}`));
+    tData.obstacles.forEach(ob => hazardBits.push(`${ob.tier}: ${ob.word}`));
+
+    statsGrid.appendChild(
+      makeStatCard(
+        `${teamLabel(team)} orphans & hazards`,
+        `${tData.adoptedOrphans.length} / ${tData.orphans.length} orphans adopted`,
+        hazardBits.length ? hazardBits.join(' · ') : 'No major obstacles, turncoats, or landmines'
+      )
+    );
+  });
+
+  if (tactics.awards.bestSapper) {
+    const w = tactics.awards.bestSapper;
+    statsGrid.appendChild(
+      makeStatCard('Best sapper', `${w.emoji} ${w.name}`, `Avoided landmines on ${w.count} safe guess${w.count === 1 ? '' : 'es'}`)
+    );
+  }
+  if (tactics.awards.bestNavigator) {
+    const w = tactics.awards.bestNavigator;
+    statsGrid.appendChild(
+      makeStatCard('Best navigator', `${w.emoji} ${w.name}`, `Steered clear of ${w.count} obstacle exposure${w.count === 1 ? '' : 's'}`)
+    );
+  }
+  if (tactics.awards.mostVigilant) {
+    const w = tactics.awards.mostVigilant;
+    statsGrid.appendChild(
+      makeStatCard('Most vigilant', `${w.emoji} ${w.name}`, `Avoided ${w.count} turncoat exposure${w.count === 1 ? '' : 's'}`)
     );
   }
 
@@ -3893,10 +4122,18 @@ async function showGameOverReview(state, force = false) {
     if (evalRes) {
       const badge = document.createElement('span');
       badge.className = `clue-grade-badge ${evalRes.label.toLowerCase()}`;
-      badge.textContent = evalRes.label;
-      badge.title = `Cleverness score: ${evalRes.score.toFixed(3)}`;
+      badge.textContent = `${evalRes.label} (${evalRes.score.toFixed(3)})`;
+      badge.title = `Raw cleverness score: ${evalRes.score.toFixed(3)} / ${evalRes.maxScore.toFixed(3)}`;
       heading.appendChild(badge);
     }
+
+    const badges = tactics.turnBadges.get(turn) || new Array();
+    badges.forEach(b => {
+      const tag = document.createElement('span');
+      tag.className = `clue-grade-badge ${b.type}`;
+      tag.textContent = b.text;
+      heading.appendChild(tag);
+    });
 
     section.appendChild(heading);
 
