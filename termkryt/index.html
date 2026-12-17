@@ -19,6 +19,60 @@
 <meta name="twitter:card" content="summary">
 
 <style>
+
+/* ---------- DARK MODE ---------- */
+body.dark-mode { background-color: #121417 !important; color: #e4e6eb; }
+body.dark-mode .panel,
+body.dark-mode .modal,
+body.dark-mode .cvet-menu,
+body.dark-mode .mdrop,
+body.dark-mode .assist-list,
+body.dark-mode .host-advanced-options,
+body.dark-mode .host-auto-options {
+  background: #1e2024 !important;
+  color: #e4e6eb !important;
+  border-color: #3a3f47 !important;
+}
+body.dark-mode button,
+body.dark-mode select,
+body.dark-mode input,
+body.dark-mode textarea,
+body.dark-mode .cvet-opt {
+  background: #2a2e35;
+  color: #e4e6eb;
+  border-color: #444a54;
+}
+body.dark-mode .cvet-opt:hover { background: #363b44; }
+body.dark-mode .cvet-opt.selected { background: #1e3a5f; }
+body.dark-mode .control-group label,
+body.dark-mode .think-head h3,
+body.dark-mode #stats-blurb h3,
+body.dark-mode .key-head h3,
+body.dark-mode .modal h2,
+body.dark-mode .modal p { color: #e4e6eb; }
+
+/* Neutral unrevealed (white) & Assassin (black) cards in Dark Mode */
+body.dark-mode .cell.white {
+  background-color: #24272c !important;
+  color: #b0b6c0 !important;
+  border-color: #3e444d !important;
+}
+body.dark-mode .cell.black {
+  background-color: #373c44 !important;
+  color: #f5f5f5 !important;
+  border-color: #606773 !important;
+}
+body.dark-mode .cell.play-active.black {
+  background-color: #090a0c !important;
+  color: #ff5252 !important;
+  border-color: #000 !important;
+}
+body.dark-mode .cell.play-active.white {
+  background-color: #8c7d56 !important;
+  color: #fff !important;
+  border-color: #a39368 !important;
+}
+
 	#board.solitaire-blind .cell:not(.play-active) {
     background-color: #ffffff !important;
     color: #757575 !important;
@@ -1119,6 +1173,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 
 <button type="button" id="btn-display-mode" onclick="enterDisplayMode()">📺 Display mode</button>
 <button type="button" id="btn-exit-display" onclick="exitDisplayMode()">Exit display</button>
+<button type="button" id="btn-dark-mode" onclick="invertBrightness()">🌙 Dark</button>
 
         <select id="op1" onchange="uiSync()">
             <option value="player">Player</option>
@@ -1402,6 +1457,14 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 <script src="../shared/emoji-avatars.js"></script>
 <script src="../shared/CvetVyb.js"></script>
 <script>
+const TERM_PROST_CVETA = {
+  red:    'crimson-red',
+  blue:   'cobalt-blue',
+  green:  'kelly-green',
+  yellow: 'amber-gold',
+  orange: 'vivid-orange'
+};
+
 const RESERVED_BOARD_COLORS = [
   { rgb: new Array(33, 33, 33),    minDist: 95 }, // Black (Assassin)
   { rgb: new Array(255, 255, 255), minDist: 95 }, // White (Unrevealed)
@@ -1498,6 +1561,28 @@ async function changeTeamTheme(slot, selectedId) {
     localStorage.setItem('termkryt-team-themes', JSON.stringify(next));
   }
 }
+
+function invertBrightness(forceState) {
+  const isDark = typeof forceState === 'boolean'
+    ? forceState
+    : !document.body.classList.contains('dark-mode');
+  document.body.classList.toggle('dark-mode', isDark);
+  localStorage.setItem('termkryt-dark-mode', isDark ? '1' : '0');
+  const btn = document.getElementById('btn-dark-mode');
+  if (btn) btn.textContent = isDark ? '☀️ Light' : '🌙 Dark';
+  applyTeamThemes(window.activeTeamThemes);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const savedDark = localStorage.getItem('termkryt-dark-mode') === '1';
+  if (savedDark) {
+    document.body.classList.add('dark-mode');
+    const btn = document.getElementById('btn-dark-mode');
+    if (btn) btn.textContent = '☀️ Light';
+  }
+  applyTeamThemes(window.activeTeamThemes);
+});
+
 
 document.addEventListener('DOMContentLoaded', () => {
   applyTeamThemes(window.activeTeamThemes);
