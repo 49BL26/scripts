@@ -163,14 +163,13 @@ function populateCvetSelect(selectEl, employedColors = [], chromaticPersonalSpac
     const pal = buildPaletteFromRgb(entry.rgb, entry.label);
     const opt = document.createElement('option');
     opt.value = entry.id;
-    opt.textContent = entry.label;
+    opt.textContent = `■ ${entry.label}`;
     opt.style.backgroundColor = pal.solid;
     opt.style.color = pal.solidFg;
     opt.selected = !!current && entry.id === current.id;
     selectEl.appendChild(opt);
   });
 
-  // Also tint the closed <select> box itself so mobile & desktop show the active swatch
   const activeEntry = current || options[0];
   if (activeEntry) {
     const activePal = buildPaletteFromRgb(activeEntry.rgb, activeEntry.label);
