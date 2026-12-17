@@ -1403,9 +1403,9 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 <script src="../shared/CvetVyb.js"></script>
 <script>
 const RESERVED_BOARD_COLORS = [
-  { rgb:,    minDist: 95 }, // Black (Assassin)
-  { rgb:, minDist: 95 }, // White (Unrevealed)
-  { rgb:, minDist: 90 }  // Beige (Bystander)
+  { rgb: new Array(33, 33, 33),    minDist: 95 }, // Black (Assassin)
+  { rgb: new Array(255, 255, 255), minDist: 95 }, // White (Unrevealed)
+  { rgb: new Array(223, 209, 165), minDist: 90 }  // Beige (Bystander)
 ];
 
 function refreshSlotDropdown(selectEl, slot) {
