@@ -1412,7 +1412,7 @@ function refreshSlotDropdown(selectEl, slot) {
   const otherSlot = slot === 'red' ? 'blue' : 'red';
   const otherRgb = window.activeTeamThemes?.[otherSlot]?.rgb;
   const employed = otherRgb ? [...RESERVED_BOARD_COLORS, otherRgb] : RESERVED_BOARD_COLORS;
-  populateCvetSelect(selectEl, employed, 115, window.activeTeamThemes?.[slot]?.id);
+  populateCvetSelect(selectEl, employed, 145, window.activeTeamThemes?.[slot]?.id);
 }
 
 const DEFAULT_THEMES = {
