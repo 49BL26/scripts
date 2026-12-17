@@ -1415,6 +1415,96 @@ function refreshSlotDropdown(selectEl, slot) {
   populateCvetSelect(selectEl, employed, 115, window.activeTeamThemes?.[slot]?.id);
 }
 
+const DEFAULT_THEMES = {
+  red:  { id: 'crimson-red', label: 'Crimson Red', rgb: new Array(211, 47, 47) },
+  blue: { id: 'cobalt-blue', label: 'Cobalt Blue', rgb: new Array(25, 118, 210) }
+};
+
+window.activeTeamThemes = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('termkryt-team-themes') || 'null');
+    if (saved?.red?.rgb && saved?.blue?.rgb) return saved;
+  } catch (e) {}
+  return DEFAULT_THEMES;
+})();
+
+window.teamLabel = function (slot) {
+  return window.activeTeamThemes?.[slot]?.label || DEFAULT_THEMES[slot].label;
+};
+
+function applyTeamThemes(themes) {
+  const redEntry  = themes?.red?.rgb  ? themes.red  : DEFAULT_THEMES.red;
+  const blueEntry = themes?.blue?.rgb ? themes.blue : DEFAULT_THEMES.blue;
+  window.activeTeamThemes = { red: redEntry, blue: blueEntry };
+
+  const t1 = buildPaletteFromRgb(redEntry.rgb, redEntry.label);
+  const t2 = buildPaletteFromRgb(blueEntry.rgb, blueEntry.label);
+  const r = document.documentElement.style;
+
+  [['1', t1], ['2', t2]].forEach(([n, t]) => {
+    r.setProperty(`--t${n}-bg`, t.bg);
+    r.setProperty(`--t${n}-fg`, t.fg);
+    r.setProperty(`--t${n}-border`, t.border);
+    r.setProperty(`--t${n}-solid`, t.solid);
+    r.setProperty(`--t${n}-solid-fg`, t.solidFg);
+    r.setProperty(`--t${n}-page`, t.page);
+  });
+
+  refreshSlotDropdown(document.getElementById('setup-color-1'), 'red');
+  refreshSlotDropdown(document.getElementById('setup-color-2'), 'blue');
+
+  ['live-self-team', 'spy-team', 'key-majority', 'color-select'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const optR = sel.querySelector('option[value="red"]');
+    const optB = sel.querySelector('option[value="blue"]');
+    if (optR) optR.textContent = t1.label;
+    if (optB) optB.textContent = t2.label;
+  });
+
+  const rosR = document.querySelector('#live-roster .roster-red h4');
+  const rosB = document.querySelector('#live-roster .roster-blue h4');
+  if (rosR) rosR.textContent = `${t1.label} Team`;
+  if (rosB) rosB.textContent = `${t2.label} Team`;
+
+  const statR = document.getElementById('stat-red');
+  const statB = document.getElementById('stat-blue');
+  if (statR && statR.firstChild) statR.firstChild.textContent = `Selected ${t1.label}: `;
+  if (statB && statB.firstChild) statB.firstChild.textContent = `Selected ${t2.label}: `;
+
+  if (typeof updateStats === 'function') updateStats();
+  if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
+  if (typeof renderPlayersPanel === 'function' && window.liveIsHost && window.lastKnownPlayers) {
+    renderPlayersPanel(window.lastKnownPlayers);
+  }
+}
+
+async function changeTeamTheme(slot, selectedId) {
+  const entry = findCvetColor(selectedId);
+  if (!entry) return;
+
+  const next = {
+    ...window.activeTeamThemes,
+    [slot]: { id: entry.id, label: entry.label, rgb: entry.rgb }
+  };
+
+  applyTeamThemes(next);
+
+  if (window.liveRoomId && window.liveIsHost && typeof window.publishLivePatch === 'function') {
+    await window.publishLivePatch({
+      settingsPatch: (cur) => ({ ...(cur || {}), teamThemes: next })
+    });
+  } else {
+    localStorage.setItem('termkryt-team-themes', JSON.stringify(next));
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  applyTeamThemes(window.activeTeamThemes);
+});
+</script>
+<script>
+
 (function () {
   const SUPABASE_URL = 'https://jvwrfdzlydkthksitayo.supabase.co';
   const SUPABASE_ANON = 'sb_publishable_E607zJubcmiDofo4XwKBjQ_6HhIBuQG';
