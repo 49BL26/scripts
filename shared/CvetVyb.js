@@ -154,19 +154,31 @@ function populateCvetSelect(selectEl, employedColors = [], chromaticPersonalSpac
   const available = cvetVyb(employedColors, chromaticPersonalSpace);
   const current = selectedId ? findCvetColor(selectedId) : null;
 
-  // Ensure the currently active color stays visible in its own dropdown
   const options = (current && !available.some(c => c.id === current.id))
     ? [current, ...available]
     : available;
 
   selectEl.replaceChildren();
   options.forEach(entry => {
+    const pal = buildPaletteFromRgb(entry.rgb, entry.label);
     const opt = document.createElement('option');
     opt.value = entry.id;
     opt.textContent = entry.label;
+    opt.style.backgroundColor = pal.solid;
+    opt.style.color = pal.solidFg;
     opt.selected = !!current && entry.id === current.id;
     selectEl.appendChild(opt);
   });
+
+  // Also tint the closed <select> box itself so mobile & desktop show the active swatch
+  const activeEntry = current || options[0];
+  if (activeEntry) {
+    const activePal = buildPaletteFromRgb(activeEntry.rgb, activeEntry.label);
+    selectEl.style.backgroundColor = activePal.solid;
+    selectEl.style.color = activePal.solidFg;
+    selectEl.style.borderColor = activePal.fg;
+    selectEl.style.fontWeight = '700';
+  }
 }
 
 window.TEAM_COLOR_CATALOG = TEAM_COLOR_CATALOG;
