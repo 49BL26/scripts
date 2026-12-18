@@ -2233,7 +2233,7 @@ async function hostGame() {
 
   // optional: generate a fresh board here if you have randomizeBoard()
   // if (typeof randomizeBoard === 'function') randomizeBoard();
-
+	window.lastTrueBoardCells = null;
   const board = getLiveBoardSnapshot();
   const players = {
     [livePlayerId]: {
