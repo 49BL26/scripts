@@ -2363,17 +2363,6 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
 
-const endpoints = {
-  groq: 'https://groq.com',
-  openrouter: 'https://openrouter.ai',
-  openai: 'https://openai.com'
-};
-const models = {
-  groq: 'llama-3.3-70b-versatile',
-  openrouter: 'google/gemini-2.5-flash',
-  openai: 'gpt-4o-mini'
-};
-
   const endpoints = {
     groq: 'https://groq.com' + '/openai/v1/chat/completions',
     openrouter: 'https://openrouter.ai' + '/api/v1/chat/completions',
