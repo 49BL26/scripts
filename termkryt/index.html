@@ -3638,13 +3638,14 @@ const orphanThreshold = wordDistanceOrphanCut;
     let changed = true;
     while (changed && core.length >= 3) {
       changed = false;
+      const minPeers = Math.floor((core.length - 1) / 2) + 1;
       core = core.filter(w1 => {
         const peers = core.filter(w2 => {
           if (w1 === w2) return false;
           const d = getWordPairDistance(w1.word, w2.word);
           return d !== null && d <= closeThreshold;
         });
-        if (peers.length < 2) {
+        if (peers.length < minPeers) {
           changed = true;
           return false;
         }
@@ -3947,18 +3948,19 @@ window.inspectBoardClusters = async function (logToConsole = false) {
         }
       }
 
-      // Apply 2-core mutuality pruning
+      // Apply strict majority mutuality pruning
       let core = comp.slice();
       let changed = true;
       while (changed && core.length >= 3) {
         changed = false;
+        const minPeers = Math.floor((core.length - 1) / 2) + 1;
         core = core.filter(w1 => {
           const peers = core.filter(w2 => {
             if (w1 === w2) return false;
             const d = getWordPairDistance(w1.word, w2.word);
             return d !== null && d <= wordDistanceCloseCut;
           });
-          if (peers.length < 2) {
+          if (peers.length < minPeers) {
             changed = true;
             return false;
           }
