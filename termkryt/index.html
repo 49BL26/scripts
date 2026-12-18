@@ -2652,26 +2652,6 @@ return;
 }
 }
 
-
----
-
-### 2. Wire the Button & Turn Hook into Existing Functions
-1. **In `renderPlayersPanel(players)`** (inside the Host Control Panel header or `chatOpts` next to `New Game`):
-   ```javascript
-   const addBotBtn = document.createElement('button');
-   addBotBtn.type = 'button';
-   addBotBtn.textContent = '+ Add AI Bot 🤖';
-   addBotBtn.style.marginTop = '8px';
-   addBotBtn.addEventListener('click', async () => {
-     addBotBtn.disabled = true;
-     try { await addBotPlayer(); }
-     finally { addBotBtn.disabled = false; }
-   });
-   chatOpts.appendChild(addBotBtn);
-
-
-
-
 //End AIbot code
 
 window.hostGame = hostGame;
