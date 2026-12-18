@@ -2487,12 +2487,22 @@ function storageKey(code) {
   return 'termkryt_live_' + code;
 }
 
+const __memStorage = Object.create(null);
+
 function getOrCreatePlayerId(code) {
   const key = storageKey(code);
-  let id = sessionStorage.getItem(key);
+  let id = null;
+  try {
+    id = sessionStorage.getItem(key);
+  } catch (e) {
+    id = __memStorage[key] || null;
+  }
   if (!id) {
     id = randomPlayerId();
-    sessionStorage.setItem(key, id);
+    __memStorage[key] = id;
+    try {
+      sessionStorage.setItem(key, id);
+    } catch (e) { /* Private window fallback */ }
   }
   return id;
 }
@@ -2837,11 +2847,14 @@ async function joinGame(code) {
     ...getAutoAssignmentSettings(data.settings || {})
   };
 
+const input = document.getElementById('live-name-input');
+if (input && !input.value.trim()) {
+  input.value = defaultLiveName();
+}
+
 const players = { ...(data.players || {}) };
 const name = makeUniqueLiveName(getLiveNameOrAlert(), players, livePlayerId);
 if (!name) return;
-
-const input = document.getElementById('live-name-input');
 if (input) input.value = name;
 
 
