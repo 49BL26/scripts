@@ -3553,8 +3553,8 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
 }
 
 function analyzeBoardTactics(cells, rounds) {
-  const closeThreshold = wordDistanceDatasetMean - 0.85 * wordDistanceDatasetStd;
-  const highThreshold = wordDistanceDatasetMean + 0.85 * wordDistanceDatasetStd;
+  const closeThreshold = wordDistanceDatasetMean - 1.55 * wordDistanceDatasetStd;
+  const highThreshold = wordDistanceDatasetMean + 1.25 * wordDistanceDatasetStd;
 
   const parsed = (cells || new Array()).map((c, idx) => ({
     index: idx,
@@ -3573,11 +3573,22 @@ function analyzeBoardTactics(cells, rounds) {
   const bystanders = parsed.filter(c => c.color === 'white');
   const assassin = parsed.find(c => c.color === 'black') || null;
 
-  const getCloseLinks = (card, teamCards) =>
-    teamCards.filter(tc => {
+  const getCloseLinks = (card, teamCards) => {
+    const direct = teamCards.filter(tc => {
       const d = getWordPairDistance(card.word, tc.word);
       return d !== null && d <= closeThreshold;
     });
+    if (direct.length < 3) return new Array();
+
+    const tightCluster = direct.filter(w1 =>
+      direct.some(w2 => {
+        if (w1 === w2) return false;
+        const d = getWordPairDistance(w1.word, w2.word);
+        return d !== null && d <= closeThreshold * 1.15;
+      })
+    );
+    return tightCluster.length >= 3 ? tightCluster : new Array();
+  };
 
   // Find the clue on that team whose guessed/clued words best match a hazard's clique
   const findCliqueTitle = (team, linkedWords) => {
