@@ -11661,12 +11661,6 @@ function uiSync() {
         mode = keyAssistActive ? 'keyassist' : 'text';
     }
 
-    const sel = document.getElementById('mode-select');
-    if (sel) sel.value = mode;
-    handleModeChange();
-    if (typeof refreshDragMode === 'function') refreshDragMode();
-}
-
 const sel = document.getElementById('mode-select');
 if (sel) sel.value = mode;
 handleModeChange();
