@@ -2576,7 +2576,7 @@ const iControlBot = bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost)
 if (!iControlBot) continue;
 // Case 1: Bot is Spymaster and it is their turn to give a clue
 if (bot.role === 'spymaster' && !hasActiveClue && clue.turnTeam === bot.team) {
-const turnKey = spy:${botId}:${clue.turnTeam}:${boardFingerprint(state.board)};
+const turnKey = `spy:${botId}:${clue.turnTeam}:${boardFingerprint(state.board)};`
 if (activeBotTurnKey === turnKey) return;
 activeBotTurnKey = turnKey;
 try {
@@ -2612,7 +2612,7 @@ return;
 if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
 const alreadyVoted = chat.playerReactionCell && chat.playerReactionCell[botId] != null;
 if (alreadyVoted) continue;
-const turnKey = guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number};
+const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number};`
 if (activeBotTurnKey === turnKey) return;
 activeBotTurnKey = turnKey;
 try {
