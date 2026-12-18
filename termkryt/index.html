@@ -2382,9 +2382,9 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
   }
 
   const endpoints = {
-    groq: 'https://api.' + 'groq.com/openai/v1/chat/completions',
-    openrouter: 'https://openrouter.' + 'ai/api/v1/chat/completions',
-    openai: 'https://api.' + 'https://openai.com'
+    groq: 'https://groq.com',
+    openrouter: 'https://openrouter.ai',
+    openai: 'https://openai.com'
   };
   const models = {
     groq: 'llama-3.3-70b-versatile',
@@ -2410,20 +2410,21 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
       ]
     })
   });
-  if (!res.ok) throw new Error(`API HTTP ${res.status}`);
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content || '';
-}
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`API HTTP ${res.status} (${endpoint}): ${errText}`);
+  }
 
 /**
  * Ask the AI to pick a unique <= 6-char handle inspired by the board words,
- * suffixed with '-bot' (total <= 10 chars so '-bot' never truncates).
+ * suffixed with 'bot' (total <= 10 chars so 'bot' never truncates).
  */
 function formatUniqueBotName(rawSuggestion, players = {}) {
   const stem = String(rawSuggestion || '')
-    .replace(/-?bot$/i, '')
-    .replace(/[^A-Za-z0-9]/g, '')
-    .slice(0, 6);
+    .replace(/[^A-Za-z0-9]/g, '') // Strip symbols/spaces first
+    .replace(/bot$/i, '')          // Then safely strip trailing 'bot'
+    .slice(0, 6);                  // Enforce <= 6 chars for the stem
+
   const base = stem.length >= 2
     ? stem.charAt(0).toUpperCase() + stem.slice(1).toLowerCase()
     : 'Agent';
