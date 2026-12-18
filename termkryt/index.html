@@ -3504,7 +3504,7 @@ async function ensureWordDistancesLoaded() {
       wordDistanceDatasetMax = maxVal;
     }
 	values.sort((a, b) => a - b);
-	wordDistanceCloseCut = values[Math.floor(values.length * 0.055)];
+	wordDistanceCloseCut = values[Math.floor(values.length * 0.05)];
 	wordDistanceOrphanCut = values[Math.floor(values.length * 0.30)];
     wordDistanceLookup = map;
     return map;
