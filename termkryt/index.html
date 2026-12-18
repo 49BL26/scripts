@@ -11612,29 +11612,28 @@ function uiSync() {
 
     const setup = l1 === 'setup', adv = l1 === 'advanced', host = l1 === 'host';
 
-// Entering Online Play without a saved username → prompt for one
-if (host && !localStorage.getItem('termkryt-player-name')) {
-  (async () => {
-    const input = document.getElementById('live-name-input');
-    const suggested = (input && input.value.trim()) || '';
-    const answer = await uiPrompt('What is your username?', suggested, {
-      title: 'Choose Username',
-      okLabel: 'Save'
-    });
-    if (answer === null) return;
-    const name = String(answer).trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
-    if (!name) {
-      await uiAlert('Enter a name (1–10 letters or numbers only).');
-      return;
+    if (host && !localStorage.getItem('termkryt-player-name')) {
+      (async () => {
+        const input = document.getElementById('live-name-input');
+        const suggested = (input && input.value.trim()) || '';
+        const answer = await uiPrompt('What is your username?', suggested, {
+          title: 'Choose Username',
+          okLabel: 'Save'
+        });
+        if (answer === null) return;
+        const name = String(answer).trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+        if (!name) {
+          await uiAlert('Enter a name (1–10 letters or numbers only).');
+          return;
+        }
+        if (input) input.value = name;
+        localStorage.setItem('termkryt-player-name', name);
+        updateLiveNameButton();
+      })();
     }
-    if (input) input.value = name;
-    localStorage.setItem('termkryt-player-name', name);
-    updateLiveNameButton();
-  })();
-}
 
-	show('g-spy',      l1 === 'spymaster');
-	show('g-host',    host);
+    show('g-spy',      l1 === 'spymaster');
+    show('g-host',     host);
     show('g-setup',    setup);
     if (setup) updateSetupBanRanges();
     show('g-adv',      adv);
