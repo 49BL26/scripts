@@ -3549,7 +3549,11 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
   const relDist = baseline > 0 ? (correctedMean / baseline) : 1;
   const distModifier = Math.max(0.75, Math.min(1.25, 1 + 0.35 * (relDist - 1)));
 
-  const score = baseScore * distModifier;
+  const hadMiss = (turn?.guesses || new Array()).some(
+    g => g && !g.pass && g.word && g.revealedType !== turn.team
+  );
+  const missPenalty = hadMiss ? 0.85 : 1.0;
+  const score = baseScore * distModifier * missPenalty;
   const maxScore = getMaxClevernessScore();
 
   // Grade as Clever if 3+ words with solid stretch, or 4+ words
