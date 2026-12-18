@@ -2274,6 +2274,405 @@ const { error } = await sb.from('rooms').insert({
   saveLiveSession();
   //startLivePoll();   // keep as safety net
 }	
+//AIbot code
+
+// ============================================================
+// AI BOT PLAYER ENGINE (Self-Naming, Anti-Cheat, Host-Safe)
+// ============================================================
+const BOT_KEY_STORAGE = 'termkryt_bot_api_config';
+let activeBotTurnKey = null;
+
+function getBotApiConfig() {
+  try {
+    return JSON.parse(sessionStorage.getItem(BOT_KEY_STORAGE) || 'null');
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveBotApiConfig(cfg) {
+  try {
+    if (cfg) sessionStorage.setItem(BOT_KEY_STORAGE, JSON.stringify(cfg));
+    else sessionStorage.removeItem(BOT_KEY_STORAGE);
+  } catch (e) { /* ignore private browsing quota errors */ }
+}
+
+async function promptBotApiConfig() {
+  const existing = getBotApiConfig();
+  if (existing?.apiKey) return existing;
+
+  const provider = await askChoice(
+    'AI Bot Provider',
+    'Choose an AI provider (stored locally in your browser tab only), or use Manual Copy-Paste:',
+    [
+      { label: 'Gemini API', value: 'gemini', primary: true },
+      { label: 'OpenAI API', value: 'openai' },
+      { label: 'OpenRouter API', value: 'openrouter' },
+      { label: 'Manual Prompt (No Key)', value: 'manual' },
+      { label: 'Cancel', value: null }
+    ]
+  );
+  if (!provider) return null;
+
+  if (provider === 'manual') {
+    const cfg = { provider: 'manual', apiKey: '' };
+    saveBotApiConfig(cfg);
+    return cfg;
+  }
+
+  const keyRaw = await uiPrompt(
+    `Paste your ${provider.toUpperCase()} API key (never sent to Supabase):`,
+    '',
+    { title: 'API Key', okLabel: 'Save' }
+  );
+  if (!keyRaw || !keyRaw.trim()) return null;
+
+  const cfg = { provider, apiKey: keyRaw.trim() };
+  saveBotApiConfig(cfg);
+  return cfg;
+}
+
+async function callBotLLM(cfg, systemPrompt, userPrompt) {
+  if (!cfg || cfg.provider === 'manual') {
+    const combined = `${systemPrompt}\n\n${userPrompt}`;
+    await uiShowText(
+      'Copy this prompt to your AI, then paste its response below:',
+      combined,
+      'Manual AI Turn'
+    );
+    return await uiPrompt('Paste the AI’s response:', '', {
+      title: 'Enter AI Response',
+      okLabel: 'Submit'
+    });
+  }
+	
+  if (cfg.provider === 'gemini') {
+    const url = 'https://googleapis.com' + encodeURIComponent(cfg.apiKey);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: { temperature: 0.7 }
+      })
+    });
+    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+    const data = await res.json();
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  }
+
+  const endpoint = cfg.provider === 'openrouter'
+    ? 'https://openrouter.ai'
+    : 'https://openai.com';
+  const model = cfg.provider === 'openrouter' ? 'google/gemini-2.5-flash' : 'gpt-4o-mini';
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${cfg.apiKey}`
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.7,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ]
+    })
+  });
+  if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+  const data = await res.json();
+  return data?.choices?.[0]?.message?.content || '';
+}
+
+/**
+ * Ask the AI to pick a unique <= 6-char handle inspired by the board words,
+ * suffixed with '-bot' (total <= 10 chars so '-bot' never truncates).
+ */
+function formatUniqueBotName(rawSuggestion, players = {}) {
+  const stem = String(rawSuggestion || '')
+    .replace(/-?bot$/i, '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 6);
+  const base = stem.length >= 2
+    ? stem.charAt(0).toUpperCase() + stem.slice(1).toLowerCase()
+    : 'Agent';
+
+  const taken = new Set(
+    Object.values(players)
+      .map(p => String(p?.name || '').toLowerCase())
+      .filter(Boolean)
+  );
+
+  let candidate = `${base}-bot`;
+  if (!taken.has(candidate.toLowerCase())) return candidate;
+
+  for (let n = 2; n < 100; n++) {
+    const numStr = String(n);
+    const trimmed = base.slice(0, 6 - numStr.length);
+    candidate = `${trimmed}${numStr}-bot`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `Bot${Math.floor(Math.random() * 90 + 10)}-bot`;
+}
+
+async function addBotPlayer() {
+  if (!liveRoomId || !liveIsHost) return;
+
+  const cfg = await promptBotApiConfig();
+  if (!cfg) return;
+
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('*')
+    .eq('id', liveRoomId)
+    .single();
+  if (error || !room) return;
+
+  const players = { ...(room.players || {}) };
+  const rawCells = room.board?.cellsData || room.board?.cells || [];
+  const boardWords = rawCells.map(c => (c.text || '').trim()).filter(Boolean);
+  const existingNames = Object.values(players).map(p => p.name).filter(Boolean);
+
+  let suggestedStem = '';
+  try {
+    const reply = await callBotLLM(
+      cfg,
+      'You are naming an AI player for a word-association board game. Output ONLY a single creative English word or codename (3 to 6 letters, alphanumeric only, no spaces or punctuation).',
+      `Board words for inspiration: ${boardWords.join(', ')}.\nExisting players (do not copy): ${existingNames.join(', ') || 'none'}.\nPick one cool 3-6 letter codename:`
+    );
+    suggestedStem = (reply || '').trim().split(/\s+/)[0];
+  } catch (err) {
+    console.warn('Bot self-naming fallback used:', err);
+  }
+
+  const botName = formatUniqueBotName(suggestedStem, players);
+  const botId = `bot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  // Use the exact same auto-assignment logic as normal players
+  const host = players[room.host_id] || {};
+  const hostTeam = host.team === 'blue' ? 'blue' : 'red';
+  const firstGuestTeam = oppositeTeam(hostTeam);
+
+  const missingSpymasterTeam = [firstGuestTeam, oppositeTeam(firstGuestTeam)]
+    .find(team => !hasTeamSpymaster(players, team, botId));
+
+  let assignedTeam;
+  let assignedRole;
+  if (missingSpymasterTeam) {
+    assignedTeam = missingSpymasterTeam;
+    assignedRole = 'spymaster';
+  } else {
+    const counts = { red: 0, blue: 0 };
+    Object.values(players).forEach(p => {
+      if (p?.role === 'player' && (p.team === 'red' || p.team === 'blue')) {
+        counts[p.team]++;
+      }
+    });
+    assignedTeam = counts.red <= counts.blue ? 'red' : 'blue';
+    assignedRole = 'player';
+  }
+
+  players[botId] = normalizePlayerState(
+    {
+      name: botName,
+      charIcon: '🤖',
+      isHost: false,
+      isBot: true,
+      ownerId: livePlayerId
+    },
+    {
+      team: assignedTeam,
+      role: assignedRole,
+      previousTeam: assignedTeam,
+      waitingForPair: false,
+      allowRoleChoice: false
+    }
+  );
+
+  const { data: updated, error: upErr } = await sb
+    .from('rooms')
+    .update({ players, updated_at: new Date().toISOString() })
+    .eq('id', liveRoomId)
+    .select('host_id, board, players, settings')
+    .single();
+
+  if (upErr || !updated) {
+    await uiAlert('Could not add AI bot to the room.');
+    return;
+  }
+
+  applyLiveRoomState(updated);
+  await broadcastLiveState(updated);
+}
+
+/**
+ * Build strictly role-isolated prompts:
+ * - Spymaster gets the true key.
+ * - Guesser gets ZERO unrevealed colors (anti-cheat).
+ */
+function buildBotTurnPrompt(bot, board, clue) {
+  const cells = board?.cellsData || board?.cells || [];
+  const teamUpper = bot.team.toUpperCase();
+
+  if (bot.role === 'spymaster') {
+    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
+    const lines = cells.map((c, i) => {
+      const word = (c.text || '').toUpperCase();
+      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
+      const col = c.colorClass || c.color || 'white';
+      const tag = col === bot.team ? teamUpper
+        : col === 'black' ? 'ASSASSIN'
+        : col === 'white' ? 'BYSTANDER'
+        : enemyUpper;
+      return `${i + 1}. ${word} — [${tag}]`;
+    }).join('\n');
+
+    return {
+      system: `You are an expert Codenames Spymaster for ${teamUpper}. Output ONLY your final clue word and number on a single line formatted as: CLUE, NUMBER (e.g., OCEAN, 2). Do not include explanations or reveal any card colors.`,
+      user: `Current Board:\n${lines}\n\nGive a single legal one-word clue and count for ${teamUpper}:`
+    };
+  }
+
+  // STRICT ANTI-CHEAT GUESSER PAYLOAD: unrevealed colors are completely omitted
+  const unrevealed = [];
+  const revealed = [];
+  cells.forEach(c => {
+    const word = (c.text || '').toUpperCase();
+    if (!word) return;
+    if (c.isPlayFlipped) {
+      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
+    } else {
+      unrevealed.push(word);
+    }
+  });
+
+  return {
+    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). Output ONLY a numbered list of your top guessed words from the available unrevealed list, ordered from most confident to least confident. No extra commentary.`,
+    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+          `Your Spymaster's clue is: ${clue.word}, ${clue.number}\n` +
+          `Pick up to ${Math.max(1, Number(clue.number) || 1)} best matching words:`
+  };
+}
+
+async function processBotTurns(state) {
+  if (!liveRoomId || !state?.players || !state?.board) return;
+  if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
+
+  const players = state.players;
+  const clue = state.settings?.clue || window.liveClueState || {};
+  const chat = state.settings?.chat || {};
+  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
+
+  for (const [botId, bot] of Object.entries(players)) {
+    if (!bot?.isBot) continue;
+
+// Survives hranostajem-host: original creator runs the bot; new host takes over only if creator left
+const ownerOnline = !!players[bot.ownerId];
+const iControlBot = bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
+if (!iControlBot) continue;
+// Case 1: Bot is Spymaster and it is their turn to give a clue
+if (bot.role === 'spymaster' && !hasActiveClue && clue.turnTeam === bot.team) {
+const turnKey = spy:${botId}:${clue.turnTeam}:${boardFingerprint(state.board)};
+if (activeBotTurnKey === turnKey) return;
+activeBotTurnKey = turnKey;
+try {
+const cfg = await promptBotApiConfig();
+if (!cfg) return;
+const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
+const raw = await callBotLLM(cfg, system, user);
+const match = String(raw || '').match(/([A-Za-z]+)\s*[,:-\s]+\s*(\d+)/);
+if (!match) return;
+const word = match[1].toUpperCase();
+const maxN = remainingCardsForTeam(bot.team);
+const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
+const nextState = {
+word,
+number: num,
+byTeam: bot.team,
+turnTeam: oppositeTeam(bot.team)
+};
+window.liveClueState = nextState;
+await publishLiveClueState(nextState);
+if (typeof window.LiveChat?.clearAllReactions === 'function') {
+await window.LiveChat.clearAllReactions();
+}
+if (typeof window.LiveChat?.startGuessRound === 'function') {
+await window.LiveChat.startGuessRound(num);
+}
+} catch (err) {
+console.error('Bot spymaster turn failed:', err);
+}
+return;
+}
+// Case 2: Bot is Guesser and their team has an active clue (and bot hasn't voted yet)
+if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
+const alreadyVoted = chat.playerReactionCell && chat.playerReactionCell[botId] != null;
+if (alreadyVoted) continue;
+const turnKey = guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number};
+if (activeBotTurnKey === turnKey) return;
+activeBotTurnKey = turnKey;
+try {
+const cfg = await promptBotApiConfig();
+if (!cfg) return;
+const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
+const raw = await callBotLLM(cfg, system, user);
+const cells = state.board.cellsData || state.board.cells || [];
+const lines = String(raw || '').split('\n').map(l => l.replace(/^\d+[.)]\s*/, '').trim().toUpperCase());
+let pickedIdx = -1;
+for (const guessWord of lines) {
+if (!guessWord) continue;
+pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
+if (pickedIdx >= 0) break;
+}
+if (pickedIdx < 0) return;
+// Cast the bot's vote directly into room.settings.chat.reactions
+const { data: latest } = await sb.from('rooms').select('settings').eq('id', liveRoomId).single();
+const curChat = latest?.settings?.chat || {};
+const reactions = { ...(curChat.reactions || {}) };
+const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+const key = String(pickedIdx);
+reactions[key] = {
+...(reactions[key] || {}),
+[botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
+};
+playerReactionCell[botId] = pickedIdx;
+const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+chat: { ...curChat, reactions, playerReactionCell }
+});
+await publishLivePatch({ settings: nextSettings });
+} catch (err) {
+console.error('Bot guesser turn failed:', err);
+}
+return;
+}
+}
+}
+
+
+---
+
+### 2. Wire the Button & Turn Hook into Existing Functions
+1. **In `renderPlayersPanel(players)`** (inside the Host Control Panel header or `chatOpts` next to `New Game`):
+   ```javascript
+   const addBotBtn = document.createElement('button');
+   addBotBtn.type = 'button';
+   addBotBtn.textContent = '+ Add AI Bot 🤖';
+   addBotBtn.style.marginTop = '8px';
+   addBotBtn.addEventListener('click', async () => {
+     addBotBtn.disabled = true;
+     try { await addBotPlayer(); }
+     finally { addBotBtn.disabled = false; }
+   });
+   chatOpts.appendChild(addBotBtn);
+
+
+
+
+//End AIbot code
 
 window.hostGame = hostGame;
 
@@ -2823,6 +3222,7 @@ if (state.settings) {
     }
   }
   if (typeof enforcePlayerBoardLock === 'function') enforcePlayerBoardLock();
+  processBotTurns(state);
 }
 	
   // ... after loading data ...
