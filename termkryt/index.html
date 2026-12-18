@@ -3504,7 +3504,7 @@ async function ensureWordDistancesLoaded() {
       wordDistanceDatasetMax = maxVal;
     }
 	values.sort((a, b) => a - b);
-	wordDistanceCloseCut = values[Math.floor(values.length * 0.05)];
+	wordDistanceCloseCut = values[Math.floor(values.length * 0.07)];
 	wordDistanceOrphanCut = values[Math.floor(values.length * 0.30)];
     wordDistanceLookup = map;
     return map;
@@ -3563,22 +3563,34 @@ function analyzeBoardTactics(cells, rounds) {
 const closeThreshold = wordDistanceCloseCut;
 const orphanThreshold = wordDistanceOrphanCut;
 
+  const pruneToDenseClique = (cards) => {
+    let core = cards.slice();
+    let changed = true;
+    while (changed && core.length >= 3) {
+      changed = false;
+      core = core.filter(w1 => {
+        const peers = core.filter(w2 => {
+          if (w1 === w2) return false;
+          const d = getWordPairDistance(w1.word, w2.word);
+          return d !== null && d <= closeThreshold;
+        });
+        if (peers.length < 2) {
+          changed = true;
+          return false;
+        }
+        return true;
+      });
+    }
+    return core.length >= 3 ? core : new Array();
+  };
+
   const getCloseLinks = (card, teamCards) => {
     const direct = teamCards.filter(tc => {
       const d = getWordPairDistance(card.word, tc.word);
       return d !== null && d <= closeThreshold;
     });
     if (direct.length < 3) return new Array();
-
-    // Require mutual coherence: at least 3 linked team words must also be close to each other
-    const tightCluster = direct.filter(w1 =>
-      direct.some(w2 => {
-        if (w1 === w2) return false;
-        const d = getWordPairDistance(w1.word, w2.word);
-        return d !== null && d <= closeThreshold * 1.15;
-      })
-    );
-    return tightCluster.length >= 3 ? tightCluster : new Array();
+    return pruneToDenseClique(direct);
   };
 
   const parsed = (cells || new Array()).map((c, idx) => ({
