@@ -3909,18 +3909,16 @@ const orphanThreshold = wordDistanceOrphanCut;
 window.inspectBoardClusters = async function (logToConsole = false) {
   await ensureWordDistancesLoaded();
 
-  const domCells = Array.from(document.querySelectorAll('#board .cell'));
-  const cells = domCells.map((el, i) => {
-    const domColor = new Array('red', 'blue', 'white', 'black').find(c => el.classList.contains(c)) || 'white';
-    const trueColor = (liveRoomId && window.lastTrueBoardCells?.[i]?.colorClass)
-      ? window.lastTrueBoardCells[i].colorClass
-      : domColor;
-    return {
-      text: (el.querySelector('.cell-text')?.textContent || '').trim(),
-      colorClass: trueColor,
-      isPlayFlipped: el.classList.contains('play-active')
-    };
-  });
+const domCells = Array.from(document.querySelectorAll('#board .cell'));
+const cells = domCells.map((el, i) => {
+  const domColor = new Array('red', 'blue', 'white', 'black').find(c => el.classList.contains(c)) || 'white';
+  const useSavedColors = !!liveRoomId && liveRole !== 'spymaster' && !liveIsHost && Array.isArray(window.lastTrueBoardCells);
+  return {
+    text: (el.querySelector('.cell-text')?.textContent || '').trim(),
+    colorClass: useSavedColors ? (window.lastTrueBoardCells[i]?.colorClass || domColor) : domColor,
+    isPlayFlipped: el.classList.contains('play-active')
+  };
+});
 
   const rounds = liveRoomSettings?.gameReview?.rounds || new Array();
   const tactics = analyzeBoardTactics(cells, rounds);
