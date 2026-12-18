@@ -3553,8 +3553,27 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
 }
 
 function analyzeBoardTactics(cells, rounds) {
-  const closeThreshold = wordDistanceDatasetMean - 1.55 * wordDistanceDatasetStd;
-  const highThreshold = wordDistanceDatasetMean + 1.25 * wordDistanceDatasetStd;
+  // Tighter trap cutoff (~3% closest pairs) + realistic orphan cutoff
+  const closeThreshold = wordDistanceDatasetMean - 1.85 * wordDistanceDatasetStd;
+  const orphanThreshold = wordDistanceDatasetMean + 0.55 * wordDistanceDatasetStd;
+
+  const getCloseLinks = (card, teamCards) => {
+    const direct = teamCards.filter(tc => {
+      const d = getWordPairDistance(card.word, tc.word);
+      return d !== null && d <= closeThreshold;
+    });
+    if (direct.length < 3) return new Array();
+
+    // Require mutual coherence: at least 3 linked team words must also be close to each other
+    const tightCluster = direct.filter(w1 =>
+      direct.some(w2 => {
+        if (w1 === w2) return false;
+        const d = getWordPairDistance(w1.word, w2.word);
+        return d !== null && d <= closeThreshold * 1.15;
+      })
+    );
+    return tightCluster.length >= 3 ? tightCluster : new Array();
+  };
 
   const parsed = (cells || new Array()).map((c, idx) => ({
     index: idx,
@@ -3572,23 +3591,6 @@ function analyzeBoardTactics(cells, rounds) {
   };
   const bystanders = parsed.filter(c => c.color === 'white');
   const assassin = parsed.find(c => c.color === 'black') || null;
-
-  const getCloseLinks = (card, teamCards) => {
-    const direct = teamCards.filter(tc => {
-      const d = getWordPairDistance(card.word, tc.word);
-      return d !== null && d <= closeThreshold;
-    });
-    if (direct.length < 3) return new Array();
-
-    const tightCluster = direct.filter(w1 =>
-      direct.some(w2 => {
-        if (w1 === w2) return false;
-        const d = getWordPairDistance(w1.word, w2.word);
-        return d !== null && d <= closeThreshold * 1.15;
-      })
-    );
-    return tightCluster.length >= 3 ? tightCluster : new Array();
-  };
 
   // Find the clue on that team whose guessed/clued words best match a hazard's clique
   const findCliqueTitle = (team, linkedWords) => {
@@ -3622,12 +3624,17 @@ function analyzeBoardTactics(cells, rounds) {
     const mine = byTeam[team];
     const enemy = byTeam[oppositeTeam(team)];
 
-    // 1. Orphans
+    // 1. Orphans: average distance to its 2 closest teammates is well above average
     mine.forEach(card => {
       const others = mine.filter(o => o.index !== card.index);
       if (!others.length) return;
-      const dists = others.map(o => getWordPairDistance(card.word, o.word)).filter(d => d !== null);
-      if (dists.length && Math.min(...dists) >= highThreshold) {
+      const dists = others
+        .map(o => getWordPairDistance(card.word, o.word))
+        .filter(d => d !== null)
+        .sort((a, b) => a - b);
+      if (!dists.length) return;
+      const closestAvg = dists.length >= 2 ? (dists[0] + dists[1]) / 2 : dists[0];
+      if (closestAvg >= orphanThreshold) {
         teams[team].orphans.push(card);
         if (card.revealed) teams[team].adoptedOrphans.push(card);
       }
