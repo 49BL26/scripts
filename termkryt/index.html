@@ -2290,6 +2290,13 @@ function getBotApiConfig() {
   }
 }
 
+const BOT_KEY_URLS = {
+  gemini: 'https://aistudio.' + 'https://google.com',
+  groq: 'https://console.' + 'https://groq.com',
+  openai: 'https://platform.' + 'https://openai.com',
+  openrouter: 'https://' + 'openrouter.ai/keys'
+};
+
 function saveBotApiConfig(cfg) {
   try {
     if (cfg) sessionStorage.setItem(BOT_KEY_STORAGE, JSON.stringify(cfg));
@@ -2373,13 +2380,6 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
     const data = await res.json();
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
-	
-const BOT_KEY_URLS = {
-  gemini: 'https://google.com' + '/app/apikey',
-  groq: 'https://groq.com' + '/keys',
-  openai: 'https://openai.com' + '/api-keys',
-  openrouter: 'https://openrouter.ai' + '/keys'
-};
 
   const endpoints = {
     groq: 'https://groq.com' + '/openai/v1/chat/completions',
