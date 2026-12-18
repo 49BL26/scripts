@@ -2305,8 +2305,8 @@ async function promptBotApiConfig() {
     'AI Bot Provider',
     'Choose an AI provider (stored locally in your browser tab only), or use Manual Copy-Paste:',
     [
-	  { label: 'Groq API', value: 'groq', primary: true },
-      { label: 'Gemini API', value: 'gemini'},
+      { label: 'Gemini API', value: 'gemini', primary: true },
+      { label: 'Groq API', value: 'groq' },
       { label: 'OpenAI API', value: 'openai' },
       { label: 'OpenRouter API', value: 'openrouter' },
       { label: 'Manual Prompt (No Key)', value: 'manual' },
@@ -2321,14 +2321,25 @@ async function promptBotApiConfig() {
     return cfg;
   }
 
-  const keyRaw = await uiPrompt(
-    `Paste your ${provider.toUpperCase()} API key (never sent to Supabase):`,
-    '',
-    { title: 'API Key', okLabel: 'Save' }
-  );
-  if (!keyRaw || !keyRaw.trim()) return null;
+  const keyUrl = BOT_KEY_URLS[provider];
+  const keyRaw = await showModal({
+    title: `${provider.toUpperCase()} API Key`,
+    message: `Paste your ${provider.toUpperCase()} API key below (never sent to Supabase):`,
+    input: 'text',
+    value: '',
+    buttons: [
+      ...(keyUrl ? [{
+        label: 'Get Key ↗',
+        keepOpen: true,
+        action: () => window.open(keyUrl, '_blank', 'noopener,noreferrer')
+      }] : []),
+      { label: 'Cancel', value: null },
+      { label: 'Save', value: '@input', primary: true }
+    ]
+  });
+  if (!keyRaw || !String(keyRaw).trim()) return null;
 
-  const cfg = { provider, apiKey: keyRaw.trim() };
+  const cfg = { provider, apiKey: String(keyRaw).trim() };
   saveBotApiConfig(cfg);
   return cfg;
 }
@@ -2362,6 +2373,13 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
     const data = await res.json();
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
+	
+const BOT_KEY_URLS = {
+  gemini: 'https://google.com' + '/app/apikey',
+  groq: 'https://groq.com' + '/keys',
+  openai: 'https://openai.com' + '/api-keys',
+  openrouter: 'https://openrouter.ai' + '/keys'
+};
 
   const endpoints = {
     groq: 'https://groq.com' + '/openai/v1/chat/completions',
