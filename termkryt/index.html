@@ -3445,35 +3445,74 @@ let wordDistanceDatasetMax = 1.0;
 let wordDistanceCloseCut = 0.72;
 let wordDistanceOrphanCut = 0.87;
 
+let wordCategoriesLookup = null;
+const CATEGORY_WEIGHT = 0.25; // 0.0 = pure embedding distance, 0.25 = balanced category boost
+
+function computeCategoryAdjustedDistance(rawDist, normA, normB) {
+  if (rawDist === null || !wordCategoriesLookup) return rawDist;
+  const tagsA = wordCategoriesLookup.get(normA);
+  const tagsB = wordCategoriesLookup.get(normB);
+  if (!tagsA || !tagsB) return rawDist;
+
+  let sharedSpecific = false;
+  let sharedBroad = false;
+
+  for (const tag of tagsA) {
+    if (!tagsB.has(tag)) continue;
+    if (tag.includes('.')) sharedBroad = true;
+    else sharedSpecific = true;
+  }
+
+  if (sharedSpecific) {
+    return rawDist * (1 - CATEGORY_WEIGHT);
+  }
+  if (sharedBroad) {
+    return rawDist * (1 - CATEGORY_WEIGHT * 0.45);
+  }
+  return rawDist;
+}
+
 async function ensureWordDistancesLoaded() {
   if (wordDistanceLookup) return wordDistanceLookup;
   if (wordDistanceLoadPromise) return wordDistanceLoadPromise;
 
   wordDistanceLoadPromise = (async () => {
     const map = new Map();
-    const values = new Array();
-    let sum = 0;
-    let maxVal = -Infinity;
+    const rawPairs = new Array();
 
     const record = (w1, w2, rawVal) => {
       const a = normalizeDistanceWord(w1);
       const b = normalizeDistanceWord(w2);
       const sim = Number(rawVal);
       if (!a || !b || a === b || !Number.isFinite(sim)) return;
-      const d = 1 - sim; // Convert similarity (0..1) into true distance (0 = close, 1 = far)
+      const d = 1 - sim; // True distance (0 = close, 1 = far)
       const key = makeDistancePairKey(a, b);
       if (!map.has(key)) {
         map.set(key, d);
-        values.push(d);
-        sum += d;
-        if (d > maxVal) maxVal = d;
+        rawPairs.push(new Array(a, b, d));
       }
     };
 
     try {
-      const res = await fetch('./termkryt_word_distance.json');
-      if (res.ok) {
-        const data = await res.json();
+      const [distRes, catRes] = await Promise.all([
+        fetch('./termkryt_word_distance.json'),
+        fetch('./word_categories.json').catch(() => null)
+      ]);
+
+      if (catRes && catRes.ok) {
+        const catData = await catRes.json();
+        const catMap = new Map();
+        Object.entries(catData || {}).forEach(([word, tags]) => {
+          const norm = normalizeDistanceWord(word);
+          if (norm && Array.isArray(tags) && tags.length) {
+            catMap.set(norm, new Set(tags));
+          }
+        });
+        wordCategoriesLookup = catMap;
+      }
+
+      if (distRes.ok) {
+        const data = await distRes.json();
         if (Array.isArray(data)) {
           data.forEach(item => {
             if (Array.isArray(item)) record(item[0], item[1], item[2]);
@@ -3493,25 +3532,52 @@ async function ensureWordDistancesLoaded() {
         }
       }
     } catch (err) {
-      console.warn('Could not load termkryt_word_distance.json:', err);
+      console.warn('Could not load word distance/category data:', err);
     }
 
-    if (values.length > 0) {
+    // Recompute dataset stats & percentile cutoffs on the category-blended distances
+    if (rawPairs.length > 0) {
+      const values = new Array();
+      let sum = 0;
+      let maxVal = -Infinity;
+
+      rawPairs.forEach(([a, b, rawD]) => {
+        const adj = computeCategoryAdjustedDistance(rawD, a, b);
+        const key = makeDistancePairKey(a, b);
+        map.set(key, adj);
+        values.push(adj);
+        sum += adj;
+        if (adj > maxVal) maxVal = adj;
+      });
+
       const mean = sum / values.length;
       const variance = values.reduce((acc, v) => acc + (v - mean) ** 2, 0) / values.length;
       wordDistanceDatasetMean = mean;
       wordDistanceDatasetStd = Math.sqrt(variance) || 0.1;
       wordDistanceDatasetMax = maxVal;
+
+      values.sort((a, b) => a - b);
+      wordDistanceCloseCut = values[Math.floor(values.length * 0.05)];
+      wordDistanceOrphanCut = values[Math.floor(values.length * 0.30)];
     }
-	values.sort((a, b) => a - b);
-	wordDistanceCloseCut = values[Math.floor(values.length * 0.05)];
-	wordDistanceOrphanCut = values[Math.floor(values.length * 0.30)];
+
     wordDistanceLookup = map;
     return map;
   })();
 
   return wordDistanceLoadPromise;
 }
+
+function getWordPairDistance(w1, w2) {
+  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
+  const a = normalizeDistanceWord(w1);
+  const b = normalizeDistanceWord(w2);
+  if (!a || !b || a === b) return null;
+  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
+  return typeof val === 'number' ? val : null;
+}
+
+
 function getMaxClevernessScore() {
   // 9-word base (2.60) * max distance modifier (1.25) = 3.250
   const maxBase = 0.50 + 0.35 * (9 - 3);
@@ -3934,15 +4000,6 @@ function normalizeDistanceWord(w) {
 
 function makeDistancePairKey(a, b) {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
-}
-
-function getWordPairDistance(w1, w2) {
-  if (!wordDistanceLookup || !wordDistanceLookup.size) return null;
-  const a = normalizeDistanceWord(w1);
-  const b = normalizeDistanceWord(w2);
-  if (!a || !b || a === b) return null;
-  const val = wordDistanceLookup.get(makeDistancePairKey(a, b));
-  return typeof val === 'number' ? val : null;
 }
 
 function gradeAverageDistance(words) {
