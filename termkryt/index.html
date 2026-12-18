@@ -2438,7 +2438,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
     const errText = await res.text().catch(() => '');
     throw new Error(`API HTTP ${res.status} (${endpoint}): ${errText}`);
   }
-
+}
 /**
  * Ask the AI to pick a unique <= 6-char handle inspired by the board words,
  * suffixed with 'bot' (total <= 10 chars so 'bot' never truncates).
