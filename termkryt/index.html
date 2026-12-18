@@ -6527,6 +6527,22 @@ function renderPlayersPanel(players = {}) {
     }
   });
   chatOpts.appendChild(newGameButton);
+  // Add AI Bot button right underneath New Game:
+  const addBotBtn = document.createElement('button');
+  addBotBtn.type = 'button';
+  addBotBtn.textContent = '+ Add AI Bot 🤖';
+  addBotBtn.style.display = 'block';
+  addBotBtn.style.marginTop = '8px';
+  addBotBtn.addEventListener('click', async () => {
+    addBotBtn.disabled = true;
+    try {
+      await addBotPlayer();
+    } finally {
+      addBotBtn.disabled = false;
+    }
+  });
+  chatOpts.appendChild(addBotBtn);
+
   content.appendChild(chatOpts);
 
 // TEAM COLUMNS — always Red left, Blue right (matches spymaster row)
