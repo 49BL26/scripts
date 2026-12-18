@@ -3442,6 +3442,8 @@ let wordDistanceLoadPromise = null;
 let wordDistanceDatasetMean = 0.5;
 let wordDistanceDatasetStd = 0.15;
 let wordDistanceDatasetMax = 1.0;
+let wordDistanceCloseCut = 0.72;
+let wordDistanceOrphanCut = 0.87;
 
 async function ensureWordDistancesLoaded() {
   if (wordDistanceLookup) return wordDistanceLookup;
@@ -3501,6 +3503,9 @@ async function ensureWordDistancesLoaded() {
       wordDistanceDatasetStd = Math.sqrt(variance) || 0.1;
       wordDistanceDatasetMax = maxVal;
     }
+	values.sort((a, b) => a - b);
+	wordDistanceCloseCut = values[Math.floor(values.length * 0.05)];
+	wordDistanceOrphanCut = values[Math.floor(values.length * 0.30)];
     wordDistanceLookup = map;
     return map;
   })();
@@ -3555,8 +3560,8 @@ function evaluateTurnCleverness(turn, roundAvgDistance) {
 
 function analyzeBoardTactics(cells, rounds) {
   // Tighter trap cutoff (~3% closest pairs) + realistic orphan cutoff
-  const closeThreshold = wordDistanceDatasetMean - 1.85 * wordDistanceDatasetStd;
-  const orphanThreshold = wordDistanceDatasetMean + 0.55 * wordDistanceDatasetStd;
+const closeThreshold = wordDistanceCloseCut;
+const orphanThreshold = wordDistanceOrphanCut;
 
   const getCloseLinks = (card, teamCards) => {
     const direct = teamCards.filter(tc => {
@@ -3625,7 +3630,7 @@ function analyzeBoardTactics(cells, rounds) {
     const mine = byTeam[team];
     const enemy = byTeam[oppositeTeam(team)];
 
-    // 1. Orphans: average distance to its 2 closest teammates is well above average
+    // 1. Orphans: even its single closest teammate is weakly related
     mine.forEach(card => {
       const others = mine.filter(o => o.index !== card.index);
       if (!others.length) return;
@@ -3633,9 +3638,7 @@ function analyzeBoardTactics(cells, rounds) {
         .map(o => getWordPairDistance(card.word, o.word))
         .filter(d => d !== null)
         .sort((a, b) => a - b);
-      if (!dists.length) return;
-      const closestAvg = dists.length >= 2 ? (dists[0] + dists[1]) / 2 : dists[0];
-      if (closestAvg >= orphanThreshold) {
+      if (dists.length > 0 && dists[0] >= orphanThreshold) {
         teams[team].orphans.push(card);
         if (card.revealed) teams[team].adoptedOrphans.push(card);
       }
