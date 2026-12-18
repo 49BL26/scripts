@@ -2279,41 +2279,37 @@ const { error } = await sb.from('rooms').insert({
 // ============================================================
 // AI BOT PLAYER ENGINE (Self-Naming, Anti-Cheat, Host-Safe)
 // ============================================================
-const BOT_KEY_STORAGE = 'termkryt_bot_api_config';
+const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
+
 let activeBotTurnKey = null;
 
-function getBotApiConfig() {
+function getSavedBotKeys() {
   try {
-    return JSON.parse(sessionStorage.getItem(BOT_KEY_STORAGE) || 'null');
+    return JSON.parse(sessionStorage.getItem(BOT_KEYS_STORAGE) || '{}');
   } catch (e) {
-    return null;
+    return {};
   }
 }
 
-const BOT_KEY_URLS = {
-  gemini: 'https://google.com',
-  groq: 'https://groq.com',
-  openai: 'https://openai.com',
-  openrouter: 'https://openrouter.ai'
-};
-
-function saveBotApiConfig(cfg) {
+function saveBotApiKey(provider, apiKey) {
   try {
-    if (cfg) sessionStorage.setItem(BOT_KEY_STORAGE, JSON.stringify(cfg));
-    else sessionStorage.removeItem(BOT_KEY_STORAGE);
+    const all = getSavedBotKeys();
+    all[provider] = apiKey;
+    sessionStorage.setItem(BOT_KEYS_STORAGE, JSON.stringify(all));
   } catch (e) { /* ignore private browsing quota errors */ }
 }
 
-async function promptBotApiConfig() {
-  const existing = getBotApiConfig();
-  if (existing?.apiKey) return existing;
-
-  const provider = await askChoice(
+/**
+ * Always asks which AI service to use for this bot.
+ * Reuses the saved key for that provider if present; otherwise prompts with the Get Key link.
+ */
+async function promptBotServiceAndKey(forcedProvider = null) {
+  const provider = forcedProvider || await askChoice(
     'AI Bot Provider',
-    'Choose an AI provider (stored locally in your browser tab only), or use Manual Copy-Paste:',
+    'Choose which AI service will power this bot:',
     [
-      { label: 'Groq API', value: 'groq', primary: true},
-      { label: 'Gemini API', value: 'gemini'},
+      { label: 'Groq API', value: 'groq', primary: true },
+      { label: 'Gemini API', value: 'gemini' },
       { label: 'OpenAI API', value: 'openai' },
       { label: 'OpenRouter API', value: 'openrouter' },
       { label: 'Manual Prompt (No Key)', value: 'manual' },
@@ -2323,15 +2319,18 @@ async function promptBotApiConfig() {
   if (!provider) return null;
 
   if (provider === 'manual') {
-    const cfg = { provider: 'manual', apiKey: '' };
-    saveBotApiConfig(cfg);
-    return cfg;
+    return { provider: 'manual', apiKey: '' };
+  }
+
+  const savedKeys = getSavedBotKeys();
+  if (savedKeys[provider]) {
+    return { provider, apiKey: savedKeys[provider] };
   }
 
   const keyUrl = BOT_KEY_URLS[provider];
   const keyRaw = await showModal({
     title: `${provider.toUpperCase()} API Key`,
-    message: `Paste your ${provider.toUpperCase()} API key below (never sent to Supabase):`,
+    message: `Paste your ${provider.toUpperCase()} API key below (saved in this tab only):`,
     input: 'text',
     value: '',
     buttons: [
@@ -2346,10 +2345,35 @@ async function promptBotApiConfig() {
   });
   if (!keyRaw || !String(keyRaw).trim()) return null;
 
-  const cfg = { provider, apiKey: String(keyRaw).trim() };
-  saveBotApiConfig(cfg);
-  return cfg;
+  const apiKey = String(keyRaw).trim();
+  saveBotApiKey(provider, apiKey);
+  return { provider, apiKey };
 }
+
+function getSavedBotKeys() {
+  try {
+    return JSON.parse(sessionStorage.getItem(BOT_KEYS_STORAGE) || '{}');
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveBotApiKey(provider, apiKey) {
+  try {
+    const all = getSavedBotKeys();
+    all[provider] = apiKey;
+    sessionStorage.setItem(BOT_KEYS_STORAGE, JSON.stringify(all));
+  } catch (e) { /* ignore private browsing quota errors */ }
+}
+
+const BOT_KEY_URLS = {
+  gemini: 'https://google.com',
+  groq: 'https://groq.com',
+  openai: 'https://openai.com',
+  openrouter: 'https://openrouter.ai'
+};
+
+
 
 async function callBotLLM(cfg, systemPrompt, userPrompt) {
   if (!cfg || cfg.provider === 'manual') {
@@ -2450,7 +2474,7 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
 async function addBotPlayer() {
   if (!liveRoomId || !liveIsHost) return;
 
-  const cfg = await promptBotApiConfig();
+  const cfg = await promptBotServiceAndKey();
   if (!cfg) return;
 
   const { data: room, error } = await sb
@@ -2609,7 +2633,7 @@ const turnKey = `spy:${botId}:${clue.turnTeam}:${boardFingerprint(state.board)};
 if (activeBotTurnKey === turnKey) return;
 activeBotTurnKey = turnKey;
 try {
-const cfg = await promptBotApiConfig();
+const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
 if (!cfg) return;
 const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
 const raw = await callBotLLM(cfg, system, user);
@@ -2645,7 +2669,7 @@ const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number};`
 if (activeBotTurnKey === turnKey) return;
 activeBotTurnKey = turnKey;
 try {
-const cfg = await promptBotApiConfig();
+const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
 if (!cfg) return;
 const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
 const raw = await callBotLLM(cfg, system, user);
