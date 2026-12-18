@@ -4020,160 +4020,6 @@ async function showGameOverReview(state, force = false) {
   heading.textContent = gameOverMessage(outcome, liveTeam);
   review.appendChild(heading);
 
-  // ---------- MATCH STATS SECTION (BELOW CLUES, SPLIT BY TEAM) ----------
-  const statsSection = document.createElement('section');
-  statsSection.className = 'game-over-section';
-  const statsTitle = document.createElement('h2');
-  statsTitle.textContent = 'Match stats';
-  statsSection.appendChild(statsTitle);
-
-  const statsCols = document.createElement('div');
-  statsCols.className = 'game-over-stats-columns';
-
-  const makeStatCard = (label, value, sub) => {
-    const card = document.createElement('div');
-    card.className = 'game-over-stat-card';
-    const lbl = document.createElement('div');
-    lbl.className = 'game-over-stat-label';
-    lbl.textContent = label;
-    const val = document.createElement('div');
-    val.className = 'game-over-stat-value';
-    val.textContent = value;
-    card.append(lbl, val);
-    if (sub) {
-      const subEl = document.createElement('div');
-      subEl.className = 'game-over-stat-sub';
-      subEl.textContent = sub;
-      card.appendChild(subEl);
-    }
-    return card;
-  };
-
-  // Track cleverest clue per team
-  const cleverestByTeam = { red: null, blue: null };
-  rounds.forEach(round => {
-    (round.turns || new Array()).forEach(turn => {
-      const evalRes = turnEvaluations.get(turn);
-      if (!evalRes || (turn.team !== 'red' && turn.team !== 'blue')) return;
-      if (!cleverestByTeam[turn.team] || evalRes.score > cleverestByTeam[turn.team].eval.score) {
-        cleverestByTeam[turn.team] = { turn, eval: evalRes };
-      }
-    });
-  });
-
-  // Track best guesser per team (when auto-flip < 100%)
-  const bestGuesserByTeam = { red: null, blue: null };
-  if (state.settings?.chat?.autoFlipEnabled && Number(state.settings?.chat?.autoFlipPercent ?? 100) < 100) {
-    new Array('red', 'blue').forEach(team => {
-      const teamRounds = rounds.map(r => ({
-        ...r,
-        turns: (r.turns || new Array()).filter(t => t && t.team === team)
-      }));
-      bestGuesserByTeam[team] = computeBestGuesser(teamRounds, state.settings?.chat);
-    });
-  }
-
-  new Array('red', 'blue').forEach(team => {
-    const col = document.createElement('section');
-    col.className = `game-over-team-stats ${team}`;
-
-    const colHeading = document.createElement('h3');
-    colHeading.textContent = `${teamLabel(team)} Team`;
-    col.appendChild(colHeading);
-
-    // 1. Team Round Difficulty
-    const teamDiff = difficulty[team];
-    col.appendChild(
-      makeStatCard(
-        'Round difficulty',
-        teamDiff.grade,
-        teamDiff.avgDistance != null
-          ? `Avg team distance: ${teamDiff.avgDistance.toFixed(3)}`
-          : 'Distance data not loaded'
-      )
-    );
-
-    // 2. Team Cleverest Clue
-    const teamClever = cleverestByTeam[team];
-    col.appendChild(
-      makeStatCard(
-        'Cleverest clue',
-        teamClever
-          ? `“${teamClever.turn.clue}” (${teamClever.turn.number ?? teamClever.eval.wordCount})`
-          : '—',
-        teamClever
-          ? `${teamClever.eval.label} · ${teamClever.eval.score.toFixed(3)} / ${maxCleverness.toFixed(3)}`
-          : `Requires 2+ guessed words (max ${maxCleverness.toFixed(3)})`
-      )
-    );
-
-    // 3. Team Orphans & Cliques
-    const tData = tactics.teams[team];
-    const formatHazard = h => `${h.tier}: ${h.word} (${h.cliqueTitle}: ${h.linkedWords.join(', ')})`;
-    const hazardBits = new Array();
-    if (tData.landmine) hazardBits.push(formatHazard(tData.landmine));
-    tData.turncoats.forEach(tc => hazardBits.push(formatHazard(tc)));
-    tData.obstacles.forEach(ob => hazardBits.push(formatHazard(ob)));
-
-    col.appendChild(
-      makeStatCard(
-        'Orphans & cliques',
-        `${tData.adoptedOrphans.length} / ${tData.orphans.length} orphans adopted`,
-        hazardBits.length ? hazardBits.join(' · ') : 'No major obstacles, turncoats, or landmines'
-      )
-    );
-
-    // 4. Team Sync & Clairvoyance
-    const s = tactics.teamSyncStats[team];
-    const badges = new Array();
-    if (tactics.awards.mostInSyncTeam === team) badges.push('Most in sync');
-    if (tactics.awards.clairvoyantTeam === team) badges.push('Clairvoyant');
-    col.appendChild(
-      makeStatCard(
-        'Team sync',
-        badges.length ? badges.join(' · ') : `${s.inSyncTurns} / ${s.totalCluedTurns} exact turns`,
-        `Exact count: ${s.inSyncTurns}/${s.totalCluedTurns} · Bonus +1 guesses: ${s.extraGuesses}`
-      )
-    );
-
-    // 5. Team Best Guesser (if auto-flip < 100%)
-    const teamGuesser = bestGuesserByTeam[team];
-    if (teamGuesser) {
-      const pct = Math.round((teamGuesser.accurate / teamGuesser.total) * 100);
-      col.appendChild(
-        makeStatCard(
-          'Best guesser',
-          `${teamGuesser.emoji} ${teamGuesser.name}`,
-          `${teamGuesser.accurate} accurate guess${teamGuesser.accurate === 1 ? '' : 'es'} (${pct}%)`
-        )
-      );
-    }
-
-    // 6. Team Hazard Awards (Best Sapper / Navigator / Most Vigilant on this team)
-    const isTeamMember = award => {
-      if (!award) return false;
-      const p = Object.values(state.players || {}).find(pl => pl.name === award.name);
-      return p?.team === team;
-    };
-    if (isTeamMember(tactics.awards.bestSapper)) {
-      const w = tactics.awards.bestSapper;
-      col.appendChild(makeStatCard('Best sapper', `${w.emoji} ${w.name}`, `Avoided landmines on ${w.count} safe guess${w.count === 1 ? '' : 'es'}`));
-    }
-    if (isTeamMember(tactics.awards.bestNavigator)) {
-      const w = tactics.awards.bestNavigator;
-      col.appendChild(makeStatCard('Best navigator', `${w.emoji} ${w.name}`, `Steered clear of ${w.count} obstacle exposure${w.count === 1 ? '' : 's'}`));
-    }
-    if (isTeamMember(tactics.awards.mostVigilant)) {
-      const w = tactics.awards.mostVigilant;
-      col.appendChild(makeStatCard('Most vigilant', `${w.emoji} ${w.name}`, `Avoided ${w.count} turncoat exposure${w.count === 1 ? '' : 's'}`));
-    }
-
-    statsCols.appendChild(col);
-  });
-
-  statsSection.appendChild(statsCols);
-  review.appendChild(statsSection);
-
   // ---------- FINAL BOARD ----------
   const boardSection = document.createElement('section');
   boardSection.className = 'game-over-section';
@@ -4382,6 +4228,160 @@ async function showGameOverReview(state, force = false) {
     historySection.appendChild(empty);
   }
   review.appendChild(historySection);
+
+ // ---------- MATCH STATS SECTION (BELOW CLUES, SPLIT BY TEAM) ----------
+  const statsSection = document.createElement('section');
+  statsSection.className = 'game-over-section';
+  const statsTitle = document.createElement('h2');
+  statsTitle.textContent = 'Match stats';
+  statsSection.appendChild(statsTitle);
+
+  const statsCols = document.createElement('div');
+  statsCols.className = 'game-over-stats-columns';
+
+  const makeStatCard = (label, value, sub) => {
+    const card = document.createElement('div');
+    card.className = 'game-over-stat-card';
+    const lbl = document.createElement('div');
+    lbl.className = 'game-over-stat-label';
+    lbl.textContent = label;
+    const val = document.createElement('div');
+    val.className = 'game-over-stat-value';
+    val.textContent = value;
+    card.append(lbl, val);
+    if (sub) {
+      const subEl = document.createElement('div');
+      subEl.className = 'game-over-stat-sub';
+      subEl.textContent = sub;
+      card.appendChild(subEl);
+    }
+    return card;
+  };
+
+  // Track cleverest clue per team
+  const cleverestByTeam = { red: null, blue: null };
+  rounds.forEach(round => {
+    (round.turns || new Array()).forEach(turn => {
+      const evalRes = turnEvaluations.get(turn);
+      if (!evalRes || (turn.team !== 'red' && turn.team !== 'blue')) return;
+      if (!cleverestByTeam[turn.team] || evalRes.score > cleverestByTeam[turn.team].eval.score) {
+        cleverestByTeam[turn.team] = { turn, eval: evalRes };
+      }
+    });
+  });
+
+  // Track best guesser per team (when auto-flip < 100%)
+  const bestGuesserByTeam = { red: null, blue: null };
+  if (state.settings?.chat?.autoFlipEnabled && Number(state.settings?.chat?.autoFlipPercent ?? 100) < 100) {
+    new Array('red', 'blue').forEach(team => {
+      const teamRounds = rounds.map(r => ({
+        ...r,
+        turns: (r.turns || new Array()).filter(t => t && t.team === team)
+      }));
+      bestGuesserByTeam[team] = computeBestGuesser(teamRounds, state.settings?.chat);
+    });
+  }
+
+  new Array('red', 'blue').forEach(team => {
+    const col = document.createElement('section');
+    col.className = `game-over-team-stats ${team}`;
+
+    const colHeading = document.createElement('h3');
+    colHeading.textContent = `${teamLabel(team)} Team`;
+    col.appendChild(colHeading);
+
+    // 1. Team Round Difficulty
+    const teamDiff = difficulty[team];
+    col.appendChild(
+      makeStatCard(
+        'Round difficulty',
+        teamDiff.grade,
+        teamDiff.avgDistance != null
+          ? `Avg team distance: ${teamDiff.avgDistance.toFixed(3)}`
+          : 'Distance data not loaded'
+      )
+    );
+
+    // 2. Team Cleverest Clue
+    const teamClever = cleverestByTeam[team];
+    col.appendChild(
+      makeStatCard(
+        'Cleverest clue',
+        teamClever
+          ? `“${teamClever.turn.clue}” (${teamClever.turn.number ?? teamClever.eval.wordCount})`
+          : '—',
+        teamClever
+          ? `${teamClever.eval.label} · ${teamClever.eval.score.toFixed(3)} / ${maxCleverness.toFixed(3)}`
+          : `Requires 2+ guessed words (max ${maxCleverness.toFixed(3)})`
+      )
+    );
+
+    // 3. Team Orphans & Cliques
+    const tData = tactics.teams[team];
+    const formatHazard = h => `${h.tier}: ${h.word} (${h.cliqueTitle}: ${h.linkedWords.join(', ')})`;
+    const hazardBits = new Array();
+    if (tData.landmine) hazardBits.push(formatHazard(tData.landmine));
+    tData.turncoats.forEach(tc => hazardBits.push(formatHazard(tc)));
+    tData.obstacles.forEach(ob => hazardBits.push(formatHazard(ob)));
+
+    col.appendChild(
+      makeStatCard(
+        'Orphans & cliques',
+        `${tData.adoptedOrphans.length} / ${tData.orphans.length} orphans adopted`,
+        hazardBits.length ? hazardBits.join(' · ') : 'No major obstacles, turncoats, or landmines'
+      )
+    );
+
+    // 4. Team Sync & Clairvoyance
+    const s = tactics.teamSyncStats[team];
+    const badges = new Array();
+    if (tactics.awards.mostInSyncTeam === team) badges.push('Most in sync');
+    if (tactics.awards.clairvoyantTeam === team) badges.push('Clairvoyant');
+    col.appendChild(
+      makeStatCard(
+        'Team sync',
+        badges.length ? badges.join(' · ') : `${s.inSyncTurns} / ${s.totalCluedTurns} exact turns`,
+        `Exact count: ${s.inSyncTurns}/${s.totalCluedTurns} · Bonus +1 guesses: ${s.extraGuesses}`
+      )
+    );
+
+    // 5. Team Best Guesser (if auto-flip < 100%)
+    const teamGuesser = bestGuesserByTeam[team];
+    if (teamGuesser) {
+      const pct = Math.round((teamGuesser.accurate / teamGuesser.total) * 100);
+      col.appendChild(
+        makeStatCard(
+          'Best guesser',
+          `${teamGuesser.emoji} ${teamGuesser.name}`,
+          `${teamGuesser.accurate} accurate guess${teamGuesser.accurate === 1 ? '' : 'es'} (${pct}%)`
+        )
+      );
+    }
+
+    // 6. Team Hazard Awards (Best Sapper / Navigator / Most Vigilant on this team)
+    const isTeamMember = award => {
+      if (!award) return false;
+      const p = Object.values(state.players || {}).find(pl => pl.name === award.name);
+      return p?.team === team;
+    };
+    if (isTeamMember(tactics.awards.bestSapper)) {
+      const w = tactics.awards.bestSapper;
+      col.appendChild(makeStatCard('Best sapper', `${w.emoji} ${w.name}`, `Avoided landmines on ${w.count} safe guess${w.count === 1 ? '' : 'es'}`));
+    }
+    if (isTeamMember(tactics.awards.bestNavigator)) {
+      const w = tactics.awards.bestNavigator;
+      col.appendChild(makeStatCard('Best navigator', `${w.emoji} ${w.name}`, `Steered clear of ${w.count} obstacle exposure${w.count === 1 ? '' : 's'}`));
+    }
+    if (isTeamMember(tactics.awards.mostVigilant)) {
+      const w = tactics.awards.mostVigilant;
+      col.appendChild(makeStatCard('Most vigilant', `${w.emoji} ${w.name}`, `Avoided ${w.count} turncoat exposure${w.count === 1 ? '' : 's'}`));
+    }
+
+    statsCols.appendChild(col);
+  });
+
+  statsSection.appendChild(statsCols);
+  review.appendChild(statsSection);
 
   const closeButton = document.createElement('button');
   closeButton.type = 'button';
