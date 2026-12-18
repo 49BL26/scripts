@@ -3456,8 +3456,9 @@ async function ensureWordDistancesLoaded() {
     const record = (w1, w2, rawVal) => {
       const a = normalizeDistanceWord(w1);
       const b = normalizeDistanceWord(w2);
-      const d = Number(rawVal);
-      if (!a || !b || a === b || !Number.isFinite(d)) return;
+      const sim = Number(rawVal);
+      if (!a || !b || a === b || !Number.isFinite(sim)) return;
+      const d = 1 - sim; // Convert similarity (0..1) into true distance (0 = close, 1 = far)
       const key = makeDistancePairKey(a, b);
       if (!map.has(key)) {
         map.set(key, d);
