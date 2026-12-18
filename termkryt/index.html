@@ -2305,7 +2305,8 @@ async function promptBotApiConfig() {
     'AI Bot Provider',
     'Choose an AI provider (stored locally in your browser tab only), or use Manual Copy-Paste:',
     [
-      { label: 'Gemini API', value: 'gemini', primary: true },
+	  { label: 'Groq API', value: 'groq', primary: true },
+      { label: 'Gemini API', value: 'gemini'},
       { label: 'OpenAI API', value: 'openai' },
       { label: 'OpenRouter API', value: 'openrouter' },
       { label: 'Manual Prompt (No Key)', value: 'manual' },
@@ -2362,10 +2363,30 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
     return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
 
-  const endpoint = cfg.provider === 'openrouter'
-    ? 'https://openrouter.ai'
-    : 'https://openai.com';
-  const model = cfg.provider === 'openrouter' ? 'google/gemini-2.5-flash' : 'gpt-4o-mini';
+const endpoints = {
+  groq: 'https://groq.com',
+  openrouter: 'https://openrouter.ai',
+  openai: 'https://openai.com'
+};
+const models = {
+  groq: 'llama-3.3-70b-versatile',
+  openrouter: 'google/gemini-2.5-flash',
+  openai: 'gpt-4o-mini'
+};
+
+  const endpoints = {
+    groq: 'https://groq.com' + '/openai/v1/chat/completions',
+    openrouter: 'https://openrouter.ai' + '/api/v1/chat/completions',
+    openai: 'https://openai.com' + '/v1/chat/completions'
+  };
+  const models = {
+    groq: 'llama-3.3-70b-versatile',
+    openrouter: 'google/gemini-2.5-flash',
+    openai: 'gpt-4o-mini'
+  };
+
+  const endpoint = endpoints[cfg.provider] || endpoints.openai;
+  const model = models[cfg.provider] || models.openai;
 
   const res = await fetch(endpoint, {
     method: 'POST',
