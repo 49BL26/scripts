@@ -1332,7 +1332,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 		
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
-		<button type="button" onclick="">New AI Spymaster Game 🙈</button>
+		<button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
 		<button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
 		<button onclick="scanShareQR()">Scan QR 🀫</button>
 			<!-- New hidden input that forces the camera -->
@@ -2459,7 +2459,7 @@ async function leaveLiveRoomLocal() {
   if (board) {
     board.style.pointerEvents = '';
     board.style.filter = '';
-    board.classList.remove('locked-for-player');
+    board.classList.remove('locked-for-player', 'solitaire-blind');
   }
   document.querySelectorAll('.cell').forEach(cell => {
     cell.style.pointerEvents = '';
@@ -2716,6 +2716,11 @@ function applyLiveRoomState(state) {
   const me = state.players?.[livePlayerId];
   liveRole = me?.role ?? null;
   liveTeam = me?.team ?? null;
+
+  document.getElementById('board')?.classList.toggle(
+    'solitaire-blind',
+    !!liveRoomId && !liveHasExitedRoom && liveRole !== 'spymaster'
+  );
 
   // Host forced this bystander into display mode
   if (me && me.forceDisplay === true && !window.__displayMode?.active) {
@@ -9529,6 +9534,10 @@ function createBoardWithKey(boardState, words, layout) {
 }
 
 async function randomizeBoard() {
+	
+  board.classList.remove('solitaire-blind');
+  solitaireSession = { role: null, team: null };
+	
   if (!KEY_POOL.length) {
     uiAlert('keycards.js not loaded — check script order.');
     return;
@@ -11588,7 +11597,7 @@ function uiSync() {
     const l1   = val('op1');
     const sec  = val('op2-adv');
 
-const setup = l1 === 'setup', adv = l1 === 'advanced', host = l1 === 'host';
+    const setup = l1 === 'setup', adv = l1 === 'advanced', host = l1 === 'host';
 
 // Entering Online Play without a saved username → prompt for one
 if (host && !localStorage.getItem('termkryt-player-name')) {
@@ -11621,25 +11630,29 @@ if (host && !localStorage.getItem('termkryt-player-name')) {
     show('g-clear',    adv && sec === 'clear');
     show('g-data',     adv && sec === 'data');
 
-let mode = 'text';
+    let mode = 'text';
 
-if (l1 === 'player') {
-    mode = 'player';
-    keyAssistActive = false;          // left Setup → leave Key Assist
-} else if (l1 === 'spymaster') {
-    mode = 'spymaster';
-    keyAssistActive = false;
-} else if (adv) {
-    mode = (sec === 'colors') ? 'color'
-         : (sec === 'data')   ? 'dataIO' : 'text';
-    keyAssistActive = false;
-} else if (setup) {
-    // We are in Setup
-    if (keyAssistActive) {
-        mode = 'keyassist';            // keep Key Assist alive
-    } else {
-        mode = 'text';                 // normal Setup = manual word editing
+    if (l1 === 'player') {
+        mode = 'player';
+        keyAssistActive = false;
+    } else if (l1 === 'spymaster') {
+        mode = 'spymaster';
+        keyAssistActive = false;
+    } else if (host) {
+        keyAssistActive = false;
+        mode = (window.liveRoomId && window.liveRole === 'spymaster') ? 'spymaster' : 'player';
+    } else if (adv) {
+        mode = (sec === 'colors') ? 'color'
+             : (sec === 'data')   ? 'dataIO' : 'text';
+        keyAssistActive = false;
+    } else if (setup) {
+        mode = keyAssistActive ? 'keyassist' : 'text';
     }
+
+    const sel = document.getElementById('mode-select');
+    if (sel) sel.value = mode;
+    handleModeChange();
+    if (typeof refreshDragMode === 'function') refreshDragMode();
 }
 
 const sel = document.getElementById('mode-select');
