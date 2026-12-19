@@ -2093,19 +2093,22 @@ async function hostifySelf() {
   liveRoomSettings = room.settings || getAutoAssignmentSettings();
 
   // 5. Refresh the UI and board identically to hostGame()
-  const nextState = {
-    host_id: livePlayerId,
-    board: room.board,
-    players: updatedPlayers,
-    settings: liveRoomSettings
-  };
-  showRoomCode(liveRoomId);
-  showHostPlayersPanel(true);
-  applyLiveRoomState(nextState);
-  updateLiveNameButton(updatedPlayers);
-  enterLiveMode({ isHost: true });
-  saveLiveSession();
-  await broadcastLiveState(nextState);
+
+   const nextState = {
+     word,
+     number: num,
+     byTeam: bot.team,
+     turnTeam: oppositeTeam(bot.team)
+   };
+   window.liveClueState = nextState;
+   if (typeof window.LiveChat?.clearAllReactions === 'function') {
+     await window.LiveChat.clearAllReactions();
+   }
+   if (typeof window.LiveChat?.startGuessRound === 'function') {
+     await window.LiveChat.startGuessRound(num);
+   }
+   await publishLiveClueState(nextState);
+   scheduleBotFollowUp(700);
 }
 
 
@@ -2283,7 +2286,7 @@ const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
 const BOT_STEP_DELAY_MS = 1800;
 
 let botEngineBusy = false;
-let botCooldownUntil = 0;
+const botProviderCooldowns = new Map();
 const botRoundConsensusRounds = new Map();
 
 const sleepBot = ms => new Promise(r => setTimeout(r, ms));
@@ -2431,7 +2434,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    if (res.status === 429) botCooldownUntil = Date.now() + 12000;
+	if (res.status === 429) botProviderCooldowns.set(cfg.provider, Date.now() + 12000);
     throw new Error(`API HTTP ${res.status} (${endpoint}): ${errText}`);
   }
   const data = await res.json();
