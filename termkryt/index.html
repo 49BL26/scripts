@@ -2780,7 +2780,10 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     const word = (c.text || '').toUpperCase();
     if (!word) return;
     if (c.isPlayFlipped) {
+      botFlippedWords.delete(word);
       revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
+    } else if (botFlippedWords.has(word)) {
+      revealed.push(`${word} (just revealed)`);
     } else {
       unrevealed.push(word);
     }
@@ -2943,6 +2946,7 @@ function isLegalClueWord(clueWord, cells) {
 }
 
 const botGuessQueue = new Map(); // `${botId}|${team}|${clueWord}|${clueNum}` -> ['GRASS', 'SHADOW', 'FIELD']
+const botFlippedWords = new Set(); // Uppercase board words already flipped by bots this game
 
 let botFollowUpTimer = null;
 function scheduleBotFollowUp(delayMs = 700) {
@@ -3330,6 +3334,7 @@ async function processBotTurns(state) {
 
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
+    botFlippedWords.add(pickLine);
     await window.LiveChat.castBotVote(botId, bot, pickedIdx);
     scheduleBotFollowUp(550);
 
