@@ -3081,31 +3081,31 @@ async function processBotTurns(state) {
   const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
   const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
 
-  const consensus = checkTeamConsensus(players, chat, activeTeam);
-  if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
-    botEngineBusy = true;
-    try {
-      await sleepBot(900);
-      if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-        await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
-        scheduleBotFollowUp(700);
-      } else if (liveChannel) {
-        await liveChannel.send({
-          type: 'broadcast',
-          event: 'auto-flip-request',
-          payload: {
-            sender: livePlayerId,
-            cellIndex: consensus.winningCellIdx,
-            reactions: chat.reactions,
-            playerReactionCell: chat.playerReactionCell
-          }
-        });
-      }
-    } finally {
-      botEngineBusy = false;
+const consensus = checkTeamConsensus(players, chat, activeTeam);
+if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
+  botEngineBusy = true;
+  try {
+    if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+      await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
+      scheduleBotFollowUp(150);
+    } else if (liveChannel) {
+      await liveChannel.send({
+        type: 'broadcast',
+        event: 'auto-flip-request',
+        payload: {
+          sender: livePlayerId,
+          cellIndex: consensus.winningCellIdx,
+          reactions: chat.reactions,
+          playerReactionCell: chat.playerReactionCell
+        }
+      });
     }
-    return;
+  } finally {
+    botEngineBusy = false;
   }
+  return;
+}
+
 
   let nextBotEntry = teamBots.find(([id]) => {
     const voted = chat.playerReactionCell?.[id] != null;
@@ -3173,7 +3173,29 @@ async function processBotTurns(state) {
         chat: { ...curChat, passedPlayers, reactions, playerReactionCell }
       });
       await publishLivePatch({ settings: nextSettings });
-	  scheduleBotFollowUp(700);
+
+ const postVoteChat = nextSettings.chat || curChat;
+ const postConsensus = checkTeamConsensus(latest?.players || players, postVoteChat, activeTeam);
+ if (postVoteChat.autoFlipEnabled && postConsensus.winningCellIdx != null) {
+   if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+     await window.LiveChat.triggerAutoFlip(postConsensus.winningCellIdx);
+   } else if (liveChannel) {
+     await liveChannel.send({
+       type: 'broadcast',
+       event: 'auto-flip-request',
+       payload: {
+         sender: livePlayerId,
+         cellIndex: postConsensus.winningCellIdx,
+         reactions,
+         playerReactionCell
+       }
+     });
+   }
+   scheduleBotFollowUp(150);
+ } else {
+   scheduleBotFollowUp(250);
+ }
+	
       const teamIds = Object.keys(latest?.players || {}).filter(id => {
         const p = latest.players[id];
         return p && p.team === activeTeam && p.role === 'player';
