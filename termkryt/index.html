@@ -2776,14 +2776,14 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
   const unrevealed = [];
   const revealed = [];
+  if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+  const unrevealed = [];
+  const revealed = [];
   cells.forEach(c => {
     const word = (c.text || '').toUpperCase();
     if (!word) return;
-    if (c.isPlayFlipped) {
-      botFlippedWords.delete(word);
+    if (c.isPlayFlipped || window.__botFlippedWords.has(word)) {
       revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
-    } else if (botFlippedWords.has(word)) {
-      revealed.push(`${word} (just revealed)`);
     } else {
       unrevealed.push(word);
     }
@@ -3331,10 +3331,10 @@ async function processBotTurns(state) {
       await castBotPass(chatMsg);
       return;
     }
-
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
-    botFlippedWords.add(pickLine);
+    if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+    window.__botFlippedWords.add(pickLine);
     await window.LiveChat.castBotVote(botId, bot, pickedIdx);
     scheduleBotFollowUp(550);
 
@@ -4523,6 +4523,7 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
 
   clearGameOverReview();
   window.LiveChat?.clearReviewReactions?.();
+  if (window.__botFlippedWords) window.__botFlippedWords.clear();
   suppressGameOverReview = true;
   let snap;
   try {
