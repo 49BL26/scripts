@@ -2093,23 +2093,15 @@ async function hostifySelf() {
   liveRoomSettings = room.settings || getAutoAssignmentSettings();
 
   // 5. Refresh the UI and board identically to hostGame()
-
-   const nextState = {
-     word,
-     number: num,
-     byTeam: bot.team,
-     turnTeam: oppositeTeam(bot.team)
-   };
-   window.liveClueState = nextState;
-   if (typeof window.LiveChat?.clearAllReactions === 'function') {
-     await window.LiveChat.clearAllReactions();
-   }
-   if (typeof window.LiveChat?.startGuessRound === 'function') {
-     await window.LiveChat.startGuessRound(num);
-   }
-   await publishLiveClueState(nextState);
-   scheduleBotFollowUp(700);
+  await subscribeToRoom(liveRoomId);
+  showRoomCode(liveRoomId);
+  showHostPlayersPanel(true);
+  applyLiveRoomState({ board: room.board, players: updatedPlayers, settings: liveRoomSettings });
+  updateLiveNameButton(updatedPlayers);
+  enterLiveMode({ isHost: true });
+  saveLiveSession();
 }
+
 
 
 window.hostifySelf = hostifySelf;
@@ -2372,7 +2364,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
 
   if (cfg.provider === 'gemini') {
     const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-    const path = ['v1beta', 'models', 'gemini-3.5-flash-lite:generateContent'].join('/');
+    const path = ['v1beta', 'models', 'gemini-2.5-flash:generateContent'].join('/');
     const url = `https://${host}/${path}?key=${encodeURIComponent(cfg.apiKey)}`;
     const res = await fetch(url, {
       method: 'POST',
@@ -2774,13 +2766,11 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   }
 
   // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
-  const unrevealed = [];
-  const revealed = [];
   if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
   const unrevealed = [];
   const revealed = [];
   cells.forEach(c => {
-    const word = (c.text || '').toUpperCase();
+    const word = (c.text || '').trim().toUpperCase();
     if (!word) return;
     if (c.isPlayFlipped || window.__botFlippedWords.has(word)) {
       revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
@@ -2844,15 +2834,16 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     };
   }
 
+  const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
   return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Line 1 MUST be ONLY your single top board word copied verbatim from Available Unrevealed Words (or PASS). ${strictPickRules} ${chatInstruction}`,
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Output up to ${targetPickCount} matching board word(s) copied verbatim from Available Unrevealed Words, one per line in ranked order from most confident to least confident (or PASS). ${strictPickRules} ${chatInstruction}`,
     user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+          (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
           priorCluesBlock +
           progressNote +
           votesBlock +
           reconNote +
-          `Pick your 1 best matching board word from Available Unrevealed Words right now:`
+          `List your top ${targetPickCount} matching board word(s) from Available Unrevealed Words right now (one per line):`
   };
 }
 
@@ -3245,13 +3236,16 @@ async function processBotTurns(state) {
       return;
     }
 
+    const isAlreadyRevealed = (c) =>
+      !!c.isPlayFlipped || window.__botFlippedWords?.has((c.text || '').trim().toUpperCase());
+
     const queueKey = `${botId}|${activeTeam}|${clue.word}|${clue.number}`;
     let queuedWords = botGuessQueue.get(queueKey);
 
     // Filter out any words from the queue that have already been flipped on the board
     if (Array.isArray(queuedWords)) {
       queuedWords = queuedWords.filter(w =>
-        fCells.some(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === w)
+        fCells.some(c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === w)
       );
       botGuessQueue.set(queueKey, queuedWords);
     }
@@ -3304,7 +3298,7 @@ async function processBotTurns(state) {
 
       // Keep only valid unrevealed board words (in exact ranked order)
       const validOrdered = parsedWords.filter(w =>
-        fCells.some(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === w)
+        fCells.some(c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === w)
       );
 
       if (!validOrdered.length) {
@@ -3324,7 +3318,7 @@ async function processBotTurns(state) {
     }
 
     const pickedIdx = fCells.findIndex(
-      c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === pickLine
+      c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === pickLine
     );
     if (pickedIdx < 0) {
       botGuessQueue.delete(queueKey);
@@ -8997,6 +8991,10 @@ async function performAutoFlipNow(cellIndex) {
     console.error('Auto-flip could not publish the revealed card.');
     return;
   }
+
+  if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+  const flippedText = (sourceCell.text || '').trim().toUpperCase();
+  if (flippedText) window.__botFlippedWords.add(flippedText);
 
   const byTeam = window.liveClueState?.byTeam;
   if (byTeam && color !== byTeam) {
