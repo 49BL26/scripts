@@ -3109,26 +3109,6 @@ async function processBotTurns(state) {
 
   if (!nextBotEntry) return;
 
-
-  let nextBotEntry = teamBots.find(([id]) => {
-    const voted = chat.playerReactionCell?.[id] != null;
-    const passed = !!chat.passedPlayers?.[id];
-    return !voted && !passed;
-  });
-  let isReconsideration = false;
-
-  if (!nextBotEntry && chat.autoFlipEnabled && consensus.winningCellIdx == null) {
-    const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
-    const maxReconSteps = teamBots.length * 2;
-    if (reconCount < maxReconSteps) {
-      nextBotEntry = teamBots[reconCount % teamBots.length];
-      isReconsideration = true;
-      botRoundConsensusRounds.set(roundKey, reconCount + 1);
-    }
-  }
-
-  if (!nextBotEntry) return;
-
   const [botId, bot] = nextBotEntry;
   botEngineBusy = true;
 
