@@ -2471,6 +2471,7 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
 
 async function sendBotChatMessage(botId, bot, rawText, settings) {
   if (!liveRoomId || !rawText) return;
+  if (bot?.role === 'spymaster') return;
   const chat = settings?.chat || {};
   if (chat.allowChat === false) return;
   if (chat.mutedPlayers?.[botId]) return;
@@ -2611,7 +2612,7 @@ async function buildTacticalBriefForBot(cells, team) {
 }
 
 const SPYMASTER_FULL_SYSTEM_PROMPT = [
-  `You are an elite Codenames Spymaster. Output ONLY your final English clue word and number on the first line formatted strictly as: CLUE, NUMBER (e.g., OCEAN, 2). You may optionally add a second line starting with "CHAT:" (max 110 chars, zero spoilers about unrevealed card colors) if allowed to speak.`,
+  `You are an elite Codenames Spymaster. Output ONLY your final English clue word and number on a single line formatted strictly as: CLUE, NUMBER (e.g., OCEAN, 2) with zero additional lines, chat, or explanation.`,
   `MASTER STRATEGY & LEGALITY RULES:`,
   `1. BUCKET SEPARATION & ZERO SPOILERS: Sort the 25 unrevealed cards into four mental buckets: YOUR TEAM (M cards), ENEMY TEAM (E cards), ASSASSIN (1 card), and BYSTANDER (up to 7 cards). Ignore [REVEALED] cards. Never reveal card identities or hints in chat.`,
   `2. TEMPO, PARITY & RISK MODES: Count unrevealed YOUR TEAM cards (M), ENEMY cards (E), and leftover unguessed words from your earlier clues (L). Estimate turns remaining = ceil(cards / 2.5). Lock in your Risk Mode:`,
@@ -3005,14 +3006,10 @@ async function processBotTurns(state) {
         word = candidate;
         const maxN = remainingCardsForTeam(bot.team);
         num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
-        chatLine = lines.find(l => /^CHAT:/i.test(l)) || null;
         break;
       }
 
       if (!word) return;
-      if (chatLine) {
-        await sendBotChatMessage(botId, bot, chatLine.replace(/^CHAT:\s*/i, ''), freshRoom.settings);
-      }
 
       const nextState = {
         word,
