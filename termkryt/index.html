@@ -2913,6 +2913,21 @@ function isLegalClueWord(clueWord, cells) {
 
 const botGuessQueue = new Map(); // `${botId}|${team}|${clueWord}|${clueNum}` -> ['GRASS', 'SHADOW', 'FIELD']
 
+let botFollowUpTimer = null;
+function scheduleBotFollowUp(delayMs = 700) {
+  if (botFollowUpTimer) clearTimeout(botFollowUpTimer);
+  botFollowUpTimer = setTimeout(async () => {
+    botFollowUpTimer = null;
+    if (!liveRoomId || botEngineBusy) return;
+    const { data: latest } = await sb
+      .from('rooms')
+      .select('host_id, board, players, settings')
+      .eq('id', liveRoomId)
+      .single();
+    if (latest) await processBotTurns(latest);
+  }, delayMs);
+}
+
 async function processBotTurns(state) {
   if (!liveRoomId || !state?.players || !state?.board) return;
   if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
@@ -3061,6 +3076,7 @@ async function processBotTurns(state) {
       await sleepBot(900);
       if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
         await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
+        scheduleBotFollowUp(700);
       } else if (liveChannel) {
         await liveChannel.send({
           type: 'broadcast',
@@ -3145,7 +3161,7 @@ async function processBotTurns(state) {
         chat: { ...curChat, passedPlayers, reactions, playerReactionCell }
       });
       await publishLivePatch({ settings: nextSettings });
-
+	  scheduleBotFollowUp(700);
       const teamIds = Object.keys(latest?.players || {}).filter(id => {
         const p = latest.players[id];
         return p && p.team === activeTeam && p.role === 'player';
