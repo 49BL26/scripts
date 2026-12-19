@@ -2555,6 +2555,61 @@ function getTeamClueHistory(settings, team, activeClue) {
   return { currentTurnGuesses, unresolvedPriorClues, allTeamClues };
 }
 
+async function buildTacticalBriefForBot(cells, team) {
+  if (typeof ensureWordDistancesLoaded !== 'function' || typeof analyzeBoardTactics !== 'function') {
+    return '';
+  }
+  await ensureWordDistancesLoaded();
+
+  const tactics = analyzeBoardTactics(cells, []);
+  const info = tactics?.teams?.[team];
+  if (!info) return '';
+
+  const isUnrevealed = w => {
+    const norm = normalizeDistanceWord(w);
+    return cells.some(c => !c.isPlayFlipped && normalizeDistanceWord(c.text) === norm);
+  };
+
+  const mine = cells
+    .filter(c => !c.isPlayFlipped && (c.colorClass || c.color) === team && c.text)
+    .map(c => c.text.trim());
+  const cliques = [];
+  const seen = new Set();
+  for (const w of mine) {
+    if (seen.has(w)) continue;
+    const group = mine.filter(o => o === w || (getWordPairDistance(w, o) ?? 1) <= wordDistanceCloseCut);
+    if (group.length >= 3) {
+      group.forEach(g => seen.add(g));
+      cliques.push(group.join(', '));
+    }
+  }
+
+  const lines = [];
+  if (cliques.length) lines.push(`- Friendly Semantic Clusters: ${cliques.map(c => `[${c}]`).join(' | ')}`);
+
+  const unrevOrphans = (info.orphans || []).filter(o => isUnrevealed(o.word)).map(o => o.word);
+  if (unrevOrphans.length) lines.push(`- Isolated Orphans (hard to link): ${unrevOrphans.join(', ')}`);
+
+  if (info.landmine && isUnrevealed(info.landmine.word)) {
+    const activeLinks = info.landmine.linkedWords.filter(isUnrevealed);
+    if (activeLinks.length >= 2) {
+      lines.push(`- ${info.landmine.tier} (ASSASSIN TRAP): ${info.landmine.word} threatens [${activeLinks.join(', ')}]`);
+    }
+  }
+
+  const activeTurncoats = (info.turncoats || []).filter(tc => isUnrevealed(tc.word));
+  if (activeTurncoats.length) {
+    lines.push(`- Enemy Turncoats/Traitors: ${activeTurncoats.map(tc => `${tc.word} (${tc.tier} -> [${tc.linkedWords.filter(isUnrevealed).join(', ')}])`).join('; ')}`);
+  }
+
+  const activeObstacles = (info.obstacles || []).filter(ob => isUnrevealed(ob.word));
+  if (activeObstacles.length) {
+    lines.push(`- Bystander Obstacles: ${activeObstacles.map(ob => `${ob.word} -> [${ob.linkedWords.filter(isUnrevealed).join(', ')}]`).join('; ')}`);
+  }
+
+  return lines.length ? `Tactical Distance Graph Intel:\n${lines.join('\n')}\n\n` : '';
+}
+
 const SPYMASTER_FULL_SYSTEM_PROMPT = [
   `You are an elite Codenames Spymaster. Output ONLY your final English clue word and number on the first line formatted strictly as: CLUE, NUMBER (e.g., OCEAN, 2). You may optionally add a second line starting with "CHAT:" (max 110 chars, zero spoilers about unrevealed card colors) if allowed to speak.`,
   `MASTER STRATEGY & LEGALITY RULES:`,
