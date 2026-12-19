@@ -2700,14 +2700,16 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     : `Do NOT include any CHAT line.`;
 
   if (isBonusGuess) {
-    return {
-      system: `You are ${bot.name}, a ${teamUpper} Field Operative on your optional +1 bonus guess. You have ALREADY found all ${clueNum} words for the current clue "${clue.word}". You MUST output PASS unless an unrevealed word clearly belongs to one of your Unresolved Previous Clues. Line 1 MUST be ONLY a single word (the board word or PASS). ${chatInstruction}`,
-      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-            priorCluesBlock +
-            votesBlock +
-            `Your team already completed "${clue.word}" (${currentTurnGuesses}/${clueNum} found). Pick 1 word ONLY for an Unresolved Previous Clue above, or output PASS:`
-    };
+  return {
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. List your top matching board words in strict confidence order (1 per line, numbered 1..${clueNum > 0 ? remainingForCurrent : 3}), or output PASS. ${chatInstruction}`,
+    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+          priorCluesBlock +
+          progressNote +
+          votesBlock +
+          reconNote +
+          `Rank up to ${clueNum > 0 ? remainingForCurrent : 3} best matching words from Available Unrevealed Words in order, or output PASS:`
+  };
   }
 
   const progressNote = clueNum > 0
@@ -2908,6 +2910,8 @@ function isLegalClueWord(clueWord, cells) {
   }
   return { ok: true };
 }
+
+const botGuessQueue = new Map(); // `${botId}|${team}|${clueWord}|${clueNum}` -> ['GRASS', 'SHADOW', 'FIELD']
 
 async function processBotTurns(state) {
   if (!liveRoomId || !state?.players || !state?.board) return;
@@ -3157,44 +3161,93 @@ async function processBotTurns(state) {
       return;
     }
 
-    const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-    if (!cfg) return;
+    const queueKey = `${botId}|${activeTeam}|${clue.word}|${clue.number}`;
+    let queuedWords = botGuessQueue.get(queueKey);
 
-    const voteParts = [];
-    for (const [cIdx, voters] of Object.entries(fChat.reactions || {})) {
-      const word = (fCells[Number(cIdx)]?.text || '').toUpperCase();
-      const names = Object.values(voters || {}).map(v => v.name).join(', ');
-      if (word && names) voteParts.push(`${word} (${names})`);
+    // Filter out any words from the queue that have already been flipped on the board
+    if (Array.isArray(queuedWords)) {
+      queuedWords = queuedWords.filter(w =>
+        fCells.some(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === w)
+      );
+      botGuessQueue.set(queueKey, queuedWords);
     }
-    const teammateVotesSummary = voteParts.join('; ');
 
-    const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
-      currentTurnGuesses,
-      unresolvedPriorClues,
-      isBonusGuess,
-      teammateVotesSummary,
-      isReconsideration
-    });
+    let pickLine = '';
+    let chatMsg = null;
 
-    const raw = await callBotLLM(cfg, system, user, bot.name);
-    const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
-    const chatLine = lines.find(l => /^CHAT:/i.test(l));
-    const chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
+    // Use the next cached guess in order ONLY if we aren't in a consensus reconsideration round
+    // and we still have remaining guesses for the current clue (!isBonusGuess)
+    if (!isReconsideration && !isBonusGuess && Array.isArray(queuedWords) && queuedWords.length > 0) {
+      pickLine = queuedWords.shift();
+      botGuessQueue.set(queueKey, queuedWords);
+      console.log(`[AI Bot ${bot.name}] applying queued guess #${currentTurnGuesses + 1}: ${pickLine} (remaining in queue: ${queuedWords.join(', ') || 'none'})`);
+    } else {
+      const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+      if (!cfg) return;
 
-    const pickLine = (lines.find(l => !/^CHAT:/i.test(l)) || '')
-      .replace(/^\d+[.)]\s*/, '')
-      .replace(/[*"]/g, '')
-      .trim()
-      .toUpperCase();
+      const voteParts = [];
+      for (const [cIdx, voters] of Object.entries(fChat.reactions || {})) {
+        const word = (fCells[Number(cIdx)]?.text || '').toUpperCase();
+        const names = Object.values(voters || {}).map(v => v.name).join(', ');
+        if (word && names) voteParts.push(`${word} (${names})`);
+      }
+      const teammateVotesSummary = voteParts.join('; ');
 
-    if (!pickLine || pickLine === 'PASS') {
-      await castBotPass(chatMsg);
-      return;
+      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
+        currentTurnGuesses,
+        unresolvedPriorClues,
+        isBonusGuess,
+        teammateVotesSummary,
+        isReconsideration
+      });
+
+      const raw = await callBotLLM(cfg, system, user, bot.name);
+      const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+      const chatLine = lines.find(l => /^CHAT:/i.test(l));
+      chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
+
+      // Parse ALL numbered/listed guesses in order (up to clueNum)
+      const parsedWords = lines
+        .filter(l => !/^CHAT:/i.test(l))
+        .map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase())
+        .filter(Boolean);
+
+      if (!parsedWords.length || parsedWords[0] === 'PASS') {
+        botGuessQueue.delete(queueKey);
+        await castBotPass(chatMsg);
+        return;
+      }
+
+      // Keep only valid unrevealed board words (in exact ranked order)
+      const validOrdered = parsedWords.filter(w =>
+        fCells.some(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === w)
+      );
+
+      if (!validOrdered.length) {
+        botGuessQueue.delete(queueKey);
+        await castBotPass(chatMsg);
+        return;
+      }
+
+      pickLine = validOrdered.shift();
+      // Cache remaining ranked picks (capped to remaining guesses for this clue)
+      if (!isBonusGuess && clueNum > 0) {
+        const maxLeftAfterThis = Math.max(0, clueNum - (currentTurnGuesses + 1));
+        botGuessQueue.set(queueKey, validOrdered.slice(0, maxLeftAfterThis));
+      } else {
+        botGuessQueue.delete(queueKey);
+      }
     }
 
     const pickedIdx = fCells.findIndex(
       c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === pickLine
     );
+    if (pickedIdx < 0) {
+      botGuessQueue.delete(queueKey);
+      await castBotPass(chatMsg);
+      return;
+    }
+
     if (pickedIdx < 0) {
       await castBotPass(chatMsg);
       return;
