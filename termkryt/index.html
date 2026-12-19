@@ -3065,12 +3065,6 @@ async function processBotTurns(state) {
   // ============================================================
   // 2. BOT GUESSER TURN
   // ============================================================
-  const activeTeam = clue.byTeam;
-  const teamBots = Object.entries(players).filter(
-    ([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam
-  );
-  if (!teamBots.length) return;
-
   const { currentTurnGuesses, unresolvedPriorClues } = getTeamClueHistory(
     state.settings,
     activeTeam,
@@ -3079,30 +3073,41 @@ async function processBotTurns(state) {
   const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
   const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
 
-const consensus = checkTeamConsensus(players, chat, activeTeam);
-if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
-  botEngineBusy = true;
-  try {
-    if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-      await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
-      scheduleBotFollowUp(150);
-    } else if (liveChannel) {
-      await liveChannel.send({
-        type: 'broadcast',
-        event: 'auto-flip-request',
-        payload: {
-          sender: livePlayerId,
-          cellIndex: consensus.winningCellIdx,
-          reactions: chat.reactions,
-          playerReactionCell: chat.playerReactionCell
+  // 1. Pick any bot on the team that hasn't voted or passed yet
+  let nextBotEntry = teamBots.find(([id]) => {
+    const voted = chat.playerReactionCell?.[id] != null;
+    const passed = !!chat.passedPlayers?.[id];
+    return !voted && !passed;
+  });
+  let isReconsideration = false;
+
+  // 2. Deadlock breaker: ONLY if there are multiple players (human or bot) on
+  //    this team, everyone has already voted/passed, and votes are still sitting
+  //    with insufficient votes to reach the auto-flip threshold
+  const allTeamGuessers = Object.entries(players).filter(
+    ([, p]) => p && p.team === activeTeam && p.role === 'player'
+  );
+
+  if (!nextBotEntry && allTeamGuessers.length > 1 && chat.autoFlipEnabled) {
+    const everyoneActed = allTeamGuessers.every(([id]) =>
+      chat.playerReactionCell?.[id] != null || !!chat.passedPlayers?.[id]
+    );
+
+    if (everyoneActed) {
+      const consensus = checkTeamConsensus(players, chat, activeTeam);
+      if (consensus.winningCellIdx == null) {
+        const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
+        const maxReconSteps = teamBots.length * 2;
+        if (reconCount < maxReconSteps) {
+          nextBotEntry = teamBots[reconCount % teamBots.length];
+          isReconsideration = true;
+          botRoundConsensusRounds.set(roundKey, reconCount + 1);
         }
-      });
+      }
     }
-  } finally {
-    botEngineBusy = false;
   }
-  return;
-}
+
+  if (!nextBotEntry) return;
 
 
   let nextBotEntry = teamBots.find(([id]) => {
