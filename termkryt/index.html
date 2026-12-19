@@ -2394,9 +2394,10 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     openrouter: `https://${['openrouter', 'ai'].join('.')}/${['api', 'v1', 'chat', 'completions'].join('/')}`,
     openai: `https://${['api', 'openai', 'com'].join('.')}/${['v1', 'chat', 'completions'].join('/')}`
   };
+
   const models = {
     groq: 'openai/gpt-oss-120b',
-    openrouter: 'google/gemini-2.5-flash',
+    openrouter: 'openrouter/free',
     openai: 'gpt-4o-mini'
   };
 
