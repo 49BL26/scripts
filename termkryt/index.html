@@ -2453,9 +2453,9 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
 
 function formatUniqueBotName(rawSuggestion, players = {}) {
   const stem = String(rawSuggestion || '')
-    .replace(/[^A-Za-z0-9]/g, '') // Strip symbols/spaces first
-    .replace(/bot$/i, '')          // Then safely strip trailing 'bot'
-    .slice(0, 6);                  // Enforce <= 6 chars for the stem
+    .replace(/[^A-Za-z0-9]/g, '')
+    .replace(/bot$/i, '')
+    .slice(0, 7); // 7 chars + 'bot' = 10 chars max, no hyphen
 
   const base = stem.length >= 2
     ? stem.charAt(0).toUpperCase() + stem.slice(1).toLowerCase()
@@ -2467,16 +2467,305 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
       .filter(Boolean)
   );
 
-  let candidate = `${base}-bot`;
+  let candidate = `${base}bot`;
   if (!taken.has(candidate.toLowerCase())) return candidate;
 
   for (let n = 2; n < 100; n++) {
     const numStr = String(n);
-    const trimmed = base.slice(0, 6 - numStr.length);
-    candidate = `${trimmed}${numStr}-bot`;
+    const trimmed = base.slice(0, 7 - numStr.length);
+    candidate = `${trimmed}${numStr}bot`;
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
-  return `Bot${Math.floor(Math.random() * 90 + 10)}-bot`;
+  return `Bot${Math.floor(Math.random() * 90 + 10)}bot`;
+}
+
+/**
+ * Collect prior clues for `team` that were not fully guessed yet.
+ */
+function getUnresolvedTeamClues(settings, team) {
+  const rounds = settings?.gameReview?.rounds || [];
+  const unresolved = [];
+  rounds.forEach(round => {
+    (round.turns || []).forEach(turn => {
+      if (!turn || turn.team !== team || !turn.clue) return;
+      const target = Number(turn.number);
+      if (!Number.isInteger(target) || target <= 0) return;
+      const correct = (turn.guesses || []).filter(
+        g => g && !g.pass && g.revealedType === team
+      ).length;
+      const missing = target - correct;
+      if (missing > 0) {
+        unresolved.push({ clue: turn.clue, number: target, missing });
+      }
+    });
+  });
+  return unresolved;
+}
+
+/**
+ * Build strictly role-isolated prompts:
+ * - Spymaster gets the true key.
+ * - Guesser gets ZERO unrevealed colors (anti-cheat) + unresolved prior clues.
+ */
+function buildBotTurnPrompt(bot, state, clue, isBonusGuess = false) {
+  const board = state.board;
+  const cells = board?.cellsData || board?.cells || [];
+  const teamUpper = bot.team.toUpperCase();
+
+  if (bot.role === 'spymaster') {
+    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
+    const lines = cells.map((c, i) => {
+      const word = (c.text || '').toUpperCase();
+      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
+      const col = c.colorClass || c.color || 'white';
+      const tag = col === bot.team ? teamUpper
+        : col === 'black' ? 'ASSASSIN'
+        : col === 'white' ? 'BYSTANDER'
+        : enemyUpper;
+      return `${i + 1}. ${word} — [${tag}]`;
+    }).join('\n');
+
+    return {
+      system: `You are an expert Codenames Spymaster for ${teamUpper}. Output ONLY your final clue word and number on a single line formatted as: CLUE, NUMBER (e.g., OCEAN, 2). Do not include explanations or reveal any card colors.`,
+      user: `Current Board:\n${lines}\n\nGive a single legal one-word clue and count for ${teamUpper}:`
+    };
+  }
+
+  // STRICT ANTI-CHEAT GUESSER PAYLOAD: unrevealed colors are completely omitted
+  const unrevealed = [];
+  const revealed = [];
+  cells.forEach(c => {
+    const word = (c.text || '').toUpperCase();
+    if (!word) return;
+    if (c.isPlayFlipped) {
+      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
+    } else {
+      unrevealed.push(word);
+    }
+  });
+
+  const unresolved = getUnresolvedTeamClues(state.settings, bot.team);
+  const unresolvedText = unresolved.length
+    ? `Unresolved Previous Clues (still missing words): ${unresolved.map(u => `"${u.clue}" (${u.missing} of ${u.number} remaining)`).join(', ')}\n`
+    : '';
+
+  if (isBonusGuess) {
+    return {
+      system: `You are playing Codenames as a ${teamUpper} Field Operative on your optional +1 bonus guess. You have already used all guesses for the current clue. ONLY pick a word if it strongly matches one of your Unresolved Previous Clues; otherwise output PASS. Output ONLY a single word (either the guessed board word or PASS) with zero extra text.`,
+      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+            unresolvedText +
+            `Pick 1 word for an unresolved previous clue, or output PASS:`
+    };
+  }
+
+  return {
+    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). Output ONLY a numbered list of your top guessed words from the available unrevealed list, ordered from most confident to least confident. If no remaining word fits, output PASS. No extra commentary.`,
+    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+          unresolvedText +
+          `Your Spymaster's current clue is: ${clue.word}, ${clue.number}\n` +
+          `Pick up to ${Math.max(1, Number(clue.number) || 1)} best matching words:`
+  };
+}
+
+async function processBotTurns(state) {
+  if (!liveRoomId || !state?.players || !state?.board) return;
+  if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
+
+  const players = state.players;
+  const clue = state.settings?.clue || window.liveClueState || {};
+  const chat = state.settings?.chat || {};
+  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
+  const cells = state.board.cellsData || state.board.cells || [];
+  const flippedCount = cells.filter(c => c.isPlayFlipped).length;
+  const roundCount = (state.settings?.gameReview?.rounds || []).length;
+
+  // Determine whose turn it is to give a clue if turnTeam hasn't been set yet
+  const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
+
+  for (const [botId, bot] of Object.entries(players)) {
+    if (!bot?.isBot) continue;
+
+    // Survives hranostajem-host: original creator runs the bot; new host takes over only if creator left
+    const ownerOnline = !!players[bot.ownerId];
+    const iControlBot = bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
+    if (!iControlBot) continue;
+
+    // Case 1: Bot is Spymaster and it is their turn to give a clue
+    if (bot.role === 'spymaster' && !hasActiveClue && expectedTurnTeam === bot.team) {
+      const turnKey = `spy:${botId}:${expectedTurnTeam}:r${roundCount}:f${flippedCount}`;
+      if (activeBotTurnKey === turnKey) return;
+      activeBotTurnKey = turnKey;
+
+      try {
+        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+        if (!cfg) return;
+        const { system, user } = buildBotTurnPrompt(bot, state, clue, false);
+        const raw = await callBotLLM(cfg, system, user);
+        const match = String(raw || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
+        if (!match) {
+          console.warn('Bot spymaster returned unparseable clue:', raw);
+          activeBotTurnKey = null;
+          return;
+        }
+
+        const word = match[1].toUpperCase();
+        const maxN = remainingCardsForTeam(bot.team);
+        const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
+
+        const nextState = {
+          word,
+          number: num,
+          byTeam: bot.team,
+          turnTeam: oppositeTeam(bot.team)
+        };
+        window.liveClueState = nextState;
+        await publishLiveClueState(nextState);
+        if (typeof window.LiveChat?.clearAllReactions === 'function') {
+          await window.LiveChat.clearAllReactions();
+        }
+        if (typeof window.LiveChat?.startGuessRound === 'function') {
+          await window.LiveChat.startGuessRound(num);
+        }
+      } catch (err) {
+        console.error('Bot spymaster turn failed:', err);
+        activeBotTurnKey = null;
+      }
+      return;
+    }
+
+    // Case 2: Bot is Guesser and their team has an active clue
+    if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
+      const existingVoteIdx = chat.playerReactionCell?.[botId];
+      const alreadyPassed = !!(chat.passedPlayers && chat.passedPlayers[botId]);
+      if (alreadyPassed) continue;
+
+      // If bot already voted BEFORE auto-flip was toggled ON, trigger auto-flip now if threshold is met
+      if (existingVoteIdx != null) {
+        if (chat.autoFlipEnabled) {
+          const teamPlayerCount = Object.values(players).filter(
+            p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
+          ).length;
+          const pct = Number(chat.autoFlipPercent) || 100;
+          const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
+          const voteCount = Object.keys(chat.reactions?.[String(existingVoteIdx)] || {}).length;
+          if (voteCount >= need) {
+            if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+              await window.LiveChat.triggerAutoFlip(Number(existingVoteIdx));
+            } else if (liveChannel) {
+              await liveChannel.send({
+                type: 'broadcast',
+                event: 'auto-flip-request',
+                payload: {
+                  sender: livePlayerId,
+                  cellIndex: Number(existingVoteIdx),
+                  reactions: chat.reactions,
+                  playerReactionCell: chat.playerReactionCell
+                }
+              });
+            }
+          }
+        }
+        continue;
+      }
+
+      const clueNum = Number(clue.number) || 0;
+      const guessesLeft = typeof chat.guessesRemaining === 'number'
+        ? chat.guessesRemaining
+        : (clueNum === 0 ? 99 : clueNum + 1);
+
+      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:f${flippedCount}:g${guessesLeft}`;
+      if (activeBotTurnKey === turnKey) continue;
+      activeBotTurnKey = turnKey;
+
+      const castBotPass = async () => {
+        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+        const curChat = latest?.settings?.chat || {};
+        const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
+        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+chat: { ...curChat, passedPlayers }
+});
+await publishLivePatch({ settings: nextSettings });
+const teamIds = Object.keys(latest?.players || {}).filter(id => {
+const p = latest.players[id];
+return p && p.team === bot.team && p.role === 'player';
+});
+if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
+if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
+if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
+}
+};
+const isBonusGuess = clueNum > 0 && guessesLeft <= 1;
+const unresolvedClues = getUnresolvedTeamClues(state.settings, bot.team);
+// Default pass on the +1 extra guess if no previous clues have remaining words
+if (isBonusGuess && unresolvedClues.length === 0) {
+try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
+return;
+}
+try {
+const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+if (!cfg) return;
+const { system, user } = buildBotTurnPrompt(bot, state, clue, isBonusGuess);
+const raw = await callBotLLM(cfg, system, user);
+const lines = String(raw || '')
+.split('\n')
+.map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase());
+let pickedIdx = -1;
+for (const guessWord of lines) {
+if (!guessWord || guessWord === 'PASS') continue;
+pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
+if (pickedIdx >= 0) break;
+}
+if (pickedIdx < 0) {
+await castBotPass();
+return;
+}
+const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+const curChat = latest?.settings?.chat || {};
+const reactions = { ...(curChat.reactions || {}) };
+const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+const key = String(pickedIdx);
+reactions[key] = {
+...(reactions[key] || {}),
+[botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
+};
+playerReactionCell[botId] = pickedIdx;
+const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+chat: { ...curChat, reactions, playerReactionCell }
+});
+await publishLivePatch({ settings: nextSettings });
+if (curChat.autoFlipEnabled) {
+const teamPlayerCount = Object.values(latest?.players || {}).filter(
+p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
+).length;
+const pct = Number(curChat.autoFlipPercent) || 100;
+const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
+const voteCount = Object.keys(reactions[key]).length;
+if (voteCount >= need) {
+if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+await window.LiveChat.triggerAutoFlip(pickedIdx);
+} else if (liveChannel) {
+await liveChannel.send({
+type: 'broadcast',
+event: 'auto-flip-request',
+payload: {
+sender: livePlayerId,
+cellIndex: pickedIdx,
+reactions,
+playerReactionCell
+}
+});
+}
+}
+}
+} catch (err) {
+console.error('Bot guesser turn failed:', err);
+activeBotTurnKey = null;
+}
+return;
+}
+}
 }
 
 async function addBotPlayer() {
@@ -2567,221 +2856,6 @@ async function addBotPlayer() {
 
   applyLiveRoomState(updated);
   await broadcastLiveState(updated);
-}
-
-/**
- * Build strictly role-isolated prompts:
- * - Spymaster gets the true key.
- * - Guesser gets ZERO unrevealed colors (anti-cheat).
- */
-function buildBotTurnPrompt(bot, board, clue) {
-  const cells = board?.cellsData || board?.cells || [];
-  const teamUpper = bot.team.toUpperCase();
-
-  if (bot.role === 'spymaster') {
-    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
-    const lines = cells.map((c, i) => {
-      const word = (c.text || '').toUpperCase();
-      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
-      const col = c.colorClass || c.color || 'white';
-      const tag = col === bot.team ? teamUpper
-        : col === 'black' ? 'ASSASSIN'
-        : col === 'white' ? 'BYSTANDER'
-        : enemyUpper;
-      return `${i + 1}. ${word} — [${tag}]`;
-    }).join('\n');
-
-    return {
-      system: `You are an expert Codenames Spymaster for ${teamUpper}. Output ONLY your final clue word and number on a single line formatted as: CLUE, NUMBER (e.g., OCEAN, 2). Do not include explanations or reveal any card colors.`,
-      user: `Current Board:\n${lines}\n\nGive a single legal one-word clue and count for ${teamUpper}:`
-    };
-  }
-
-  // STRICT ANTI-CHEAT GUESSER PAYLOAD: unrevealed colors are completely omitted
-  const unrevealed = [];
-  const revealed = [];
-  cells.forEach(c => {
-    const word = (c.text || '').toUpperCase();
-    if (!word) return;
-    if (c.isPlayFlipped) {
-      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
-    } else {
-      unrevealed.push(word);
-    }
-  });
-
-  return {
-    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). Output ONLY a numbered list of your top guessed words from the available unrevealed list, ordered from most confident to least confident. No extra commentary.`,
-    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-          `Your Spymaster's clue is: ${clue.word}, ${clue.number}\n` +
-          `Pick up to ${Math.max(1, Number(clue.number) || 1)} best matching words:`
-  };
-}
-
-async function processBotTurns(state) {
-  if (!liveRoomId || !state?.players || !state?.board) return;
-  if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
-
-  const players = state.players;
-  const clue = state.settings?.clue || window.liveClueState || {};
-  const chat = state.settings?.chat || {};
-  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
-
-  for (const [botId, bot] of Object.entries(players)) {
-    if (!bot?.isBot) continue;
-
-// Survives hranostajem-host: original creator runs the bot; new host takes over only if creator left
-const ownerOnline = !!players[bot.ownerId];
-const iControlBot = bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
-if (!iControlBot) continue;
-// Case 1: Bot is Spymaster and it is their turn to give a clue
-if (bot.role === 'spymaster' && !hasActiveClue && clue.turnTeam === bot.team) {
-const turnKey = `spy:${botId}:${clue.turnTeam}:${boardFingerprint(state.board)};`
-if (activeBotTurnKey === turnKey) return;
-activeBotTurnKey = turnKey;
-try {
-const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-if (!cfg) return;
-const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
-const raw = await callBotLLM(cfg, system, user);
-const match = String(raw || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
-if (!match) return;
-const word = match[1].toUpperCase();
-const maxN = remainingCardsForTeam(bot.team);
-const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
-const nextState = {
-word,
-number: num,
-byTeam: bot.team,
-turnTeam: oppositeTeam(bot.team)
-};
-window.liveClueState = nextState;
-await publishLiveClueState(nextState);
-if (typeof window.LiveChat?.clearAllReactions === 'function') {
-await window.LiveChat.clearAllReactions();
-}
-if (typeof window.LiveChat?.startGuessRound === 'function') {
-await window.LiveChat.startGuessRound(num);
-}
-} catch (err) {
-console.error('Bot spymaster turn failed:', err);
-}
-return;
-}
-    // Case 2: Bot is Guesser and their team has an active clue
-    if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
-      const alreadyVoted = chat.playerReactionCell && chat.playerReactionCell[botId] != null;
-      const alreadyPassed = !!(chat.passedPlayers && chat.passedPlayers[botId]);
-      if (alreadyVoted || alreadyPassed) continue;
-
-      const cells = state.board.cellsData || state.board.cells || [];
-      const flippedCount = cells.filter(c => c.isPlayFlipped).length;
-      const clueNum = Number(clue.number) || 0;
-      const guessesLeft = typeof chat.guessesRemaining === 'number' ? chat.guessesRemaining : (clueNum === 0 ? 99 : clueNum + 1);
-
-      // Include flippedCount & guessesLeft so the bot acts again after each card flip
-      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:${flippedCount}:${guessesLeft}`;
-      if (activeBotTurnKey === turnKey) continue;
-      activeBotTurnKey = turnKey;
-
-      // Helper to cast a pass vote (and end turn if 100% of team passed)
-      const castBotPass = async () => {
-        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-        const curChat = latest?.settings?.chat || {};
-        const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
-        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-          chat: { ...curChat, passedPlayers }
-        });
-        await publishLivePatch({ settings: nextSettings });
-
-        const teamIds = Object.keys(latest?.players || {}).filter(id => {
-          const p = latest.players[id];
-          return p && p.team === bot.team && p.role === 'player';
-        });
-        if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
-          if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
-          if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
-        }
-      };
-
-      // If clue.number > 0 and only the +1 bonus guess remains (guessesLeft === 1), pass automatically
-      if (clueNum > 0 && guessesLeft <= 1) {
-        try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
-        return;
-      }
-
-      try {
-        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-        if (!cfg) return;
-        const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
-        const raw = await callBotLLM(cfg, system, user);
-
-        const lines = String(raw || '')
-          .split('\n')
-          .map(l => l.replace(/^\d+[\.\)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase());
-
-        let pickedIdx = -1;
-        for (const guessWord of lines) {
-          if (!guessWord || guessWord === 'PASS') continue;
-          pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
-          if (pickedIdx >= 0) break;
-        }
-
-        // If the AI didn't find a valid unrevealed word (or returned PASS), vote to pass
-        if (pickedIdx < 0) {
-          await castBotPass();
-          return;
-        }
-
-        // Cast the bot's vote and trigger auto-flip if enabled & threshold met
-        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-        const curChat = latest?.settings?.chat || {};
-        const reactions = { ...(curChat.reactions || {}) };
-        const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-        const key = String(pickedIdx);
-        reactions[key] = {
-          ...(reactions[key] || {}),
-          [botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
-        };
-        playerReactionCell[botId] = pickedIdx;
-
-        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-          chat: { ...curChat, reactions, playerReactionCell }
-        });
-        await publishLivePatch({ settings: nextSettings });
-        // If auto-flip is enabled and this bot's vote reaches threshold, flip it
-        if (curChat.autoFlipEnabled) {
-          const teamPlayerCount = Object.values(latest?.players || {}).filter(
-            p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
-          ).length;
-          const pct = Number(curChat.autoFlipPercent) || 100;
-          const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
-          const voteCount = Object.keys(reactions[key]).length;
-
-          if (voteCount >= need) {
-            if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-              await window.LiveChat.triggerAutoFlip(pickedIdx);
-            } else if (liveChannel) {
-              await liveChannel.send({
-                type: 'broadcast',
-                event: 'auto-flip-request',
-                payload: {
-                  sender: livePlayerId,
-                  cellIndex: pickedIdx,
-                  reactions,
-                  playerReactionCell
-                }
-              });
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Bot guesser turn failed:', err);
-      }
-      return;
-    }
-}
 }
 
 //End AIbot code
