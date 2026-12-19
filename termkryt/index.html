@@ -3165,6 +3165,7 @@ async function processBotTurns(state) {
     const fCells = rawCells.map((cell, idx) =>
       window.__pendingLocalReveals?.has(idx) ? { ...cell, isPlayFlipped: true } : cell
     );
+	freshRoom.board = { ...freshRoom.board, cells: fCells, cellsData: fCells };
     const fClueNum = Number(fClue.number) || 0;
     const fGuessesLeft = typeof fChat.guessesRemaining === 'number'
       ? fChat.guessesRemaining
@@ -3777,6 +3778,9 @@ function applyLiveBoard(board, asSpymaster) {
   if (!raw || !raw.length) return;
 
   if (window.__pendingLocalReveals && window.__pendingLocalReveals.size) {
+    raw.forEach((cell, idx) => {
+      if (cell.isPlayFlipped) window.__pendingLocalReveals.delete(idx);
+    });
     raw = raw.map((cell, idx) =>
       window.__pendingLocalReveals.has(idx) ? { ...cell, isPlayFlipped: true } : cell
     );
