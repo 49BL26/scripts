@@ -2611,22 +2611,121 @@ async function buildTacticalBriefForBot(cells, team) {
 
   return lines.length ? `Tactical Distance Graph Intel:\n${lines.join('\n')}\n\n` : '';
 }
+function computeBoardMetricsForSpymaster(cells, myTeam) {
+  const enemyTeam = oppositeTeam(myTeam);
+  const myWords = [];
+  const enemyWords = [];
+  const bystanderWords = [];
+  let assassinWord = null;
+  let unrevealedCount = 0;
 
-const SPYMASTER_FULL_SYSTEM_PROMPT = [
-  `You are an elite Codenames Spymaster. Output ONLY your final English clue word and number on a single line formatted strictly as: CLUE, NUMBER (e.g., OCEAN, 2) with zero additional lines, chat, or explanation.`,
-  `MASTER STRATEGY & LEGALITY RULES:`,
-  `1. BUCKET SEPARATION & ZERO SPOILERS: Sort the 25 unrevealed cards into four mental buckets: YOUR TEAM (M cards), ENEMY TEAM (E cards), ASSASSIN (1 card), and BYSTANDER (up to 7 cards). Ignore [REVEALED] cards. Never reveal card identities or hints in chat.`,
-  `2. TEMPO, PARITY & RISK MODES: Count unrevealed YOUR TEAM cards (M), ENEMY cards (E), and leftover unguessed words from your earlier clues (L). Estimate turns remaining = ceil(cards / 2.5). Lock in your Risk Mode:`,
-  `   - CONSERVATIVE (Ahead or tied on turns): Prioritize zero-trap precision, safe 2- or 3-word links; hold clusters ruined by 1 blocker until Enemy clears it.`,
-  `   - AGGRESSIVE / TEMPO (Behind by 1+ full turn, or E <= 3): Push 3+ word clusters and tolerate moderate Bystander risk.`,
-  `   - DESPERATION / PLAY TO YOUR OUTS (E = 1, or E = 2 with an obvious finish): Link ALL remaining M words in one hail-mary clue (use 0 if L >= 2 so guessers have unlimited guesses). Still auto-reject direct Assassin triggers.`,
-  `3. SPECIAL ZERO-CLUE & CLEANUP MECHANICS: In Conservative mode with leftover guesses (L >= 1), or when the Assassin dangerously threatens an active theme, consider a "0" clue (e.g., POISON, 0) to forbid the trap while freeing your guessers' bonus guess for earlier clues.`,
-  `4. BLOCKER & META-GAME PACING (Skip in Desperation): Identify Enemy's top 3-5 likely themes and save your natural blocker words for last.`,
-  `5. TOP-DOWN MULTI-RELATION SEARCH: Search top-down from your Risk Mode target down to at least 2 (or 3 when M >= 4). Mix broad property descriptors (SHARP, LIVING, WESTERN) with IS-A hypernyms, HAS-A parts/materials, USED-FOR tools/purposes, LOCATED-AT settings, CAUSES effects, idioms, verb senses, and proper nouns/pop-culture gravity wells.`,
-  `6. ORPHAN RESCUE & ANCHOR CONSERVATION: Check your Tactical Intel for isolated Orphans. Hold an adaptable anchor word in reserve to pair with an orphan later, or use a dual-meaning bridge clue to clear an orphan alongside a cluster.`,
-  `7. LATE-GAME ELIMINATION & PRAGMATIC EXCLUSION: Under 12 unrevealed cards (or M <= 4), use broad umbrella clues made safe by elimination. Choose clue boundaries that exclude nearby traps (e.g., CAR instead of VEHICLE to exclude PLANE).`,
-  `8. COLLOCATION, RANK-ORDER BUFFER & STRICT LEGALITY: Must be 1 single English word—no hyphenated phrases, homophones, substrings, superstrings, or shared roots of any unrevealed board word. Test [CLUE+WORD] and [WORD+CLUE] compounds across all unrevealed cards. Rank all unrevealed cards by association: let K = YOUR TEAM words ranking strictly above the highest non-team trap. In Conservative mode set N <= K - 1; in Aggressive/Desperation mode set N = K. Auto-reject if ASSASSIN ranks in the top 5.`
-].join('\n');
+  (cells || []).forEach(c => {
+    const word = (c?.text || '').trim().toUpperCase();
+    if (!word || c.isPlayFlipped) return;
+    unrevealedCount++;
+    const col = c.colorClass || c.color || 'white';
+    if (col === myTeam) myWords.push(word);
+    else if (col === enemyTeam) enemyWords.push(word);
+    else if (col === 'black') assassinWord = word;
+    else bystanderWords.push(word);
+  });
+
+  // Find closest semantic pairs among MY unrevealed words using loaded distance data
+  const bestPairs = [];
+  if (typeof getWordPairDistance === 'function') {
+    for (let i = 0; i < myWords.length; i++) {
+      for (let j = i + 1; j < myWords.length; j++) {
+        const d = getWordPairDistance(myWords[i], myWords[j]);
+        if (d !== null) bestPairs.push({ a: myWords[i], b: myWords[j], d });
+      }
+    }
+    bestPairs.sort((x, y) => x.d - y.d);
+  }
+
+  // Flag any non-team word dangerously close to a friendly word
+  const trapWarnings = [];
+  if (typeof getWordPairDistance === 'function') {
+    const traps = [
+      ...(assassinWord ? [{ word: assassinWord, label: 'ASSASSIN' }] : []),
+      ...enemyWords.map(w => ({ word: w, label: 'ENEMY' })),
+      ...bystanderWords.map(w => ({ word: w, label: 'BYSTANDER' }))
+    ];
+    for (const t of traps) {
+      const near = myWords.filter(mw => {
+        const d = getWordPairDistance(t.word, mw);
+        return d !== null && d <= (wordDistanceCloseCut || 0.72);
+      });
+      if (near.length >= 1) {
+        trapWarnings.push(`${t.word} (${t.label}) is close to [${near.join(', ')}]`);
+      }
+    }
+  }
+
+  return {
+    myWords,
+    enemyWords,
+    bystanderWords,
+    assassinWord,
+    unrevealedCount,
+    bestPairs: bestPairs.slice(0, 4),
+    trapWarnings: trapWarnings.slice(0, 5)
+  };
+}
+
+function buildStageSpymasterSystemPrompt(teamUpper, metrics, totalLeftover) {
+  const M = metrics.myWords.length;
+  const E = metrics.enemyWords.length;
+
+  const baseRules = [
+    `You are an elite Codenames Spymaster for ${teamUpper}.`,
+    `OUTPUT FORMAT: Output ONLY "CLUE, NUMBER" on a single line (e.g., OCEAN, 2). Zero explanation, zero punctuation, single English dictionary word only.`,
+    `STRICT LEGALITY: Never use any unrevealed board word, or any plural, tense, compound, substring, superstring, or shared root of an unrevealed board word.`,
+    `TRAP DISCIPLINE: Only commit a number N if you have N ${teamUpper} words whose association with your clue is CLEARLY stronger than EVERY ENEMY, BYSTANDER, and ASSASSIN word on the board. Never pad N to 3 if only 2 ${teamUpper} words fit.`
+  ];
+
+  // Stage 1: Final 1-card sniper
+  if (M === 1) {
+    baseRules.push(
+      `STAGE — FINAL SNIPER (1 CARD LEFT: ${metrics.myWords[0]}):`,
+      `- Your ONLY target is ${metrics.myWords[0]}. Output "CLUE, 1".`,
+      `- Pick an unmistakable, high-precision clue whose #1 strongest association on the entire board is ${metrics.myWords[0]}, with zero ambiguity toward ${metrics.assassinWord || 'the Assassin'} or any ENEMY/BYSTANDER card.`
+    );
+    return baseRules.join('\n');
+  }
+
+  // Stage 2: Desperation / enemy about to win
+  if (E <= 2 && M >= 2) {
+    baseRules.push(
+      `STAGE — DESPERATION FINISH (${teamUpper}: ${M} left vs ENEMY: ${E} left):`,
+      `- The enemy can win next turn. Link as many of your ${M} words as possible in ONE bold umbrella clue (set N = ${M}, or ${Math.min(M, 3)} if one word is completely unrelated).`,
+      `- Tolerate moderate Bystander risk, but NEVER pick a clue that points directly to ${metrics.assassinWord || 'the Assassin'}.`
+    );
+    return baseRules.join('\n');
+  }
+
+  // Stage 3: Endgame cleanup (M <= 3 or <= 10 cards left)
+  if (M <= 3 || metrics.unrevealedCount <= 10) {
+    baseRules.push(
+      `STAGE — ENDGAME PRECISION (${teamUpper}: ${M} left, ${metrics.unrevealedCount} unrevealed):`,
+      `- Few competing cards remain—use a clean, unmistakable link for 2 (or all ${M}) of your words, or a surgical 1-word clue if they share no safe link.`,
+      totalLeftover >= 1
+        ? `- You have ${totalLeftover} unguessed word(s) from an earlier clue; your guessers already get +1 bonus guess if they hit your primary target.`
+        : `- Do NOT give a 0 clue; give a concrete positive number (1 to ${M}).`
+    );
+    return baseRules.join('\n');
+  }
+
+  // Stage 4: Opening / Midgame (M >= 4)
+  const behind = M - E >= 2;
+  baseRules.push(
+    behind
+      ? `STAGE — MIDGAME TEMPO (${teamUpper}: ${M} vs ENEMY: ${E} — BEHIND): Aim for a strong 3-word cluster (or rock-solid 2-word link if no clean 3 exists).`
+      : `STAGE — OPENING / MIDGAME (${teamUpper}: ${M} vs ENEMY: ${E}): Prioritize clean, zero-trap 2- or 3-word links using hypernyms (IS-A), parts (HAS-A), tools/uses (USED-FOR), settings, or shared attributes.`,
+    `- Exclude nearby traps by choosing a tight clue boundary (e.g., PIANO/CONCERT over MUSIC if BAND or SHOP is a trap).`,
+    `- Do NOT give a 0 clue unless ${metrics.assassinWord || 'the Assassin'} directly collides with your intended theme.`
+  );
+  return baseRules.join('\n');
+}
 
 async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
@@ -2636,32 +2735,41 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const canSpeak = chat.allowChat !== false && !chat.mutedPlayers?.[bot.id] && !chat.mutedTeams?.[bot.team];
 
   if (bot.role === 'spymaster') {
-    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
-    const lines = cells.map((c, i) => {
-      const word = (c.text || '').toUpperCase();
-      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
-      const col = c.colorClass || c.color || 'white';
-      const tag = col === bot.team ? teamUpper
-        : col === 'black' ? 'ASSASSIN'
-        : col === 'white' ? 'BYSTANDER'
-        : enemyUpper;
-      return `${i + 1}. ${word} — [${tag}]`;
-    }).join('\n');
+    if (typeof ensureWordDistancesLoaded === 'function') {
+      await ensureWordDistancesLoaded();
+    }
 
+    const metrics = computeBoardMetricsForSpymaster(cells, bot.team);
     const { unresolvedPriorClues, allTeamClues } = getTeamClueHistory(state.settings, bot.team, clue);
     const totalLeftover = unresolvedPriorClues.reduce((sum, u) => sum + u.missing, 0);
 
-    const pastLog = allTeamClues.length
-      ? `Previous ${teamUpper} Clues This Match:\n` + allTeamClues.map(c =>
-          `- "${c.clue}, ${c.number}" -> Found: [${c.correctWords.join(', ') || 'none'}]${c.missedWords.length ? ` | Missed: [${c.missedWords.join(', ')}]` : ''}`
-        ).join('\n') + `\nLeftover unguessed words from prior clues (L): ${totalLeftover}\n\n`
-      : `Previous ${teamUpper} Clues This Match: None (Turn 1, L = 0).\n\n`;
+    const system = buildStageSpymasterSystemPrompt(teamUpper, metrics, totalLeftover);
 
-    const tacticalBrief = await buildTacticalBriefForBot(cells, bot.team);
+    // Group unrevealed words explicitly by bucket so the model never misreads tags
+    const bucketLines = [
+      `YOUR TEAM (${teamUpper} — ${metrics.myWords.length}): ${metrics.myWords.join(', ')}`,
+      `ENEMY TEAM (${oppositeTeam(bot.team).toUpperCase()} — ${metrics.enemyWords.length}): ${metrics.enemyWords.join(', ')}`,
+      `BYSTANDERS (${metrics.bystanderWords.length}): ${metrics.bystanderWords.join(', ')}`,
+      metrics.assassinWord ? `ASSASSIN (INSTANT LOSS — 1): ${metrics.assassinWord}` : ''
+    ].filter(Boolean).join('\n');
+
+    const pairHint = metrics.bestPairs.length && metrics.myWords.length >= 2
+      ? `Closest ${teamUpper} pairs by semantic distance: ${metrics.bestPairs.map(p => `${p.a}+${p.b}`).join(', ')}\n`
+      : '';
+
+    const trapHint = metrics.trapWarnings.length
+      ? `Trap alerts (do NOT accidentally trigger): ${metrics.trapWarnings.join(' | ')}\n`
+      : '';
+
+    const pastLog = allTeamClues.length
+      ? `Prior ${teamUpper} clues: ` + allTeamClues.map(c =>
+          `"${c.clue}, ${c.number}" (found: ${c.correctWords.join(', ') || 'none'}${c.missedWords.length ? `; missed: ${c.missedWords.join(', ')}` : ''})`
+        ).join('; ') + '\n'
+      : '';
 
     return {
-      system: SPYMASTER_FULL_SYSTEM_PROMPT,
-      user: `You are ${bot.name} (${teamUpper} Spymaster).\nCurrent Board:\n${lines}\n\n${pastLog}${tacticalBrief}Give your single one-word clue and number for ${teamUpper}:`
+      system,
+      user: `${bucketLines}\n\n${pairHint}${trapHint}${pastLog}Output your single best "CLUE, NUMBER" for ${teamUpper}:`
     };
   }
 
@@ -2794,97 +2902,6 @@ function getTeamClueProgress(settings, team, activeClue) {
   });
 
   return { currentTurnGuesses, unresolvedPriorClues };
-}
-
-async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
-  const board = state.board;
-  const cells = board?.cellsData || board?.cells || [];
-  const teamUpper = bot.team.toUpperCase();
-  const chat = state.settings?.chat || {};
-  const canSpeak = chat.allowChat !== false && !chat.mutedPlayers?.[bot.id] && !chat.mutedTeams?.[bot.team];
-
-  if (bot.role === 'spymaster') {
-    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
-    const lines = cells.map((c, i) => {
-      const word = (c.text || '').toUpperCase();
-      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
-      const col = c.colorClass || c.color || 'white';
-      const tag = col === bot.team ? teamUpper
-        : col === 'black' ? 'ASSASSIN'
-        : col === 'white' ? 'BYSTANDER'
-        : enemyUpper;
-      return `${i + 1}. ${word} — [${tag}]`;
-    }).join('\n');
-
-    const { unresolvedPriorClues, allTeamClues } = getTeamClueHistory(state.settings, bot.team, clue);
-    const totalLeftover = unresolvedPriorClues.reduce((sum, u) => sum + u.missing, 0);
-
-    const pastLog = allTeamClues.length
-      ? `Previous ${teamUpper} Clues This Match:\n` + allTeamClues.map(c =>
-          `- "${c.clue}, ${c.number}" -> Found: [${c.correctWords.join(', ') || 'none'}]${c.missedWords.length ? ` | Missed: [${c.missedWords.join(', ')}]` : ''}`
-        ).join('\n') + `\nLeftover unguessed words from prior clues (L): ${totalLeftover}\n\n`
-      : `Previous ${teamUpper} Clues This Match: None (Turn 1, L = 0).\n\n`;
-
-    const forbiddenWords = cells
-      .filter(c => !c.isPlayFlipped && c.text)
-      .map(c => c.text.trim().toUpperCase())
-      .join(', ');
-
-    const tacticalBrief = await buildTacticalBriefForBot(cells, bot.team);
-
-    return {
-      system: SPYMASTER_FULL_SYSTEM_PROMPT,
-      user: `You are ${bot.name} (${teamUpper} Spymaster).\n` +
-            `Current Board:\n${lines}\n\n` +
-            `${pastLog}${tacticalBrief}` +
-            `STRICTLY FORBIDDEN CLUES (do NOT output any of these words, any plural/tense/variant like LUCKY for LUCK, or any word sharing a root/substring with them): ${forbiddenWords}\n\n` +
-            `Give your single legal one-word clue and number for ${teamUpper}:`
-    };
-  }
-
-  // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
-  const unrevealed = [];
-  const revealed = [];
-  cells.forEach(c => {
-    const word = (c.text || '').toUpperCase();
-    if (!word) return;
-    if (c.isPlayFlipped) {
-      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
-    } else {
-      unrevealed.push(word);
-    }
-  });
-
-  const { currentTurnGuesses = 0, unresolvedPriorClues = [], isBonusGuess = false } = progressInfo || {};
-  const clueNum = Number(clue.number) || 0;
-  const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
-
-  const priorCluesBlock = unresolvedPriorClues.length
-    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} of ${u.number} un-guessed)`).join(', ')}\n`
-    : 'Unresolved Previous Clues: None.\n';
-
-  if (isBonusGuess) {
-    return {
-      system: `You are playing Codenames as a ${teamUpper} Field Operative on your optional +1 bonus guess. You have ALREADY found all ${clueNum} words for the current clue "${clue.word}". You MUST output PASS unless an unrevealed word clearly belongs to one of your Unresolved Previous Clues. Output ONLY a single word (the guessed board word or PASS) with zero explanation.`,
-      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-            priorCluesBlock +
-            `Your team already completed "${clue.word}" (${currentTurnGuesses}/${clueNum} found). Pick 1 word ONLY for an Unresolved Previous Clue above, or output PASS:`
-    };
-  }
-
-  const progressNote = clueNum > 0
-    ? `Progress on current clue "${clue.word}, ${clueNum}": ${currentTurnGuesses} found so far, ${remainingForCurrent} remaining.\n`
-    : `Current clue "${clue.word}, 0" allows unlimited guesses.\n`;
-
-  return {
-    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. Output ONLY a numbered list of your top remaining guessed words (up to ${clueNum > 0 ? remainingForCurrent : 3}), or output PASS. Zero commentary.`,
-    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-          priorCluesBlock +
-          progressNote +
-          `Pick up to ${clueNum > 0 ? remainingForCurrent : 3} best matching words from Available Unrevealed Words, or output PASS:`
-  };
 }
 
 function isLegalClueWord(clueWord, cells) {
