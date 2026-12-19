@@ -2479,34 +2479,50 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
 }
 
 /**
- * Collect prior clues for `team` that were not fully guessed yet.
+ * Returns:
+ * - currentTurnGuesses: number of guesses already made on the active clue
+ * - unresolvedPriorClues: earlier clues by `team` that still have missing words
  */
-function getUnresolvedTeamClues(settings, team) {
+function getTeamClueProgress(settings, team, activeClue) {
   const rounds = settings?.gameReview?.rounds || [];
-  const unresolved = [];
-  rounds.forEach(round => {
-    (round.turns || []).forEach(turn => {
+  const unresolvedPriorClues = [];
+  let currentTurnGuesses = 0;
+
+  rounds.forEach((round, rIdx) => {
+    const turns = round.turns || [];
+    turns.forEach((turn, tIdx) => {
       if (!turn || turn.team !== team || !turn.clue) return;
+      const isLatestTurn =
+        rIdx === rounds.length - 1 &&
+        tIdx === turns.length - 1 &&
+        activeClue?.word &&
+        turn.clue.toUpperCase() === String(activeClue.word).toUpperCase();
+
+      const validGuesses = (turn.guesses || []).filter(g => g && !g.pass && g.word);
+
+      if (isLatestTurn) {
+        currentTurnGuesses = validGuesses.length;
+        return; // Don't treat the active clue as a "prior" unresolved clue
+      }
+
       const target = Number(turn.number);
       if (!Number.isInteger(target) || target <= 0) return;
-      const correct = (turn.guesses || []).filter(
-        g => g && !g.pass && g.revealedType === team
-      ).length;
+      const correct = validGuesses.filter(g => g.revealedType === team).length;
       const missing = target - correct;
       if (missing > 0) {
-        unresolved.push({ clue: turn.clue, number: target, missing });
+        unresolvedPriorClues.push({
+          clue: turn.clue,
+          number: target,
+          missing
+        });
       }
     });
   });
-  return unresolved;
+
+  return { currentTurnGuesses, unresolvedPriorClues };
 }
 
-/**
- * Build strictly role-isolated prompts:
- * - Spymaster gets the true key.
- * - Guesser gets ZERO unrevealed colors (anti-cheat) + unresolved prior clues.
- */
-function buildBotTurnPrompt(bot, state, clue, isBonusGuess = false) {
+function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
   const cells = board?.cellsData || board?.cells || [];
   const teamUpper = bot.team.toUpperCase();
@@ -2530,7 +2546,7 @@ function buildBotTurnPrompt(bot, state, clue, isBonusGuess = false) {
     };
   }
 
-  // STRICT ANTI-CHEAT GUESSER PAYLOAD: unrevealed colors are completely omitted
+  // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
   const unrevealed = [];
   const revealed = [];
   cells.forEach(c => {
@@ -2543,28 +2559,35 @@ function buildBotTurnPrompt(bot, state, clue, isBonusGuess = false) {
     }
   });
 
-  const unresolved = getUnresolvedTeamClues(state.settings, bot.team);
-  const unresolvedText = unresolved.length
-    ? `Unresolved Previous Clues (still missing words): ${unresolved.map(u => `"${u.clue}" (${u.missing} of ${u.number} remaining)`).join(', ')}\n`
-    : '';
+  const { currentTurnGuesses = 0, unresolvedPriorClues = [], isBonusGuess = false } = progressInfo || {};
+  const clueNum = Number(clue.number) || 0;
+  const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
+
+  const priorCluesBlock = unresolvedPriorClues.length
+    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} of ${u.number} un-guessed)`).join(', ')}\n`
+    : 'Unresolved Previous Clues: None.\n';
 
   if (isBonusGuess) {
     return {
-      system: `You are playing Codenames as a ${teamUpper} Field Operative on your optional +1 bonus guess. You have already used all guesses for the current clue. ONLY pick a word if it strongly matches one of your Unresolved Previous Clues; otherwise output PASS. Output ONLY a single word (either the guessed board word or PASS) with zero extra text.`,
+      system: `You are playing Codenames as a ${teamUpper} Field Operative on your optional +1 bonus guess. You have ALREADY found all ${clueNum} words for the current clue "${clue.word}". You MUST output PASS unless an unrevealed word clearly belongs to one of your Unresolved Previous Clues. Output ONLY a single word (the guessed board word or PASS) with zero explanation.`,
       user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
             (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-            unresolvedText +
-            `Pick 1 word for an unresolved previous clue, or output PASS:`
+            priorCluesBlock +
+            `Your team already completed "${clue.word}" (${currentTurnGuesses}/${clueNum} found). Pick 1 word ONLY for an Unresolved Previous Clue above, or output PASS:`
     };
   }
 
+  const progressNote = clueNum > 0
+    ? `Progress on current clue "${clue.word}, ${clueNum}": ${currentTurnGuesses} found so far, ${remainingForCurrent} remaining.\n`
+    : `Current clue "${clue.word}, 0" allows unlimited guesses.\n`;
+
   return {
-    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). Output ONLY a numbered list of your top guessed words from the available unrevealed list, ordered from most confident to least confident. If no remaining word fits, output PASS. No extra commentary.`,
+    system: `You are playing Codenames as a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. Output ONLY a numbered list of your top remaining guessed words (up to ${clueNum > 0 ? remainingForCurrent : 3}), or output PASS. Zero commentary.`,
     user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
           (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-          unresolvedText +
-          `Your Spymaster's current clue is: ${clue.word}, ${clue.number}\n` +
-          `Pick up to ${Math.max(1, Number(clue.number) || 1)} best matching words:`
+          priorCluesBlock +
+          progressNote +
+          `Pick up to ${clueNum > 0 ? remainingForCurrent : 3} best matching words from Available Unrevealed Words, or output PASS:`
   };
 }
 
@@ -2670,11 +2693,14 @@ async function processBotTurns(state) {
       }
 
       const clueNum = Number(clue.number) || 0;
-      const guessesLeft = typeof chat.guessesRemaining === 'number'
-        ? chat.guessesRemaining
-        : (clueNum === 0 ? 99 : clueNum + 1);
+      const { currentTurnGuesses, unresolvedPriorClues } = getTeamClueProgress(
+        state.settings,
+        bot.team,
+        clue
+      );
+      const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
 
-      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:f${flippedCount}:g${guessesLeft}`;
+      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:f${flippedCount}:g${currentTurnGuesses}`;
       if (activeBotTurnKey === turnKey) continue;
       activeBotTurnKey = turnKey;
 
@@ -2683,30 +2709,35 @@ async function processBotTurns(state) {
         const curChat = latest?.settings?.chat || {};
         const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
         const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-chat: { ...curChat, passedPlayers }
-});
-await publishLivePatch({ settings: nextSettings });
-const teamIds = Object.keys(latest?.players || {}).filter(id => {
-const p = latest.players[id];
-return p && p.team === bot.team && p.role === 'player';
-});
-if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
-if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
-if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
-}
-};
-const isBonusGuess = clueNum > 0 && guessesLeft <= 1;
-const unresolvedClues = getUnresolvedTeamClues(state.settings, bot.team);
-// Default pass on the +1 extra guess if no previous clues have remaining words
-if (isBonusGuess && unresolvedClues.length === 0) {
-try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
-return;
-}
-try {
-const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-if (!cfg) return;
-const { system, user } = buildBotTurnPrompt(bot, state, clue, isBonusGuess);
-const raw = await callBotLLM(cfg, system, user);
+          chat: { ...curChat, passedPlayers }
+        });
+        await publishLivePatch({ settings: nextSettings });
+
+        const teamIds = Object.keys(latest?.players || {}).filter(id => {
+          const p = latest.players[id];
+          return p && p.team === bot.team && p.role === 'player';
+        });
+        if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
+          if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
+          if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
+        }
+      };
+
+      // Default pass on the +1 extra guess if no previous clues have un-guessed words
+      if (isBonusGuess && unresolvedPriorClues.length === 0) {
+        try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
+        return;
+      }
+
+      try {
+        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+        if (!cfg) return;
+        const { system, user } = buildBotTurnPrompt(bot, state, clue, {
+          currentTurnGuesses,
+          unresolvedPriorClues,
+          isBonusGuess
+        });
+        const raw = await callBotLLM(cfg, system, user);
 const lines = String(raw || '')
 .split('\n')
 .map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase());
