@@ -2737,12 +2737,34 @@ function getTeamClueProgress(settings, team, activeClue) {
   return { currentTurnGuesses, unresolvedPriorClues };
 }
 
-function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
+async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
   const cells = board?.cellsData || board?.cells || [];
   const teamUpper = bot.team.toUpperCase();
+  const chat = state.settings?.chat || {};
+  const canSpeak = chat.allowChat !== false && !chat.mutedPlayers?.[bot.id] && !chat.mutedTeams?.[bot.team];
 
   if (bot.role === 'spymaster') {
+    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
+    const lines = cells.map((c, i) => {
+      const word = (c.text || '').toUpperCase();
+      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
+      const col = c.colorClass || c.color || 'white';
+      const tag = col === bot.team ? teamUpper
+        : col === 'black' ? 'ASSASSIN'
+        : col === 'white' ? 'BYSTANDER'
+        : enemyUpper;
+      return `${i + 1}. ${word} — [${tag}]`;
+    }).join('\n');
+
+    const { unresolvedPriorClues, allTeamClues } = getTeamClueHistory(state.settings, bot.team, clue);
+    const totalLeftover = unresolvedPriorClues.reduce((sum, u) => sum + u.missing, 0);
+
+    const pastLog = allTeamClues.length
+      ? `Previous ${teamUpper} Clues This Match:\n` + allTeamClues.map(c =>
+          `- "${c.clue}, ${c.number}" -> Found: [${c.correctWords.join(', ') || 'none'}]${c.missedWords.length ? ` | Missed: [${c.missedWords.join(', ')}]` : ''}`
+        ).join('\n') + `\nLeftover unguessed words from prior clues (L): ${totalLeftover}\n\n`
+      : `Previous ${teamUpper} Clues This Match: None (Turn 1, L = 0).\n\n`;
 
     const forbiddenWords = cells
       .filter(c => !c.isPlayFlipped && c.text)
@@ -2758,23 +2780,6 @@ function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
             `${pastLog}${tacticalBrief}` +
             `STRICTLY FORBIDDEN CLUES (do NOT output any of these words, any plural/tense/variant like LUCKY for LUCK, or any word sharing a root/substring with them): ${forbiddenWords}\n\n` +
             `Give your single legal one-word clue and number for ${teamUpper}:`
-    };
-
-    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
-    const lines = cells.map((c, i) => {
-      const word = (c.text || '').toUpperCase();
-      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
-      const col = c.colorClass || c.color || 'white';
-      const tag = col === bot.team ? teamUpper
-        : col === 'black' ? 'ASSASSIN'
-        : col === 'white' ? 'BYSTANDER'
-        : enemyUpper;
-      return `${i + 1}. ${word} — [${tag}]`;
-    }).join('\n');
-
-    return {
-      system: `You are an expert Codenames Spymaster for ${teamUpper}. Output ONLY your final clue word and number on a single line formatted as: CLUE, NUMBER (e.g., OCEAN, 2). Do not include explanations or reveal any card colors.`,
-      user: `Current Board:\n${lines}\n\nGive a single legal one-word clue and count for ${teamUpper}:`
     };
   }
 
