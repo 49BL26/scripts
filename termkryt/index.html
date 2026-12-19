@@ -2883,6 +2883,31 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   };
 }
 
+function isLegalClueWord(clueWord, cells) {
+  const clean = String(clueWord || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (clean.length < 2) return { ok: false, reason: 'must be a single alphabetic word' };
+
+  const unrevealed = (cells || [])
+    .filter(c => !c.isPlayFlipped && c.text)
+    .map(c => c.text.trim().toUpperCase());
+
+  for (const boardWord of unrevealed) {
+    const parts = boardWord.split(/[^A-Z]+/).filter(Boolean);
+    for (const part of parts) {
+      if (clean === part) {
+        return { ok: false, reason: `"${clean}" is already on the board` };
+      }
+      if (clean.length >= 3 && part.length >= 3 && (clean.includes(part) || part.includes(clean))) {
+        return { ok: false, reason: `"${clean}" shares a substring with "${boardWord}"` };
+      }
+      if (clean.length >= 5 && part.length >= 5 && clean.slice(0, 4) === part.slice(0, 4)) {
+        return { ok: false, reason: `"${clean}" shares a root with "${boardWord}"` };
+      }
+    }
+  }
+  return { ok: true };
+}
+
 async function processBotTurns(state) {
   if (!liveRoomId || !state?.players || !state?.board) return;
   if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
@@ -2948,19 +2973,43 @@ async function processBotTurns(state) {
       if (!cfg) return;
 
       const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue);
-      const raw = await callBotLLM(cfg, system, user, bot.name);
-      const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
-      const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
-      if (!match) {
-        console.warn(`[AI Bot ${bot.name}] unparseable clue:`, raw);
-        return;
+      const fCells = freshRoom.board?.cellsData || freshRoom.board?.cells || [];
+
+      let word = '';
+      let num = 1;
+      let chatLine = null;
+      const rejectedReasons = [];
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const retryNote = rejectedReasons.length
+          ? `\n\nYOUR PREVIOUS ATTEMPT(S) WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nDo NOT use illegal clues (no words on the board, plurals, tenses, substrings, or shared roots). Output a valid legal "CLUE, NUMBER" now:`
+          : '';
+
+        const raw = await callBotLLM(cfg, system, user + retryNote, bot.name);
+        const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+        const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
+
+        if (!match) {
+          rejectedReasons.push(`Invalid format ("${lines[0] || ''}") — must be "CLUE, NUMBER"`);
+          continue;
+        }
+
+        const candidate = match[1].toUpperCase();
+        const check = isLegalClueWord(candidate, fCells);
+        if (!check.ok) {
+          console.warn(`[AI Bot ${bot.name}] illegal clue rejected (${check.reason}), re-prompting...`);
+          rejectedReasons.push(`"${candidate}" is illegal because ${check.reason}`);
+          continue;
+        }
+
+        word = candidate;
+        const maxN = remainingCardsForTeam(bot.team);
+        num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
+        chatLine = lines.find(l => /^CHAT:/i.test(l)) || null;
+        break;
       }
 
-      const word = match[1].toUpperCase();
-      const maxN = remainingCardsForTeam(bot.team);
-      const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
-
-      const chatLine = lines.find(l => /^CHAT:/i.test(l));
+      if (!word) return;
       if (chatLine) {
         await sendBotChatMessage(botId, bot, chatLine.replace(/^CHAT:\s*/i, ''), freshRoom.settings);
       }
