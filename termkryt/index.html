@@ -2935,7 +2935,6 @@ async function processBotTurns(state) {
   if (!liveRoomId || !state?.players || !state?.board) return;
   if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
   if (botEngineBusy) return;
-  if (Date.now() < botCooldownUntil) return;
 
   const players = state.players;
   const clue = state.settings?.clue || window.liveClueState || {};
@@ -2955,6 +2954,8 @@ async function processBotTurns(state) {
 
   const controlsBot = (bot) => {
     if (!bot?.isBot) return false;
+    const cooldown = botProviderCooldowns.get(bot.provider || 'groq') || 0;
+    if (Date.now() < cooldown) return false;
     const ownerOnline = !!players[bot.ownerId];
     return bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
   };
@@ -3040,13 +3041,21 @@ async function processBotTurns(state) {
         turnTeam: oppositeTeam(bot.team)
       };
       window.liveClueState = nextState;
-      await publishLiveClueState(nextState);
+
+      // 1. Clear old reactions & unlock turnLocked FIRST
       if (typeof window.LiveChat?.clearAllReactions === 'function') {
         await window.LiveChat.clearAllReactions();
       }
       if (typeof window.LiveChat?.startGuessRound === 'function') {
         await window.LiveChat.startGuessRound(num);
       }
+
+      // 2. Publish the new clue AFTER turnLocked is false
+      await publishLiveClueState(nextState);
+
+      // 3. Wake up guesser bots on that team 700ms later
+      scheduleBotFollowUp(700);
+
     } catch (err) {
       console.error(`[AI Bot ${bot.name}] spymaster turn failed:`, err);
     } finally {
