@@ -2737,7 +2737,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
 function checkTeamConsensus(players, chat, team) {
   const teamPlayers = Object.entries(players || {}).filter(
-    ([, p]) => p && p.team === team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
+    ([, p]) => p && p.team === team && p.role === 'player'
   );
   const pct = Number(chat.autoFlipPercent) || 100;
   const need = Math.max(1, Math.ceil(Math.max(1, teamPlayers.length) * (pct / 100)));
@@ -6113,6 +6113,9 @@ async function giveLiveClue() {
     await window.LiveChat.startGuessRound(number);
   }
   await publishLiveClueState(nextState);
+  if (typeof scheduleBotFollowUp === 'function') {
+    scheduleBotFollowUp(700);
+  }
 
   // New clue: clear votes and open a fresh guess round (number + 1, or unlimited if 0)
   if (typeof window.LiveChat?.clearAllReactions === 'function') {
