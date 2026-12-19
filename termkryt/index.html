@@ -2437,12 +2437,16 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   };
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
 
-  const res = await fetch(endpoint, {
+  const CORS_WORKER_URL = 'https://workers.dev';
+  const useWorker = cfg.provider === 'cloudflare' || cfg.provider === 'nvidia';
+
+  const res = await fetch(useWorker ? CORS_WORKER_URL : endpoint, {
     method: 'POST',
     signal: AbortSignal.timeout(12000),
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${bearerToken}`
+      'Authorization': `Bearer ${bearerToken}`,
+      ...(useWorker ? { 'X-Target-URL': endpoint } : {})
     },
     body: JSON.stringify(body)
   });
