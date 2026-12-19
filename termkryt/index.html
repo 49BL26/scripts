@@ -2419,30 +2419,37 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
   const endpoint = endpoints[cfg.provider] || endpoints.openai;
   const model = models[cfg.provider] || models.openai;
 
+  const body = {
+    model,
+    temperature: 0.7,
+    max_tokens: 400,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt }
+    ]
+  };
+  if (cfg.provider === 'groq') {
+    body.reasoning_effort = 'low';
+  }
+
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cfg.apiKey}`
     },
-    body: JSON.stringify({
-      model,
-      temperature: 0.7,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt }
-      ]
-    })
+    body: JSON.stringify(body)
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`API HTTP ${res.status} (${endpoint}): ${errText}`);
   }
+  const data = await res.json();
+  const reply = data?.choices?.[0]?.message?.content || '';
+  console.log(`[AI Bot ${cfg.provider}] reply:`, reply);
+  return reply;
 }
-/**
- * Ask the AI to pick a unique <= 6-char handle inspired by the board words,
- * suffixed with 'bot' (total <= 10 chars so 'bot' never truncates).
- */
+
 function formatUniqueBotName(rawSuggestion, players = {}) {
   const stem = String(rawSuggestion || '')
     .replace(/[^A-Za-z0-9]/g, '') // Strip symbols/spaces first
@@ -2637,7 +2644,7 @@ const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
 if (!cfg) return;
 const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
 const raw = await callBotLLM(cfg, system, user);
-const match = String(raw || '').match(/([A-Za-z]+)\s*[,:-\s]+\s*(\d+)/);
+const match = String(raw || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
 if (!match) return;
 const word = match[1].toUpperCase();
 const maxN = remainingCardsForTeam(bot.team);
