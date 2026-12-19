@@ -2743,6 +2743,23 @@ function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const teamUpper = bot.team.toUpperCase();
 
   if (bot.role === 'spymaster') {
+
+    const forbiddenWords = cells
+      .filter(c => !c.isPlayFlipped && c.text)
+      .map(c => c.text.trim().toUpperCase())
+      .join(', ');
+
+    const tacticalBrief = await buildTacticalBriefForBot(cells, bot.team);
+
+    return {
+      system: SPYMASTER_FULL_SYSTEM_PROMPT,
+      user: `You are ${bot.name} (${teamUpper} Spymaster).\n` +
+            `Current Board:\n${lines}\n\n` +
+            `${pastLog}${tacticalBrief}` +
+            `STRICTLY FORBIDDEN CLUES (do NOT output any of these words, any plural/tense/variant like LUCKY for LUCK, or any word sharing a root/substring with them): ${forbiddenWords}\n\n` +
+            `Give your single legal one-word clue and number for ${teamUpper}:`
+    };
+
     const enemyUpper = oppositeTeam(bot.team).toUpperCase();
     const lines = cells.map((c, i) => {
       const word = (c.text || '').toUpperCase();
