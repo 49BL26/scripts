@@ -3161,7 +3161,10 @@ async function processBotTurns(state) {
 
     const fClue = freshRoom.settings?.clue || {};
     const fChat = freshRoom.settings?.chat || {};
-    const fCells = freshRoom.board?.cellsData || freshRoom.board?.cells || [];
+    const rawCells = freshRoom.board?.cellsData || freshRoom.board?.cells || [];
+    const fCells = rawCells.map((cell, idx) =>
+      window.__pendingLocalReveals?.has(idx) ? { ...cell, isPlayFlipped: true } : cell
+    );
     const fClueNum = Number(fClue.number) || 0;
     const fGuessesLeft = typeof fChat.guessesRemaining === 'number'
       ? fChat.guessesRemaining
@@ -3327,7 +3330,7 @@ async function processBotTurns(state) {
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
     await window.LiveChat.castBotVote(botId, bot, pickedIdx);
-    scheduleBotFollowUp(150);
+    scheduleBotFollowUp(550);
 
   } catch (err) {
     console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
@@ -8958,6 +8961,9 @@ async function performAutoFlipNow(cellIndex) {
 
   const sourceCell = sourceCells[idx];
   if (sourceCell.isPlayFlipped) return;
+
+  if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
+  window.__pendingLocalReveals.add(idx);
 
   const color = sourceCell.colorClass || sourceCell.color;
   if (!['red', 'blue', 'white', 'black'].includes(color)) {
