@@ -2403,7 +2403,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     openai: `https://${['api', 'openai', 'com'].join('.')}/${['v1', 'chat', 'completions'].join('/')}`
   };
   const models = {
-    groq: 'openai/gpt-oss-20b',
+    groq: 'llama-3.3-70b-versatile',
     openrouter: 'openrouter/free',
     openai: 'gpt-4o-mini'
   };
@@ -2420,7 +2420,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
       { role: 'user', content: userPrompt }
     ]
   };
-  if (cfg.provider === 'groq') body.reasoning_effort = 'low';
+//  if (cfg.provider === 'groq') body.reasoning_effort = 'low';
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
 
   const res = await fetch(endpoint, {
@@ -2773,6 +2773,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     };
   }
 
+  // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
   const unrevealed = [];
   const revealed = [];
   cells.forEach(c => {
@@ -2793,6 +2794,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     isReconsideration = false
   } = progressInfo || {};
 
+  const clueWordUpper = String(clue.word || '').trim().toUpperCase();
   const clueNum = Number(clue.number) || 0;
   const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
 
@@ -2800,44 +2802,53 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} of ${u.number} un-guessed)`).join(', ')}\n`
     : 'Unresolved Previous Clues: None.\n';
 
+  const progressNote = clueNum > 0
+    ? `Current clue: "${clueWordUpper}, ${clueNum}" (${currentTurnGuesses} found so far, ${remainingForCurrent} remaining).\n`
+    : `Current clue: "${clueWordUpper}, 0" (unlimited guesses).\n`;
+
   const votesBlock = teammateVotesSummary
     ? `Current Teammate Votes on Board: ${teammateVotesSummary}\n`
+    : '';
+
+  const reconNote = isReconsideration
+    ? `RECONSIDERATION ROUND: Your team has not reached consensus to auto-flip a card yet. Review your teammates' current votes above—you may switch your vote to align with a strong teammate pick, keep your pick if confident, or output PASS.\n`
     : '';
 
   const chatInstruction = canSpeak
     ? `You may optionally add a second line starting with "CHAT: " (max 100 chars) to briefly explain your pick or coordinate with teammates.`
     : `Do NOT include any CHAT line.`;
 
+  const strictPickRules = [
+    `CRITICAL OUTPUT RULES:`,
+    `- Line 1 MUST be an exact word copied verbatim from Available Unrevealed Words (or PASS).`,
+    `- NEVER output the clue word "${clueWordUpper}" itself on Line 1—output the BOARD WORD you want to touch!`,
+    currentTurnGuesses === 0 && clueNum > 0
+      ? `- You have made 0 guesses on "${clueWordUpper}, ${clueNum}" so far. Do NOT output PASS on your first guess—even if the link feels vague, indirect, historical, or metaphorical, pick your #1 best-fitting word from Available Unrevealed Words!`
+      : `- If a connection is indirect or metaphorical, still pick the strongest match from Available Unrevealed Words unless you have already found all ${clueNum} words or every remaining word is a dangerous trap.`
+  ].join('\n');
+
   if (isBonusGuess) {
-  return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. List your top matching board words in strict confidence order (1 per line, numbered 1..${clueNum > 0 ? remainingForCurrent : 3}), or output PASS. ${chatInstruction}`,
-    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
-          priorCluesBlock +
-          progressNote +
-          votesBlock +
-          reconNote +
-          `Rank up to ${clueNum > 0 ? remainingForCurrent : 3} best matching words from Available Unrevealed Words in order, or output PASS:`
-  };
+    return {
+      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} words for "${clueWordUpper}". Output a word from Available Unrevealed Words ONLY if it clearly fits an Unresolved Previous Clue; otherwise output PASS. Never output "${clueWordUpper}" on Line 1. ${chatInstruction}`,
+      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+            priorCluesBlock +
+            progressNote +
+            votesBlock +
+            reconNote +
+            `Pick 1 word from Available Unrevealed Words for an Unresolved Previous Clue, or output PASS:`
+    };
   }
 
-  const progressNote = clueNum > 0
-    ? `Progress on current clue "${clue.word}, ${clueNum}": ${currentTurnGuesses} found so far, ${remainingForCurrent} remaining.\n`
-    : `Current clue "${clue.word}, 0" allows unlimited guesses.\n`;
-
-  const reconNote = isReconsideration
-    ? `RECONSIDERATION ROUND: Your team has not reached consensus to auto-flip a card yet. Review your teammates' current votes above—you may switch your vote to align with a strong teammate pick, keep your pick if confident, or output PASS.\n`
-    : '';
-
   return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. Line 1 MUST be ONLY your single top board word choice (or PASS). ${chatInstruction}`,
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Line 1 MUST be ONLY your single top board word copied verbatim from Available Unrevealed Words (or PASS). ${strictPickRules} ${chatInstruction}`,
     user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
           (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
           priorCluesBlock +
           progressNote +
           votesBlock +
           reconNote +
-          `Pick your 1 best matching word from Available Unrevealed Words right now, or output PASS:`
+          `Pick your 1 best matching board word from Available Unrevealed Words right now:`
   };
 }
 
