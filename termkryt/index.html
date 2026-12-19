@@ -2799,12 +2799,12 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
 
   const priorCluesBlock = unresolvedPriorClues.length
-    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} of ${u.number} un-guessed)`).join(', ')}\n`
+    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} un-guessed)`).join(', ')}\n`
     : 'Unresolved Previous Clues: None.\n';
 
   const progressNote = clueNum > 0
-    ? `Current clue: "${clueWordUpper}, ${clueNum}" (${currentTurnGuesses} found so far, ${remainingForCurrent} remaining).\n`
-    : `Current clue: "${clueWordUpper}, 0" (unlimited guesses).\n`;
+    ? `Clue word: "${clueWordUpper}" (interpret ONLY the word "${clueWordUpper}"—the number below is strictly a card count, NOT part of the clue's meaning).\nCards to find for this clue: ${clueNum} total (${currentTurnGuesses} found so far, ${remainingForCurrent} remaining).\n`
+    : `Clue word: "${clueWordUpper}" (unlimited guesses).\n`;
 
   const votesBlock = teammateVotesSummary
     ? `Current Teammate Votes on Board: ${teammateVotesSummary}\n`
@@ -2822,14 +2822,15 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     `CRITICAL OUTPUT RULES:`,
     `- Line 1 MUST be an exact word copied verbatim from Available Unrevealed Words (or PASS).`,
     `- NEVER output the clue word "${clueWordUpper}" itself on Line 1—output the BOARD WORD you want to touch!`,
+    `- Rank candidates by strongest, most direct semantic or functional connection to "${clueWordUpper}" FIRST before considering obscure idioms or secondary wordplay.`,
     currentTurnGuesses === 0 && clueNum > 0
-      ? `- You have made 0 guesses on "${clueWordUpper}, ${clueNum}" so far. Do NOT output PASS on your first guess—even if the link feels vague, indirect, historical, or metaphorical, pick your #1 best-fitting word from Available Unrevealed Words!`
-      : `- If a connection is indirect or metaphorical, still pick the strongest match from Available Unrevealed Words unless you have already found all ${clueNum} words or every remaining word is a dangerous trap.`
+      ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—even if the link feels indirect or metaphorical, pick your #1 best-fitting word from Available Unrevealed Words!`
+      : `- If a connection is indirect or metaphorical, still pick the strongest match from Available Unrevealed Words unless you have already found all ${clueNum} cards or every remaining word is a dangerous trap.`
   ].join('\n');
 
   if (isBonusGuess) {
     return {
-      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} words for "${clueWordUpper}". Output a word from Available Unrevealed Words ONLY if it clearly fits an Unresolved Previous Clue; otherwise output PASS. Never output "${clueWordUpper}" on Line 1. ${chatInstruction}`,
+      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}". Output a word from Available Unrevealed Words ONLY if it clearly fits an Unresolved Previous Clue; otherwise output PASS. Never output "${clueWordUpper}" on Line 1. ${chatInstruction}`,
       user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
             (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
             priorCluesBlock +
@@ -2851,6 +2852,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
           `Pick your 1 best matching board word from Available Unrevealed Words right now:`
   };
 }
+
 
 function checkTeamConsensus(players, chat, team) {
   const teamPlayers = Object.entries(players || {}).filter(
