@@ -2280,8 +2280,20 @@ const { error } = await sb.from('rooms').insert({
 // AI BOT PLAYER ENGINE (Self-Naming, Anti-Cheat, Host-Safe)
 // ============================================================
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
+const BOT_STEP_DELAY_MS = 1800;
 
-let activeBotTurnKey = null;
+let botEngineBusy = false;
+let botCooldownUntil = 0;
+const botRoundConsensusRounds = new Map();
+
+const sleepBot = ms => new Promise(r => setTimeout(r, ms));
+
+const BOT_KEY_URLS = {
+  gemini: `https://${['aistudio', 'google', 'com'].join('.')}/app/apikey`,
+  groq: `https://${['console', 'groq', 'com'].join('.')}/keys`,
+  openai: `https://${['platform', 'openai', 'com'].join('.')}/api-keys`,
+  openrouter: `https://${['openrouter', 'ai'].join('.')}/keys`
+};
 
 function getSavedBotKeys() {
   try {
@@ -2299,10 +2311,6 @@ function saveBotApiKey(provider, apiKey) {
   } catch (e) { /* ignore private browsing quota errors */ }
 }
 
-/**
- * Always asks which AI service to use for this bot.
- * Reuses the saved key for that provider if present; otherwise prompts with the Get Key link.
- */
 async function promptBotServiceAndKey(forcedProvider = null) {
   const provider = forcedProvider || await askChoice(
     'AI Bot Provider',
@@ -2317,15 +2325,10 @@ async function promptBotServiceAndKey(forcedProvider = null) {
     ]
   );
   if (!provider) return null;
-
-  if (provider === 'manual') {
-    return { provider: 'manual', apiKey: '' };
-  }
+  if (provider === 'manual') return { provider: 'manual', apiKey: '' };
 
   const savedKeys = getSavedBotKeys();
-  if (savedKeys[provider]) {
-    return { provider, apiKey: savedKeys[provider] };
-  }
+  if (savedKeys[provider]) return { provider, apiKey: savedKeys[provider] };
 
   const keyUrl = BOT_KEY_URLS[provider];
   const keyRaw = await showModal({
@@ -2350,39 +2353,16 @@ async function promptBotServiceAndKey(forcedProvider = null) {
   return { provider, apiKey };
 }
 
-function getSavedBotKeys() {
-  try {
-    return JSON.parse(sessionStorage.getItem(BOT_KEYS_STORAGE) || '{}');
-  } catch (e) {
-    return {};
-  }
-}
-
-function saveBotApiKey(provider, apiKey) {
-  try {
-    const all = getSavedBotKeys();
-    all[provider] = apiKey;
-    sessionStorage.setItem(BOT_KEYS_STORAGE, JSON.stringify(all));
-  } catch (e) { /* ignore private browsing quota errors */ }
-}
-
-const BOT_KEY_URLS = {
-  gemini: `https://${['aistudio', 'google', 'com'].join('.')}/app/apikey`,
-  groq: `https://${['console', 'groq', 'com'].join('.')}/keys`,
-  openai: `https://${['platform', 'openai', 'com'].join('.')}/api-keys`,
-  openrouter: `https://${['openrouter', 'ai'].join('.')}/keys`
-};
-
-async function callBotLLM(cfg, systemPrompt, userPrompt) {
+async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned') {
   if (!cfg || cfg.provider === 'manual') {
     const combined = `${systemPrompt}\n\n${userPrompt}`;
     await uiShowText(
-      'Copy this prompt to your AI, then paste its response below:',
+      `Copy this prompt for ${botLabel}, then paste its response below:`,
       combined,
-      'Manual AI Turn'
+      `Manual AI Turn (${botLabel})`
     );
     return await uiPrompt('Paste the AI’s response:', '', {
-      title: 'Enter AI Response',
+      title: `Enter ${botLabel} Response`,
       okLabel: 'Submit'
     });
   }
@@ -2400,9 +2380,14 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
         generationConfig: { temperature: 0.7 }
       })
     });
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Gemini HTTP ${res.status}: ${errText}`);
+    }
     const data = await res.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    console.log(`[AI Bot ${botLabel} | ${cfg.provider}] reply:`, reply);
+    return reply;
   }
 
   const endpoints = {
@@ -2428,9 +2413,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
       { role: 'user', content: userPrompt }
     ]
   };
-  if (cfg.provider === 'groq') {
-    body.reasoning_effort = 'low';
-  }
+  if (cfg.provider === 'groq') body.reasoning_effort = 'low';
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -2442,11 +2425,12 @@ async function callBotLLM(cfg, systemPrompt, userPrompt) {
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (res.status === 429) botCooldownUntil = Date.now() + 12000;
     throw new Error(`API HTTP ${res.status} (${endpoint}): ${errText}`);
   }
   const data = await res.json();
   const reply = data?.choices?.[0]?.message?.content || '';
-  console.log(`[AI Bot ${cfg.provider}] reply:`, reply);
+  console.log(`[AI Bot ${botLabel} | ${cfg.provider}] reply:`, reply);
   return reply;
 }
 
@@ -2454,7 +2438,7 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
   const stem = String(rawSuggestion || '')
     .replace(/[^A-Za-z0-9]/g, '')
     .replace(/bot$/i, '')
-    .slice(0, 7); // 7 chars + 'bot' = 10 chars max, no hyphen
+    .slice(0, 7);
 
   const base = stem.length >= 2
     ? stem.charAt(0).toUpperCase() + stem.slice(1).toLowerCase()
@@ -2476,6 +2460,230 @@ function formatUniqueBotName(rawSuggestion, players = {}) {
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
   return `Bot${Math.floor(Math.random() * 90 + 10)}bot`;
+}
+
+async function sendBotChatMessage(botId, bot, rawText, settings) {
+  if (!liveRoomId || !rawText) return;
+  const chat = settings?.chat || {};
+  if (chat.allowChat === false) return;
+  if (chat.mutedPlayers?.[botId]) return;
+  if (bot?.team && chat.mutedTeams?.[bot.team]) return;
+
+  const clean = String(rawText).trim().replace(/\s+/g, ' ').slice(0, 140);
+  if (!clean) return;
+
+  const msg = {
+    id: `${botId}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    playerId: botId,
+    name: bot.name || 'Bot',
+    team: bot.team || null,
+    icon: bot.charIcon || '🤖',
+    text: clean,
+    ts: Date.now()
+  };
+
+  if (liveChannel) {
+    await liveChannel.send({
+      type: 'broadcast',
+      event: 'chat-message',
+      payload: { sender: livePlayerId, message: msg }
+    });
+  }
+
+  const { data: latest } = await sb.from('rooms').select('settings').eq('id', liveRoomId).single();
+  const curChat = latest?.settings?.chat || {};
+  const existingMsgs = Array.isArray(curChat.messages) ? curChat.messages : [];
+  const nextMsgs = [...existingMsgs, msg].slice(-40);
+  const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+    chat: { ...curChat, messages: nextMsgs }
+  });
+  await publishLivePatch({ settings: nextSettings });
+}
+
+function getTeamClueHistory(settings, team, activeClue) {
+  const rounds = settings?.gameReview?.rounds || [];
+  const unresolvedPriorClues = [];
+  const allTeamClues = [];
+  let currentTurnGuesses = 0;
+
+  rounds.forEach((round, rIdx) => {
+    const turns = round.turns || [];
+    turns.forEach((turn, tIdx) => {
+      if (!turn || turn.team !== team || !turn.clue) return;
+      const isLatestTurn =
+        rIdx === rounds.length - 1 &&
+        tIdx === turns.length - 1 &&
+        activeClue?.word &&
+        turn.clue.toUpperCase() === String(activeClue.word).toUpperCase();
+
+      const validGuesses = (turn.guesses || []).filter(g => g && !g.pass && g.word);
+      const correctWords = validGuesses.filter(g => g.revealedType === team).map(g => g.word);
+      const missedWords = validGuesses.filter(g => g.revealedType !== team).map(g => `${g.word} (${g.revealedType})`);
+
+      allTeamClues.push({
+        clue: turn.clue,
+        number: turn.number,
+        correctWords,
+        missedWords
+      });
+
+      if (isLatestTurn) {
+        currentTurnGuesses = validGuesses.length;
+        return;
+      }
+
+      const target = Number(turn.number);
+      if (!Number.isInteger(target) || target <= 0) return;
+      const missing = target - correctWords.length;
+      if (missing > 0) {
+        unresolvedPriorClues.push({
+          clue: turn.clue,
+          number: target,
+          missing
+        });
+      }
+    });
+  });
+
+  return { currentTurnGuesses, unresolvedPriorClues, allTeamClues };
+}
+
+const SPYMASTER_FULL_SYSTEM_PROMPT = [
+  `You are an elite Codenames Spymaster. Output ONLY your final English clue word and number on the first line formatted strictly as: CLUE, NUMBER (e.g., OCEAN, 2). You may optionally add a second line starting with "CHAT:" (max 110 chars, zero spoilers about unrevealed card colors) if allowed to speak.`,
+  `MASTER STRATEGY & LEGALITY RULES:`,
+  `1. BUCKET SEPARATION & ZERO SPOILERS: Sort the 25 unrevealed cards into four mental buckets: YOUR TEAM (M cards), ENEMY TEAM (E cards), ASSASSIN (1 card), and BYSTANDER (up to 7 cards). Ignore [REVEALED] cards. Never reveal card identities or hints in chat.`,
+  `2. TEMPO, PARITY & RISK MODES: Count unrevealed YOUR TEAM cards (M), ENEMY cards (E), and leftover unguessed words from your earlier clues (L). Estimate turns remaining = ceil(cards / 2.5). Lock in your Risk Mode:`,
+  `   - CONSERVATIVE (Ahead or tied on turns): Prioritize zero-trap precision, safe 2- or 3-word links; hold clusters ruined by 1 blocker until Enemy clears it.`,
+  `   - AGGRESSIVE / TEMPO (Behind by 1+ full turn, or E <= 3): Push 3+ word clusters and tolerate moderate Bystander risk.`,
+  `   - DESPERATION / PLAY TO YOUR OUTS (E = 1, or E = 2 with an obvious finish): Link ALL remaining M words in one hail-mary clue (use 0 if L >= 2 so guessers have unlimited guesses). Still auto-reject direct Assassin triggers.`,
+  `3. SPECIAL ZERO-CLUE & CLEANUP MECHANICS: In Conservative mode with leftover guesses (L >= 1), or when the Assassin dangerously threatens an active theme, consider a "0" clue (e.g., POISON, 0) to forbid the trap while freeing your guessers' bonus guess for earlier clues.`,
+  `4. BLOCKER & META-GAME PACING (Skip in Desperation): Identify Enemy's top 3-5 likely themes and save your natural blocker words for last.`,
+  `5. TOP-DOWN MULTI-RELATION SEARCH: Search top-down from your Risk Mode target down to at least 2 (or 3 when M >= 4). Mix broad property descriptors (SHARP, LIVING, WESTERN) with IS-A hypernyms, HAS-A parts/materials, USED-FOR tools/purposes, LOCATED-AT settings, CAUSES effects, idioms, verb senses, and proper nouns/pop-culture gravity wells.`,
+  `6. ORPHAN RESCUE & ANCHOR CONSERVATION: Check your Tactical Intel for isolated Orphans. Hold an adaptable anchor word in reserve to pair with an orphan later, or use a dual-meaning bridge clue to clear an orphan alongside a cluster.`,
+  `7. LATE-GAME ELIMINATION & PRAGMATIC EXCLUSION: Under 12 unrevealed cards (or M <= 4), use broad umbrella clues made safe by elimination. Choose clue boundaries that exclude nearby traps (e.g., CAR instead of VEHICLE to exclude PLANE).`,
+  `8. COLLOCATION, RANK-ORDER BUFFER & STRICT LEGALITY: Must be 1 single English word—no hyphenated phrases, homophones, substrings, superstrings, or shared roots of any unrevealed board word. Test [CLUE+WORD] and [WORD+CLUE] compounds across all unrevealed cards. Rank all unrevealed cards by association: let K = YOUR TEAM words ranking strictly above the highest non-team trap. In Conservative mode set N <= K - 1; in Aggressive/Desperation mode set N = K. Auto-reject if ASSASSIN ranks in the top 5.`
+].join('\n');
+
+async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
+  const board = state.board;
+  const cells = board?.cellsData || board?.cells || [];
+  const teamUpper = bot.team.toUpperCase();
+  const chat = state.settings?.chat || {};
+  const canSpeak = chat.allowChat !== false && !chat.mutedPlayers?.[bot.id] && !chat.mutedTeams?.[bot.team];
+
+  if (bot.role === 'spymaster') {
+    const enemyUpper = oppositeTeam(bot.team).toUpperCase();
+    const lines = cells.map((c, i) => {
+      const word = (c.text || '').toUpperCase();
+      if (c.isPlayFlipped) return `${i + 1}. ${word} — [REVEALED]`;
+      const col = c.colorClass || c.color || 'white';
+      const tag = col === bot.team ? teamUpper
+        : col === 'black' ? 'ASSASSIN'
+        : col === 'white' ? 'BYSTANDER'
+        : enemyUpper;
+      return `${i + 1}. ${word} — [${tag}]`;
+    }).join('\n');
+
+    const { unresolvedPriorClues, allTeamClues } = getTeamClueHistory(state.settings, bot.team, clue);
+    const totalLeftover = unresolvedPriorClues.reduce((sum, u) => sum + u.missing, 0);
+
+    const pastLog = allTeamClues.length
+      ? `Previous ${teamUpper} Clues This Match:\n` + allTeamClues.map(c =>
+          `- "${c.clue}, ${c.number}" -> Found: [${c.correctWords.join(', ') || 'none'}]${c.missedWords.length ? ` | Missed: [${c.missedWords.join(', ')}]` : ''}`
+        ).join('\n') + `\nLeftover unguessed words from prior clues (L): ${totalLeftover}\n\n`
+      : `Previous ${teamUpper} Clues This Match: None (Turn 1, L = 0).\n\n`;
+
+    const tacticalBrief = await buildTacticalBriefForBot(cells, bot.team);
+
+    return {
+      system: SPYMASTER_FULL_SYSTEM_PROMPT,
+      user: `You are ${bot.name} (${teamUpper} Spymaster).\nCurrent Board:\n${lines}\n\n${pastLog}${tacticalBrief}Give your single one-word clue and number for ${teamUpper}:`
+    };
+  }
+
+  const unrevealed = [];
+  const revealed = [];
+  cells.forEach(c => {
+    const word = (c.text || '').toUpperCase();
+    if (!word) return;
+    if (c.isPlayFlipped) {
+      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
+    } else {
+      unrevealed.push(word);
+    }
+  });
+
+  const {
+    currentTurnGuesses = 0,
+    unresolvedPriorClues = [],
+    isBonusGuess = false,
+    teammateVotesSummary = '',
+    isReconsideration = false
+  } = progressInfo || {};
+
+  const clueNum = Number(clue.number) || 0;
+  const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
+
+  const priorCluesBlock = unresolvedPriorClues.length
+    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} of ${u.number} un-guessed)`).join(', ')}\n`
+    : 'Unresolved Previous Clues: None.\n';
+
+  const votesBlock = teammateVotesSummary
+    ? `Current Teammate Votes on Board: ${teammateVotesSummary}\n`
+    : '';
+
+  const chatInstruction = canSpeak
+    ? `You may optionally add a second line starting with "CHAT: " (max 100 chars) to briefly explain your pick or coordinate with teammates.`
+    : `Do NOT include any CHAT line.`;
+
+  if (isBonusGuess) {
+    return {
+      system: `You are ${bot.name}, a ${teamUpper} Field Operative on your optional +1 bonus guess. You have ALREADY found all ${clueNum} words for the current clue "${clue.word}". You MUST output PASS unless an unrevealed word clearly belongs to one of your Unresolved Previous Clues. Line 1 MUST be ONLY a single word (the board word or PASS). ${chatInstruction}`,
+      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+            priorCluesBlock +
+            votesBlock +
+            `Your team already completed "${clue.word}" (${currentTurnGuesses}/${clueNum} found). Pick 1 word ONLY for an Unresolved Previous Clue above, or output PASS:`
+    };
+  }
+
+  const progressNote = clueNum > 0
+    ? `Progress on current clue "${clue.word}, ${clueNum}": ${currentTurnGuesses} found so far, ${remainingForCurrent} remaining.\n`
+    : `Current clue "${clue.word}, 0" allows unlimited guesses.\n`;
+
+  const reconNote = isReconsideration
+    ? `RECONSIDERATION ROUND: Your team has not reached consensus to auto-flip a card yet. Review your teammates' current votes above—you may switch your vote to align with a strong teammate pick, keep your pick if confident, or output PASS.\n`
+    : '';
+
+  return {
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). You may output PASS at any time if no unrevealed word safely fits the clue or if you risk hitting the Assassin or an enemy word. Line 1 MUST be ONLY your single top board word choice (or PASS). ${chatInstruction}`,
+    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+          (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+          priorCluesBlock +
+          progressNote +
+          votesBlock +
+          reconNote +
+          `Pick your 1 best matching word from Available Unrevealed Words right now, or output PASS:`
+  };
+}
+
+function checkTeamConsensus(players, chat, team) {
+  const teamPlayers = Object.entries(players || {}).filter(
+    ([, p]) => p && p.team === team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
+  );
+  const pct = Number(chat.autoFlipPercent) || 100;
+  const need = Math.max(1, Math.ceil(Math.max(1, teamPlayers.length) * (pct / 100)));
+
+  let winningCellIdx = null;
+  let maxVotes = 0;
+  for (const [cellKey, voters] of Object.entries(chat.reactions || {})) {
+    const count = Object.keys(voters || {}).length;
+    if (count > maxVotes) {
+      maxVotes = count;
+      if (count >= need) winningCellIdx = Number(cellKey);
+    }
+  }
+  return { need, winningCellIdx, teamPlayers };
 }
 
 /**
@@ -2591,213 +2799,6 @@ function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   };
 }
 
-async function processBotTurns(state) {
-  if (!liveRoomId || !state?.players || !state?.board) return;
-  if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
-
-  const players = state.players;
-  const clue = state.settings?.clue || window.liveClueState || {};
-  const chat = state.settings?.chat || {};
-  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
-  const cells = state.board.cellsData || state.board.cells || [];
-  const flippedCount = cells.filter(c => c.isPlayFlipped).length;
-  const roundCount = (state.settings?.gameReview?.rounds || []).length;
-
-  // Determine whose turn it is to give a clue if turnTeam hasn't been set yet
-  const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
-
-  for (const [botId, bot] of Object.entries(players)) {
-    if (!bot?.isBot) continue;
-
-    // Survives hranostajem-host: original creator runs the bot; new host takes over only if creator left
-    const ownerOnline = !!players[bot.ownerId];
-    const iControlBot = bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
-    if (!iControlBot) continue;
-
-    // Case 1: Bot is Spymaster and it is their turn to give a clue
-    if (bot.role === 'spymaster' && !hasActiveClue && expectedTurnTeam === bot.team) {
-      const turnKey = `spy:${botId}:${expectedTurnTeam}:r${roundCount}:f${flippedCount}`;
-      if (activeBotTurnKey === turnKey) return;
-      activeBotTurnKey = turnKey;
-
-      try {
-        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-        if (!cfg) return;
-        const { system, user } = buildBotTurnPrompt(bot, state, clue, false);
-        const raw = await callBotLLM(cfg, system, user);
-        const match = String(raw || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
-        if (!match) {
-          console.warn('Bot spymaster returned unparseable clue:', raw);
-          activeBotTurnKey = null;
-          return;
-        }
-
-        const word = match[1].toUpperCase();
-        const maxN = remainingCardsForTeam(bot.team);
-        const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
-
-        const nextState = {
-          word,
-          number: num,
-          byTeam: bot.team,
-          turnTeam: oppositeTeam(bot.team)
-        };
-        window.liveClueState = nextState;
-        await publishLiveClueState(nextState);
-        if (typeof window.LiveChat?.clearAllReactions === 'function') {
-          await window.LiveChat.clearAllReactions();
-        }
-        if (typeof window.LiveChat?.startGuessRound === 'function') {
-          await window.LiveChat.startGuessRound(num);
-        }
-      } catch (err) {
-        console.error('Bot spymaster turn failed:', err);
-        activeBotTurnKey = null;
-      }
-      return;
-    }
-
-    // Case 2: Bot is Guesser and their team has an active clue
-    if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
-      const existingVoteIdx = chat.playerReactionCell?.[botId];
-      const alreadyPassed = !!(chat.passedPlayers && chat.passedPlayers[botId]);
-      if (alreadyPassed) continue;
-
-      // If bot already voted BEFORE auto-flip was toggled ON, trigger auto-flip now if threshold is met
-      if (existingVoteIdx != null) {
-        if (chat.autoFlipEnabled) {
-          const teamPlayerCount = Object.values(players).filter(
-            p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
-          ).length;
-          const pct = Number(chat.autoFlipPercent) || 100;
-          const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
-          const voteCount = Object.keys(chat.reactions?.[String(existingVoteIdx)] || {}).length;
-          if (voteCount >= need) {
-            if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-              await window.LiveChat.triggerAutoFlip(Number(existingVoteIdx));
-            } else if (liveChannel) {
-              await liveChannel.send({
-                type: 'broadcast',
-                event: 'auto-flip-request',
-                payload: {
-                  sender: livePlayerId,
-                  cellIndex: Number(existingVoteIdx),
-                  reactions: chat.reactions,
-                  playerReactionCell: chat.playerReactionCell
-                }
-              });
-            }
-          }
-        }
-        continue;
-      }
-
-      const clueNum = Number(clue.number) || 0;
-      const { currentTurnGuesses, unresolvedPriorClues } = getTeamClueProgress(
-        state.settings,
-        bot.team,
-        clue
-      );
-      const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
-
-      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:f${flippedCount}:g${currentTurnGuesses}`;
-      if (activeBotTurnKey === turnKey) continue;
-      activeBotTurnKey = turnKey;
-
-      const castBotPass = async () => {
-        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-        const curChat = latest?.settings?.chat || {};
-        const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
-        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-          chat: { ...curChat, passedPlayers }
-        });
-        await publishLivePatch({ settings: nextSettings });
-
-        const teamIds = Object.keys(latest?.players || {}).filter(id => {
-          const p = latest.players[id];
-          return p && p.team === bot.team && p.role === 'player';
-        });
-        if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
-          if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
-          if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
-        }
-      };
-
-      // Default pass on the +1 extra guess if no previous clues have un-guessed words
-      if (isBonusGuess && unresolvedPriorClues.length === 0) {
-        try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
-        return;
-      }
-
-      try {
-        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-        if (!cfg) return;
-        const { system, user } = buildBotTurnPrompt(bot, state, clue, {
-          currentTurnGuesses,
-          unresolvedPriorClues,
-          isBonusGuess
-        });
-        const raw = await callBotLLM(cfg, system, user);
-const lines = String(raw || '')
-.split('\n')
-.map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase());
-let pickedIdx = -1;
-for (const guessWord of lines) {
-if (!guessWord || guessWord === 'PASS') continue;
-pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
-if (pickedIdx >= 0) break;
-}
-if (pickedIdx < 0) {
-await castBotPass();
-return;
-}
-const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-const curChat = latest?.settings?.chat || {};
-const reactions = { ...(curChat.reactions || {}) };
-const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-const key = String(pickedIdx);
-reactions[key] = {
-...(reactions[key] || {}),
-[botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
-};
-playerReactionCell[botId] = pickedIdx;
-const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-chat: { ...curChat, reactions, playerReactionCell }
-});
-await publishLivePatch({ settings: nextSettings });
-if (curChat.autoFlipEnabled) {
-const teamPlayerCount = Object.values(latest?.players || {}).filter(
-p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
-).length;
-const pct = Number(curChat.autoFlipPercent) || 100;
-const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
-const voteCount = Object.keys(reactions[key]).length;
-if (voteCount >= need) {
-if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-await window.LiveChat.triggerAutoFlip(pickedIdx);
-} else if (liveChannel) {
-await liveChannel.send({
-type: 'broadcast',
-event: 'auto-flip-request',
-payload: {
-sender: livePlayerId,
-cellIndex: pickedIdx,
-reactions,
-playerReactionCell
-}
-});
-}
-}
-}
-} catch (err) {
-console.error('Bot guesser turn failed:', err);
-activeBotTurnKey = null;
-}
-return;
-}
-}
-}
-
 async function addBotPlayer() {
   if (!liveRoomId || !liveIsHost) return;
 
@@ -2820,8 +2821,9 @@ async function addBotPlayer() {
   try {
     const reply = await callBotLLM(
       cfg,
-      'You are naming an AI player for a word-association board game. Output ONLY a single creative English word or codename (3 to 6 letters, alphanumeric only, no spaces or punctuation).',
-      `Board words for inspiration: ${boardWords.join(', ')}.\nExisting players (do not copy): ${existingNames.join(', ') || 'none'}.\nPick one cool 3-6 letter codename:`
+      'You are naming an AI player for a word-association board game. Output ONLY a single creative English word or codename (3 to 7 letters, ASCII alphanumeric only, no spaces or punctuation).',
+      `Board words for inspiration: ${boardWords.join(', ')}.\nExisting players (do not copy): ${existingNames.join(', ') || 'none'}.\nPick one cool 3-7 letter codename:`,
+      'New Bot Naming'
     );
     suggestedStem = (reply || '').trim().split(/\s+/)[0];
   } catch (err) {
@@ -2829,9 +2831,10 @@ async function addBotPlayer() {
   }
 
   const botName = formatUniqueBotName(suggestedStem, players);
+  console.log(`[AI Bot Assigned] ${botName} (${cfg.provider})`);
+
   const botId = `bot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-  // Use the exact same auto-assignment logic as normal players
   const host = players[room.host_id] || {};
   const hostTeam = host.team === 'blue' ? 'blue' : 'red';
   const firstGuestTeam = oppositeTeam(hostTeam);
@@ -2861,7 +2864,8 @@ async function addBotPlayer() {
       charIcon: '🤖',
       isHost: false,
       isBot: true,
-      ownerId: livePlayerId
+      ownerId: livePlayerId,
+      provider: cfg.provider
     },
     {
       team: assignedTeam,
