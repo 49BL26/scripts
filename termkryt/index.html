@@ -3163,13 +3163,17 @@ async function processBotTurns(state) {
       });
       await publishLivePatch({ settings: nextSettings });
 
-    const postVoteChat = nextSettings.chat || curChat;
-    const postConsensus = checkTeamConsensus(latest?.players || players, postVoteChat, activeTeam);
-    if (postVoteChat.autoFlipEnabled && postConsensus.winningCellIdx != null) {
+    const liveChatState = window.LiveChat?.getState?.() || {};
+    const autoFlipOn = !!(nextSettings.chat?.autoFlipEnabled ?? liveChatState.autoFlipEnabled);
+    const effectiveChat = {
+      ...(nextSettings.chat || curChat),
+      autoFlipEnabled: autoFlipOn,
+      autoFlipPercent: nextSettings.chat?.autoFlipPercent ?? liveChatState.autoFlipPercent ?? 100
+    };
+    const postConsensus = checkTeamConsensus(latest?.players || players, effectiveChat, activeTeam);
+
+    if (autoFlipOn && postConsensus.winningCellIdx != null) {
       if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-        if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
-          window.LiveChat.applyFromRoomSettings(nextSettings);
-        }
         await window.LiveChat.triggerAutoFlip(postConsensus.winningCellIdx);
       } else if (liveChannel) {
         await liveChannel.send({
