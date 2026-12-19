@@ -2749,7 +2749,6 @@ return;
           chat: { ...curChat, reactions, playerReactionCell }
         });
         await publishLivePatch({ settings: nextSettings });
-
         // If auto-flip is enabled and this bot's vote reaches threshold, flip it
         if (curChat.autoFlipEnabled) {
           const teamPlayerCount = Object.values(latest?.players || {}).filter(
@@ -2758,10 +2757,21 @@ return;
           const pct = Number(curChat.autoFlipPercent) || 100;
           const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
           const voteCount = Object.keys(reactions[key]).length;
-          if (voteCount >= need && liveIsHost) {
-            // Sync LiveChat local state and run performAutoFlip
-            if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
-              window.LiveChat.applyFromRoomSettings(nextSettings);
+
+          if (voteCount >= need) {
+            if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+              await window.LiveChat.triggerAutoFlip(pickedIdx);
+            } else if (liveChannel) {
+              await liveChannel.send({
+                type: 'broadcast',
+                event: 'auto-flip-request',
+                payload: {
+                  sender: livePlayerId,
+                  cellIndex: pickedIdx,
+                  reactions,
+                  playerReactionCell
+                }
+              });
             }
           }
         }
@@ -8782,6 +8792,7 @@ async function onCardRevealed(cellIndex, color, opts) {
     },
 
     getState() { return state; },
+    triggerAutoFlip(cellIndex) { return performAutoFlip(cellIndex); },
 
     reset() {
       state = emptyState();
