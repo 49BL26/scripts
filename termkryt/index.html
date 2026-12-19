@@ -3065,6 +3065,12 @@ async function processBotTurns(state) {
   // ============================================================
   // 2. BOT GUESSER TURN
   // ============================================================
+  const activeTeam = clue.byTeam;
+  const teamBots = Object.entries(players).filter(
+    ([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam
+  );
+  if (!teamBots.length) return;
+
   const { currentTurnGuesses, unresolvedPriorClues } = getTeamClueHistory(
     state.settings,
     activeTeam,
