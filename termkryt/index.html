@@ -3296,36 +3296,9 @@ async function processBotTurns(state) {
 
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
-    const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-    const curChat = latest?.settings?.chat || {};
-    const curClue = latest?.settings?.clue || {};
+    await window.LiveChat.castBotVote(botId, bot, pickedIdx);
+    scheduleBotFollowUp(150);
 
-    // Final guard right before writing the vote: make sure turn didn't end mid-LLM-call
-    if (!curClue.word || curClue.byTeam !== activeTeam || curChat.turnLocked) {
-      return;
-    }
-
-    const reactions = { ...(curChat.reactions || {}) };
-    const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-
-    const prevIdx = playerReactionCell[botId];
-    if (prevIdx != null && reactions[String(prevIdx)]) {
-      delete reactions[String(prevIdx)][botId];
-      if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
-    }
-
-    const botEmoji = bot.charIcon || (typeof assignCharIcon === 'function' ? assignCharIcon(bot.name) : '🤖');
-    const key = String(pickedIdx);
-    reactions[key] = {
-      ...(reactions[key] || {}),
-      [botId]: { emoji: botEmoji, name: bot.name }
-    };
-    playerReactionCell[botId] = pickedIdx;
-
-    const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-      chat: { ...curChat, reactions, playerReactionCell }
-    });
-    await publishLivePatch({ settings: nextSettings });
   } catch (err) {
     console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
   } finally {
@@ -9083,6 +9056,60 @@ async function performAutoFlipNow(cellIndex) {
     }
   }
 
+  async function castBotVote(botId, bot, cellIndex) {
+    const clue = window.liveClueState;
+    if (!window.liveRoomId || !clue || !clue.word || !clue.byTeam) return;
+    if (state.turnLocked) return;
+
+    const idx = Number(cellIndex);
+    if (!Number.isFinite(idx)) return;
+
+    const key = String(idx);
+    const prevKey = state.playerReactionCell[botId] != null
+      ? String(state.playerReactionCell[botId])
+      : null;
+
+    if (prevKey != null && state.reactions[prevKey]) {
+      delete state.reactions[prevKey][botId];
+      if (Object.keys(state.reactions[prevKey]).length === 0) {
+        delete state.reactions[prevKey];
+      }
+    }
+
+    if (state.passedPlayers[botId]) {
+      delete state.passedPlayers[botId];
+    }
+
+    if (!state.reactions[key]) state.reactions[key] = {};
+    state.reactions[key][botId] = {
+      emoji: bot?.charIcon || '🤖',
+      name: bot?.name || 'Bot'
+    };
+    state.playerReactionCell[botId] = idx;
+
+    renderReactions();
+    await broadcast('chat-reaction', {
+      reactions: state.reactions,
+      playerReactionCell: state.playerReactionCell
+    });
+    await persist();
+    if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
+
+    // Exact same auto-flip check & trigger as human toggleReaction
+    if (state.autoFlipEnabled) {
+      const need = votesNeeded();
+      if (voteCountOnCell(idx) >= need) {
+        await broadcast('auto-flip-request', {
+          cellIndex: idx,
+          reactions: state.reactions,
+          playerReactionCell: state.playerReactionCell
+        });
+        if (window.liveIsHost) {
+          await performAutoFlip(idx);
+        }
+      }
+    }
+  }
 
   function setAutoFlipEnabled(on) {
     state.autoFlipEnabled = !!on;
@@ -9447,6 +9474,7 @@ async function onCardRevealed(cellIndex, color, opts) {
     onCardRevealed,
     clearAllReactions,
     toggleReaction,
+    castBotVote,
     canVoteNow,
     setAutoFlipEnabled,
     setAutoFlipPercent,
