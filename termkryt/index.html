@@ -2444,32 +2444,30 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   return reply;
 }
 
-function formatUniqueBotName(rawSuggestion, players = {}) {
-  const stem = String(rawSuggestion || '')
-    .replace(/[^A-Za-z0-9]/g, '')
-    .replace(/bot$/i, '')
-    .slice(0, 7);
+const BOT_PROVIDER_NAMES = {
+  groq: 'Grobot',
+  gemini: 'Gembot',
+  openai: 'Dotbot',
+  openrouter: 'Rootbot',
+  manual: 'Manbot'
+};
 
-  const base = stem.length >= 2
-    ? stem.charAt(0).toUpperCase() + stem.slice(1).toLowerCase()
-    : 'Agent';
-
+function formatUniqueBotName(provider, players = {}) {
+  const base = BOT_PROVIDER_NAMES[provider] || 'Agentbot';
   const taken = new Set(
     Object.values(players)
       .map(p => String(p?.name || '').toLowerCase())
       .filter(Boolean)
   );
 
-  let candidate = `${base}bot`;
-  if (!taken.has(candidate.toLowerCase())) return candidate;
+  if (!taken.has(base.toLowerCase())) return base;
 
   for (let n = 2; n < 100; n++) {
     const numStr = String(n);
-    const trimmed = base.slice(0, 7 - numStr.length);
-    candidate = `${trimmed}${numStr}bot`;
+    const candidate = `${base.slice(0, 10 - numStr.length)}${numStr}`;
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
-  return `Bot${Math.floor(Math.random() * 90 + 10)}bot`;
+  return `${base.slice(0, 8)}${Math.floor(Math.random() * 90 + 10)}`;
 }
 
 async function sendBotChatMessage(botId, bot, rawText, settings) {
@@ -3174,27 +3172,30 @@ if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
       });
       await publishLivePatch({ settings: nextSettings });
 
- const postVoteChat = nextSettings.chat || curChat;
- const postConsensus = checkTeamConsensus(latest?.players || players, postVoteChat, activeTeam);
- if (postVoteChat.autoFlipEnabled && postConsensus.winningCellIdx != null) {
-   if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
-     await window.LiveChat.triggerAutoFlip(postConsensus.winningCellIdx);
-   } else if (liveChannel) {
-     await liveChannel.send({
-       type: 'broadcast',
-       event: 'auto-flip-request',
-       payload: {
-         sender: livePlayerId,
-         cellIndex: postConsensus.winningCellIdx,
-         reactions,
-         playerReactionCell
-       }
-     });
-   }
-   scheduleBotFollowUp(150);
- } else {
-   scheduleBotFollowUp(250);
- }
+    const postVoteChat = nextSettings.chat || curChat;
+    const postConsensus = checkTeamConsensus(latest?.players || players, postVoteChat, activeTeam);
+    if (postVoteChat.autoFlipEnabled && postConsensus.winningCellIdx != null) {
+      if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+        if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
+          window.LiveChat.applyFromRoomSettings(nextSettings);
+        }
+        await window.LiveChat.triggerAutoFlip(postConsensus.winningCellIdx);
+      } else if (liveChannel) {
+        await liveChannel.send({
+          type: 'broadcast',
+          event: 'auto-flip-request',
+          payload: {
+            sender: livePlayerId,
+            cellIndex: postConsensus.winningCellIdx,
+            reactions,
+            playerReactionCell
+          }
+        });
+      }
+      scheduleBotFollowUp(100);
+    } else {
+      scheduleBotFollowUp(150);
+    }
 	
       const teamIds = Object.keys(latest?.players || {}).filter(id => {
         const p = latest.players[id];
@@ -3298,11 +3299,6 @@ if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
       return;
     }
 
-    if (pickedIdx < 0) {
-      await castBotPass(chatMsg);
-      return;
-    }
-
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
     const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
@@ -3356,25 +3352,8 @@ async function addBotPlayer() {
   if (error || !room) return;
 
   const players = { ...(room.players || {}) };
-  const rawCells = room.board?.cellsData || room.board?.cells || [];
-  const boardWords = rawCells.map(c => (c.text || '').trim()).filter(Boolean);
-  const existingNames = Object.values(players).map(p => p.name).filter(Boolean);
-
-  let suggestedStem = '';
-  try {
-    const reply = await callBotLLM(
-      cfg,
-      'You are naming an AI player for a word-association board game. Output ONLY a single creative English word or codename (3 to 7 letters, ASCII alphanumeric only, no spaces or punctuation).',
-      `Board words for inspiration: ${boardWords.join(', ')}.\nExisting players (do not copy): ${existingNames.join(', ') || 'none'}.\nPick one cool 3-7 letter codename:`,
-      'New Bot Naming'
-    );
-    suggestedStem = (reply || '').trim().split(/\s+/)[0];
-  } catch (err) {
-    console.warn('Bot self-naming fallback used:', err);
-  }
-
-  const botName = formatUniqueBotName(suggestedStem, players);
-  console.log(`[AI Bot Assigned] ${botName} (${cfg.provider})`);
+  const botName = formatUniqueBotName(cfg.provider, players);
+  console.log(`[AI Bot Assigned] 🤖${botName} (${cfg.provider})`);
 
   const botId = `bot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -3401,9 +3380,7 @@ async function addBotPlayer() {
     assignedRole = 'player';
   }
 
-  const botIcon = (typeof assignCharIcon === 'function')
-    ? assignCharIcon(botName)
-    : '🤖';
+  const botIcon = '🤖';
 
   players[botId] = normalizePlayerState(
     {
