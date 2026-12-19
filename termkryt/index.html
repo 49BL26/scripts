@@ -2807,8 +2807,17 @@ async function processBotTurns(state) {
   const players = state.players;
   const clue = state.settings?.clue || window.liveClueState || {};
   const chat = state.settings?.chat || {};
-  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
-  const cells = state.board.cellsData || state.board.cells || [];
+  const clueNum = Number(clue.number) || 0;
+  const guessesLeft = typeof chat.guessesRemaining === 'number'
+    ? chat.guessesRemaining
+    : (clueNum === 0 ? 99 : clueNum + 1);
+
+  const hasActiveClue = !!(
+    clue.word &&
+    clue.byTeam &&
+    !chat.turnLocked &&
+    guessesLeft > 0
+  );
   const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
 
   const controlsBot = (bot) => {
@@ -2817,6 +2826,9 @@ async function processBotTurns(state) {
     return bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
   };
 
+  // ============================================================
+  // 1. BOT SPYMASTER TURN
+  // ============================================================
   if (!hasActiveClue) {
     const spyEntry = Object.entries(players).find(
       ([, b]) => controlsBot(b) && b.role === 'spymaster' && b.team === expectedTurnTeam
@@ -2827,10 +2839,30 @@ async function processBotTurns(state) {
     botEngineBusy = true;
     try {
       await sleepBot(BOT_STEP_DELAY_MS);
+
+      // Re-fetch authoritative room state after delay to prevent jumping a human turn
+      const { data: freshRoom } = await sb
+        .from('rooms')
+        .select('board, players, settings')
+        .eq('id', liveRoomId)
+        .single();
+      if (!freshRoom) return;
+
+      const fClue = freshRoom.settings?.clue || {};
+      const fChat = freshRoom.settings?.chat || {};
+      const fClueNum = Number(fClue.number) || 0;
+      const fGuessesLeft = typeof fChat.guessesRemaining === 'number'
+        ? fChat.guessesRemaining
+        : (fClueNum === 0 ? 99 : fClueNum + 1);
+      const fHasActiveClue = !!(fClue.word && fClue.byTeam && !fChat.turnLocked && fGuessesLeft > 0);
+      const fExpectedTeam = fClue.turnTeam || (freshRoom.board?.redHasMore ? 'red' : 'blue');
+
+      if (fHasActiveClue || fExpectedTeam !== bot.team) return;
+
       const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
       if (!cfg) return;
 
-      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, state, clue);
+      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue);
       const raw = await callBotLLM(cfg, system, user, bot.name);
       const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
       const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
@@ -2845,7 +2877,7 @@ async function processBotTurns(state) {
 
       const chatLine = lines.find(l => /^CHAT:/i.test(l));
       if (chatLine) {
-        await sendBotChatMessage(botId, bot, chatLine.replace(/^CHAT:\s*/i, ''), state.settings);
+        await sendBotChatMessage(botId, bot, chatLine.replace(/^CHAT:\s*/i, ''), freshRoom.settings);
       }
 
       const nextState = {
@@ -2870,6 +2902,9 @@ async function processBotTurns(state) {
     return;
   }
 
+  // ============================================================
+  // 2. BOT GUESSER TURN
+  // ============================================================
   const activeTeam = clue.byTeam;
   const teamBots = Object.entries(players).filter(
     ([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam
@@ -2881,7 +2916,6 @@ async function processBotTurns(state) {
     activeTeam,
     clue
   );
-  const clueNum = Number(clue.number) || 0;
   const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
   const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
 
@@ -2935,8 +2969,29 @@ async function processBotTurns(state) {
   try {
     await sleepBot(BOT_STEP_DELAY_MS);
 
+    // Re-fetch authoritative room state after delay to prevent voting after turn ends
+    const { data: freshRoom } = await sb
+      .from('rooms')
+      .select('board, players, settings')
+      .eq('id', liveRoomId)
+      .single();
+    if (!freshRoom) return;
+
+    const fClue = freshRoom.settings?.clue || {};
+    const fChat = freshRoom.settings?.chat || {};
+    const fCells = freshRoom.board?.cellsData || freshRoom.board?.cells || [];
+    const fClueNum = Number(fClue.number) || 0;
+    const fGuessesLeft = typeof fChat.guessesRemaining === 'number'
+      ? fChat.guessesRemaining
+      : (fClueNum === 0 ? 99 : fClueNum + 1);
+
+    // Abort immediately if the turn ended or switched teams during the pause
+    if (!fClue.word || fClue.byTeam !== activeTeam || fChat.turnLocked || fGuessesLeft <= 0) {
+      return;
+    }
+
     const castBotPass = async (chatMsg = null) => {
-      if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, state.settings);
+      if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
       const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
       const curChat = latest?.settings?.chat || {};
@@ -2975,14 +3030,14 @@ async function processBotTurns(state) {
     if (!cfg) return;
 
     const voteParts = [];
-    for (const [cIdx, voters] of Object.entries(chat.reactions || {})) {
-      const word = (cells[Number(cIdx)]?.text || '').toUpperCase();
+    for (const [cIdx, voters] of Object.entries(fChat.reactions || {})) {
+      const word = (fCells[Number(cIdx)]?.text || '').toUpperCase();
       const names = Object.values(voters || {}).map(v => v.name).join(', ');
       if (word && names) voteParts.push(`${word} (${names})`);
     }
     const teammateVotesSummary = voteParts.join('; ');
 
-    const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, state, clue, {
+    const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
       currentTurnGuesses,
       unresolvedPriorClues,
       isBonusGuess,
@@ -3006,7 +3061,7 @@ async function processBotTurns(state) {
       return;
     }
 
-    const pickedIdx = cells.findIndex(
+    const pickedIdx = fCells.findIndex(
       c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === pickLine
     );
     if (pickedIdx < 0) {
@@ -3014,35 +3069,38 @@ async function processBotTurns(state) {
       return;
     }
 
-    if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, state.settings);
+    if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
-    const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-    const curChat = latest?.settings?.chat || {};
-    const reactions = { ...(curChat.reactions || {}) };
-    const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-
-    const prevIdx = playerReactionCell[botId];
-    if (prevIdx != null && reactions[String(prevIdx)]) {
-      delete reactions[String(prevIdx)][botId];
-      if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
-    }
-
-    const key = String(pickedIdx);
-    reactions[key] = {
-      ...(reactions[key] || {}),
-      [botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
-    };
-    playerReactionCell[botId] = pickedIdx;
-
-    const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-      chat: { ...curChat, reactions, playerReactionCell }
-    });
-    await publishLivePatch({ settings: nextSettings });
-  } catch (err) {
-    console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
-  } finally {
-    botEngineBusy = false;
-  }
+const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+const curChat = latest?.settings?.chat || {};
+const curClue = latest?.settings?.clue || {};
+// Final guard right before writing the vote: make sure turn didn't end mid-LLM-call
+if (!curClue.word || curClue.byTeam !== activeTeam || curChat.turnLocked) {
+return;
+}
+const reactions = { ...(curChat.reactions || {}) };
+const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+const prevIdx = playerReactionCell[botId];
+if (prevIdx != null && reactions[String(prevIdx)]) {
+delete reactions[String(prevIdx)][botId];
+if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
+}
+const botEmoji = bot.charIcon || (typeof assignCharIcon === 'function' ? assignCharIcon(bot.name) : '🤖');
+const key = String(pickedIdx);
+reactions[key] = {
+...(reactions[key] || {}),
+[botId]: { emoji: botEmoji, name: bot.name }
+};
+playerReactionCell[botId] = pickedIdx;
+const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+chat: { ...curChat, reactions, playerReactionCell }
+});
+await publishLivePatch({ settings: nextSettings });
+} catch (err) {
+console.error([AI Bot ${bot.name}] guesser turn failed:, err);
+} finally {
+botEngineBusy = false;
+}
 }
 
 async function addBotPlayer() {
@@ -3104,10 +3162,14 @@ async function addBotPlayer() {
     assignedRole = 'player';
   }
 
+  const botIcon = (typeof assignCharIcon === 'function')
+    ? assignCharIcon(botName)
+    : '🤖';
+
   players[botId] = normalizePlayerState(
     {
       name: botName,
-      charIcon: '🤖',
+      charIcon: botIcon,
       isHost: false,
       isBot: true,
       ownerId: livePlayerId,
@@ -5821,13 +5883,18 @@ async function giveLiveClue() {
     word,
     number,
     byTeam: liveTeam,
-    turnTeam: nextTeam          // ← this is what hands the button to the other spymaster
+    turnTeam: nextTeam
   };
 
-  // Optimistic local update so the giver’s button disappears immediately
   window.liveClueState = nextState;
   if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
 
+  if (typeof window.LiveChat?.clearAllReactions === 'function') {
+    await window.LiveChat.clearAllReactions();
+  }
+  if (typeof window.LiveChat?.startGuessRound === 'function') {
+    await window.LiveChat.startGuessRound(number);
+  }
   await publishLiveClueState(nextState);
 
   // New clue: clear votes and open a fresh guess round (number + 1, or unlimited if 0)
@@ -9111,7 +9178,7 @@ async function onCardRevealed(cellIndex, color, opts) {
       if (roundKey) {
         if (state.lastRoundKey !== roundKey) {
           state.lastRoundKey = roundKey;
-          state.turnLocked = false;
+          state.turnLocked = true;
           state.passedPlayers = Object.create(null);
           state.guessConsumedCells = Object.create(null);
           const n = Number(liveClue.number);
