@@ -3071,36 +3071,41 @@ async function processBotTurns(state) {
 
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
-const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
-const curChat = latest?.settings?.chat || {};
-const curClue = latest?.settings?.clue || {};
-// Final guard right before writing the vote: make sure turn didn't end mid-LLM-call
-if (!curClue.word || curClue.byTeam !== activeTeam || curChat.turnLocked) {
-return;
-}
-const reactions = { ...(curChat.reactions || {}) };
-const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-const prevIdx = playerReactionCell[botId];
-if (prevIdx != null && reactions[String(prevIdx)]) {
-delete reactions[String(prevIdx)][botId];
-if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
-}
-const botEmoji = bot.charIcon || (typeof assignCharIcon === 'function' ? assignCharIcon(bot.name) : '🤖');
-const key = String(pickedIdx);
-reactions[key] = {
-...(reactions[key] || {}),
-[botId]: { emoji: botEmoji, name: bot.name }
-};
-playerReactionCell[botId] = pickedIdx;
-const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-chat: { ...curChat, reactions, playerReactionCell }
-});
-await publishLivePatch({ settings: nextSettings });
-} catch (err) {
-console.error([AI Bot ${bot.name}] guesser turn failed:, err);
-} finally {
-botEngineBusy = false;
-}
+    const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+    const curChat = latest?.settings?.chat || {};
+    const curClue = latest?.settings?.clue || {};
+
+    // Final guard right before writing the vote: make sure turn didn't end mid-LLM-call
+    if (!curClue.word || curClue.byTeam !== activeTeam || curChat.turnLocked) {
+      return;
+    }
+
+    const reactions = { ...(curChat.reactions || {}) };
+    const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+
+    const prevIdx = playerReactionCell[botId];
+    if (prevIdx != null && reactions[String(prevIdx)]) {
+      delete reactions[String(prevIdx)][botId];
+      if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
+    }
+
+    const botEmoji = bot.charIcon || (typeof assignCharIcon === 'function' ? assignCharIcon(bot.name) : '🤖');
+    const key = String(pickedIdx);
+    reactions[key] = {
+      ...(reactions[key] || {}),
+      [botId]: { emoji: botEmoji, name: bot.name }
+    };
+    playerReactionCell[botId] = pickedIdx;
+
+    const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+      chat: { ...curChat, reactions, playerReactionCell }
+    });
+    await publishLivePatch({ settings: nextSettings });
+  } catch (err) {
+    console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
+  } finally {
+    botEngineBusy = false;
+  }
 }
 
 async function addBotPlayer() {
