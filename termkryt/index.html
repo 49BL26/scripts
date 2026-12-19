@@ -2286,6 +2286,8 @@ const sleepBot = ms => new Promise(r => setTimeout(r, ms));
 const BOT_KEY_URLS = {
   gemini: `https://${['aistudio', 'google', 'com'].join('.')}/app/apikey`,
   groq: `https://${['console', 'groq', 'com'].join('.')}/keys`,
+  cloudflare: `https://${['dash', 'cloudflare', 'com'].join('.')}/?to=/:account/ai/workers-ai`,
+  nvidia: `https://${['build', 'nvidia', 'com'].join('.')}/settings/api-keys`,
   openai: `https://${['platform', 'openai', 'com'].join('.')}/api-keys`,
   openrouter: `https://${['openrouter', 'ai'].join('.')}/keys`
 };
@@ -2313,6 +2315,8 @@ async function promptBotServiceAndKey(forcedProvider = null) {
     [
       { label: 'Groq API', value: 'groq', primary: true },
       { label: 'Gemini API', value: 'gemini' },
+      { label: 'Cloudflare Workers AI', value: 'cloudflare' },
+      { label: 'NVIDIA NIM API', value: 'nvidia' },
       { label: 'OpenAI API', value: 'openai' },
       { label: 'OpenRouter API', value: 'openrouter' },
       { label: 'Manual Prompt (No Key)', value: 'manual' },
@@ -2326,9 +2330,13 @@ async function promptBotServiceAndKey(forcedProvider = null) {
   if (savedKeys[provider]) return { provider, apiKey: savedKeys[provider] };
 
   const keyUrl = BOT_KEY_URLS[provider];
+  const promptMsg = provider === 'cloudflare'
+    ? 'Paste your Cloudflare Account ID and API Token separated by a colon (ACCOUNT_ID:API_TOKEN):'
+    : `Paste your ${provider.toUpperCase()} API key below (saved in this tab only):`;
+
   const keyRaw = await showModal({
     title: `${provider.toUpperCase()} API Key`,
-    message: `Paste your ${provider.toUpperCase()} API key below (saved in this tab only):`,
+    message: promptMsg,
     input: 'text',
     value: '',
     buttons: [
@@ -2389,13 +2397,28 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     return reply;
   }
 
+  let cfAccountId = '';
+  let bearerToken = cfg.apiKey;
+  if (cfg.provider === 'cloudflare') {
+    const parts = String(cfg.apiKey || '').split(':');
+    if (parts.length < 2 || !parts[0].trim() || !parts[1].trim()) {
+      throw new Error('Cloudflare key must be formatted as ACCOUNT_ID:API_TOKEN');
+    }
+    cfAccountId = parts[0].trim();
+    bearerToken = parts.slice(1).join(':').trim();
+  }
+
   const endpoints = {
     groq: `https://${['api', 'groq', 'com'].join('.')}/${['openai', 'v1', 'chat', 'completions'].join('/')}`,
+    cloudflare: `https://${['api', 'cloudflare', 'com'].join('.')}/${['client', 'v4', 'accounts', cfAccountId, 'ai', 'v1', 'chat', 'completions'].join('/')}`,
+    nvidia: `https://${['integrate', 'api', 'nvidia', 'com'].join('.')}/${['v1', 'chat', 'completions'].join('/')}`,
     openrouter: `https://${['openrouter', 'ai'].join('.')}/${['api', 'v1', 'chat', 'completions'].join('/')}`,
     openai: `https://${['api', 'openai', 'com'].join('.')}/${['v1', 'chat', 'completions'].join('/')}`
   };
   const models = {
     groq: 'llama-3.3-70b-versatile',
+    cloudflare: '@cf/mistralai/mistral-small-3.1-24b-instruct',
+    nvidia: 'meta/llama-3.3-70b-instruct',
     openrouter: 'openrouter/free',
     openai: 'gpt-4o-mini'
   };
@@ -2412,7 +2435,6 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
       { role: 'user', content: userPrompt }
     ]
   };
-//  if (cfg.provider === 'groq') body.reasoning_effort = 'low';
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
 
   const res = await fetch(endpoint, {
@@ -2420,10 +2442,11 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     signal: AbortSignal.timeout(12000),
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${cfg.apiKey}`
+      'Authorization': `Bearer ${bearerToken}`
     },
     body: JSON.stringify(body)
   });
+
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
 	if (res.status === 429) botProviderCooldowns.set(cfg.provider, Date.now() + 12000);
@@ -2439,6 +2462,8 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
 const BOT_PROVIDER_NAMES = {
   groq: 'Grobot',
   gemini: 'Gembot',
+  cloudflare: 'Cloudbot',
+  nvidia: 'Dribbot',
   openai: 'Dotbot',
   openrouter: 'Rootbot',
   manual: 'Manbot'
