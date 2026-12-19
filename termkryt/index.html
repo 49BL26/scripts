@@ -10866,6 +10866,12 @@ async function randomizeBoard() {
   } catch (e) { /* ignore */ }
 
   // MUST go through the live IIFE helper (liveRoomId is not in scope here)
+  // Wipe local bot memory & cached queues immediately before syncing the new board
+  if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
+  if (window.__botFlippedWords) window.__botFlippedWords.clear();
+  window.liveClueState = null;
+
+  // MUST go through the live IIFE helper (liveRoomId is not in scope here)
   if (typeof window.clearLiveClueForNewBoard === 'function') {
     try {
       await window.clearLiveClueForNewBoard();
