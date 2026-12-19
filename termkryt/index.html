@@ -9139,6 +9139,8 @@ async function performAutoFlipNow(cellIndex) {
     if (state.autoFlipEnabled) {
       const need = votesNeeded();
       if (voteCountOnCell(idx) >= need) {
+        if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
+        window.__pendingLocalReveals.add(idx);
         await broadcast('auto-flip-request', {
           cellIndex: idx,
           reactions: state.reactions,
