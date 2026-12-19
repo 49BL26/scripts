@@ -2798,6 +2798,253 @@ function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   };
 }
 
+async function processBotTurns(state) {
+  if (!liveRoomId || !state?.players || !state?.board) return;
+  if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
+  if (botEngineBusy) return;
+  if (Date.now() < botCooldownUntil) return;
+
+  const players = state.players;
+  const clue = state.settings?.clue || window.liveClueState || {};
+  const chat = state.settings?.chat || {};
+  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked);
+  const cells = state.board.cellsData || state.board.cells || [];
+  const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
+
+  const controlsBot = (bot) => {
+    if (!bot?.isBot) return false;
+    const ownerOnline = !!players[bot.ownerId];
+    return bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
+  };
+
+  if (!hasActiveClue) {
+    const spyEntry = Object.entries(players).find(
+      ([, b]) => controlsBot(b) && b.role === 'spymaster' && b.team === expectedTurnTeam
+    );
+    if (!spyEntry) return;
+
+    const [botId, bot] = spyEntry;
+    botEngineBusy = true;
+    try {
+      await sleepBot(BOT_STEP_DELAY_MS);
+      const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+      if (!cfg) return;
+
+      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, state, clue);
+      const raw = await callBotLLM(cfg, system, user, bot.name);
+      const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+      const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
+      if (!match) {
+        console.warn(`[AI Bot ${bot.name}] unparseable clue:`, raw);
+        return;
+      }
+
+      const word = match[1].toUpperCase();
+      const maxN = remainingCardsForTeam(bot.team);
+      const num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
+
+      const chatLine = lines.find(l => /^CHAT:/i.test(l));
+      if (chatLine) {
+        await sendBotChatMessage(botId, bot, chatLine.replace(/^CHAT:\s*/i, ''), state.settings);
+      }
+
+      const nextState = {
+        word,
+        number: num,
+        byTeam: bot.team,
+        turnTeam: oppositeTeam(bot.team)
+      };
+      window.liveClueState = nextState;
+      await publishLiveClueState(nextState);
+      if (typeof window.LiveChat?.clearAllReactions === 'function') {
+        await window.LiveChat.clearAllReactions();
+      }
+      if (typeof window.LiveChat?.startGuessRound === 'function') {
+        await window.LiveChat.startGuessRound(num);
+      }
+    } catch (err) {
+      console.error(`[AI Bot ${bot.name}] spymaster turn failed:`, err);
+    } finally {
+      botEngineBusy = false;
+    }
+    return;
+  }
+
+  const activeTeam = clue.byTeam;
+  const teamBots = Object.entries(players).filter(
+    ([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam
+  );
+  if (!teamBots.length) return;
+
+  const { currentTurnGuesses, unresolvedPriorClues } = getTeamClueHistory(
+    state.settings,
+    activeTeam,
+    clue
+  );
+  const clueNum = Number(clue.number) || 0;
+  const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
+  const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
+
+  const consensus = checkTeamConsensus(players, chat, activeTeam);
+  if (chat.autoFlipEnabled && consensus.winningCellIdx != null) {
+    botEngineBusy = true;
+    try {
+      await sleepBot(900);
+      if (liveIsHost && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+        await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
+      } else if (liveChannel) {
+        await liveChannel.send({
+          type: 'broadcast',
+          event: 'auto-flip-request',
+          payload: {
+            sender: livePlayerId,
+            cellIndex: consensus.winningCellIdx,
+            reactions: chat.reactions,
+            playerReactionCell: chat.playerReactionCell
+          }
+        });
+      }
+    } finally {
+      botEngineBusy = false;
+    }
+    return;
+  }
+
+  let nextBotEntry = teamBots.find(([id]) => {
+    const voted = chat.playerReactionCell?.[id] != null;
+    const passed = !!chat.passedPlayers?.[id];
+    return !voted && !passed;
+  });
+  let isReconsideration = false;
+
+  if (!nextBotEntry && chat.autoFlipEnabled && consensus.winningCellIdx == null) {
+    const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
+    const maxReconSteps = teamBots.length * 2;
+    if (reconCount < maxReconSteps) {
+      nextBotEntry = teamBots[reconCount % teamBots.length];
+      isReconsideration = true;
+      botRoundConsensusRounds.set(roundKey, reconCount + 1);
+    }
+  }
+
+  if (!nextBotEntry) return;
+
+  const [botId, bot] = nextBotEntry;
+  botEngineBusy = true;
+
+  try {
+    await sleepBot(BOT_STEP_DELAY_MS);
+
+    const castBotPass = async (chatMsg = null) => {
+      if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, state.settings);
+
+      const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+      const curChat = latest?.settings?.chat || {};
+      const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
+      const reactions = { ...(curChat.reactions || {}) };
+      const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+
+      const prevIdx = playerReactionCell[botId];
+      if (prevIdx != null && reactions[String(prevIdx)]) {
+        delete reactions[String(prevIdx)][botId];
+        if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
+      }
+      delete playerReactionCell[botId];
+
+      const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+        chat: { ...curChat, passedPlayers, reactions, playerReactionCell }
+      });
+      await publishLivePatch({ settings: nextSettings });
+
+      const teamIds = Object.keys(latest?.players || {}).filter(id => {
+        const p = latest.players[id];
+        return p && p.team === activeTeam && p.role === 'player';
+      });
+      if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
+        if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
+        if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
+      }
+    };
+
+    if (isBonusGuess && unresolvedPriorClues.length === 0) {
+      await castBotPass();
+      return;
+    }
+
+    const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+    if (!cfg) return;
+
+    const voteParts = [];
+    for (const [cIdx, voters] of Object.entries(chat.reactions || {})) {
+      const word = (cells[Number(cIdx)]?.text || '').toUpperCase();
+      const names = Object.values(voters || {}).map(v => v.name).join(', ');
+      if (word && names) voteParts.push(`${word} (${names})`);
+    }
+    const teammateVotesSummary = voteParts.join('; ');
+
+    const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, state, clue, {
+      currentTurnGuesses,
+      unresolvedPriorClues,
+      isBonusGuess,
+      teammateVotesSummary,
+      isReconsideration
+    });
+
+    const raw = await callBotLLM(cfg, system, user, bot.name);
+    const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+    const chatLine = lines.find(l => /^CHAT:/i.test(l));
+    const chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
+
+    const pickLine = (lines.find(l => !/^CHAT:/i.test(l)) || '')
+      .replace(/^\d+[.)]\s*/, '')
+      .replace(/[*"]/g, '')
+      .trim()
+      .toUpperCase();
+
+    if (!pickLine || pickLine === 'PASS') {
+      await castBotPass(chatMsg);
+      return;
+    }
+
+    const pickedIdx = cells.findIndex(
+      c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === pickLine
+    );
+    if (pickedIdx < 0) {
+      await castBotPass(chatMsg);
+      return;
+    }
+
+    if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, state.settings);
+
+    const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+    const curChat = latest?.settings?.chat || {};
+    const reactions = { ...(curChat.reactions || {}) };
+    const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+
+    const prevIdx = playerReactionCell[botId];
+    if (prevIdx != null && reactions[String(prevIdx)]) {
+      delete reactions[String(prevIdx)][botId];
+      if (!Object.keys(reactions[String(prevIdx)]).length) delete reactions[String(prevIdx)];
+    }
+
+    const key = String(pickedIdx);
+    reactions[key] = {
+      ...(reactions[key] || {}),
+      [botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
+    };
+    playerReactionCell[botId] = pickedIdx;
+
+    const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+      chat: { ...curChat, reactions, playerReactionCell }
+    });
+    await publishLivePatch({ settings: nextSettings });
+  } catch (err) {
+    console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
+  } finally {
+    botEngineBusy = false;
+  }
+}
+
 async function addBotPlayer() {
   if (!liveRoomId || !liveIsHost) return;
 
