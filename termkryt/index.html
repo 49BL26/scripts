@@ -2668,47 +2668,108 @@ console.error('Bot spymaster turn failed:', err);
 }
 return;
 }
-// Case 2: Bot is Guesser and their team has an active clue (and bot hasn't voted yet)
-if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
-const alreadyVoted = chat.playerReactionCell && chat.playerReactionCell[botId] != null;
-if (alreadyVoted) continue;
-const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number};`
-if (activeBotTurnKey === turnKey) return;
-activeBotTurnKey = turnKey;
-try {
-const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
-if (!cfg) return;
-const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
-const raw = await callBotLLM(cfg, system, user);
-const cells = state.board.cellsData || state.board.cells || [];
-const lines = String(raw || '').split('\n').map(l => l.replace(/^\d+[.)]\s*/, '').trim().toUpperCase());
-let pickedIdx = -1;
-for (const guessWord of lines) {
-if (!guessWord) continue;
-pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
-if (pickedIdx >= 0) break;
-}
-if (pickedIdx < 0) return;
-// Cast the bot's vote directly into room.settings.chat.reactions
-const { data: latest } = await sb.from('rooms').select('settings').eq('id', liveRoomId).single();
-const curChat = latest?.settings?.chat || {};
-const reactions = { ...(curChat.reactions || {}) };
-const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
-const key = String(pickedIdx);
-reactions[key] = {
-...(reactions[key] || {}),
-[botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
-};
-playerReactionCell[botId] = pickedIdx;
-const nextSettings = mergeRoomSettings(latest?.settings || {}, {
-chat: { ...curChat, reactions, playerReactionCell }
-});
-await publishLivePatch({ settings: nextSettings });
-} catch (err) {
-console.error('Bot guesser turn failed:', err);
-}
-return;
-}
+    // Case 2: Bot is Guesser and their team has an active clue
+    if (bot.role === 'player' && hasActiveClue && clue.byTeam === bot.team) {
+      const alreadyVoted = chat.playerReactionCell && chat.playerReactionCell[botId] != null;
+      const alreadyPassed = !!(chat.passedPlayers && chat.passedPlayers[botId]);
+      if (alreadyVoted || alreadyPassed) continue;
+
+      const cells = state.board.cellsData || state.board.cells || [];
+      const flippedCount = cells.filter(c => c.isPlayFlipped).length;
+      const clueNum = Number(clue.number) || 0;
+      const guessesLeft = typeof chat.guessesRemaining === 'number' ? chat.guessesRemaining : (clueNum === 0 ? 99 : clueNum + 1);
+
+      // Include flippedCount & guessesLeft so the bot acts again after each card flip
+      const turnKey = `guess:${botId}:${clue.byTeam}:${clue.word}:${clue.number}:${flippedCount}:${guessesLeft}`;
+      if (activeBotTurnKey === turnKey) continue;
+      activeBotTurnKey = turnKey;
+
+      // Helper to cast a pass vote (and end turn if 100% of team passed)
+      const castBotPass = async () => {
+        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+        const curChat = latest?.settings?.chat || {};
+        const passedPlayers = { ...(curChat.passedPlayers || {}), [botId]: true };
+        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+          chat: { ...curChat, passedPlayers }
+        });
+        await publishLivePatch({ settings: nextSettings });
+
+        const teamIds = Object.keys(latest?.players || {}).filter(id => {
+          const p = latest.players[id];
+          return p && p.team === bot.team && p.role === 'player';
+        });
+        if (teamIds.length > 0 && teamIds.every(id => passedPlayers[id])) {
+          if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
+          if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
+        }
+      };
+
+      // If clue.number > 0 and only the +1 bonus guess remains (guessesLeft === 1), pass automatically
+      if (clueNum > 0 && guessesLeft <= 1) {
+        try { await castBotPass(); } catch (err) { console.error('Bot pass failed:', err); }
+        return;
+      }
+
+      try {
+        const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
+        if (!cfg) return;
+        const { system, user } = buildBotTurnPrompt(bot, state.board, clue);
+        const raw = await callBotLLM(cfg, system, user);
+
+        const lines = String(raw || '')
+          .split('\n')
+          .map(l => l.replace(/^\d+[\.\)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase());
+
+        let pickedIdx = -1;
+        for (const guessWord of lines) {
+          if (!guessWord || guessWord === 'PASS') continue;
+          pickedIdx = cells.findIndex(c => !c.isPlayFlipped && (c.text || '').trim().toUpperCase() === guessWord);
+          if (pickedIdx >= 0) break;
+        }
+
+        // If the AI didn't find a valid unrevealed word (or returned PASS), vote to pass
+        if (pickedIdx < 0) {
+          await castBotPass();
+          return;
+        }
+
+        // Cast the bot's vote and trigger auto-flip if enabled & threshold met
+        const { data: latest } = await sb.from('rooms').select('settings, players').eq('id', liveRoomId).single();
+        const curChat = latest?.settings?.chat || {};
+        const reactions = { ...(curChat.reactions || {}) };
+        const playerReactionCell = { ...(curChat.playerReactionCell || {}) };
+        const key = String(pickedIdx);
+        reactions[key] = {
+          ...(reactions[key] || {}),
+          [botId]: { emoji: bot.charIcon || '🤖', name: bot.name }
+        };
+        playerReactionCell[botId] = pickedIdx;
+
+        const nextSettings = mergeRoomSettings(latest?.settings || {}, {
+          chat: { ...curChat, reactions, playerReactionCell }
+        });
+        await publishLivePatch({ settings: nextSettings });
+
+        // If auto-flip is enabled and this bot's vote reaches threshold, flip it
+        if (curChat.autoFlipEnabled) {
+          const teamPlayerCount = Object.values(latest?.players || {}).filter(
+            p => p && p.team === bot.team && (p.role === 'player' || (p.isHost && p.role !== 'spymaster'))
+          ).length;
+          const pct = Number(curChat.autoFlipPercent) || 100;
+          const need = Math.max(1, Math.ceil(Math.max(1, teamPlayerCount) * (pct / 100)));
+          const voteCount = Object.keys(reactions[key]).length;
+          if (voteCount >= need && liveIsHost) {
+            // Sync LiveChat local state and run performAutoFlip
+            if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
+              window.LiveChat.applyFromRoomSettings(nextSettings);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Bot guesser turn failed:', err);
+      }
+      return;
+    }
 }
 }
 
