@@ -1514,8 +1514,6 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
     </div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<script async src="https://docs.opencv.org/4.9.0/opencv.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script src="keycards.js"></script>
@@ -2852,14 +2850,13 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   if (isBonusGuess) {
     return {
-      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}". Output a word from Available Unrevealed Words ONLY if it clearly fits an Unresolved Previous Clue; otherwise output PASS. Never output "${clueWordUpper}" on Line 1. ${chatInstruction}`,
+      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1. ${chatInstruction}`,
       user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-            (revealed.length ? `Already Revealed: ${revealed.join(', ')}\n` : '') +
+            (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
             priorCluesBlock +
-            progressNote +
             votesBlock +
             reconNote +
-            `Pick 1 word from Available Unrevealed Words for an Unresolved Previous Clue, or output PASS:`
+            `Pick 1 word from Available Unrevealed Words ONLY for an Unresolved Previous Clue, or output PASS:`
     };
   }
 
@@ -3347,6 +3344,7 @@ async function processBotTurns(state) {
     }
 
     const pickedIdx = fCells.findIndex(
+
       c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === pickLine
     );
     if (pickedIdx < 0) {
@@ -10124,7 +10122,24 @@ confirmBtn.addEventListener('click', async () => {
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 
   try {
-    // ---------- Wait for OpenCV ----------
+    // ---------- Lazy-load & Wait for OpenCV ----------
+    // ---------- Lazy-load OpenCV & Tesseract ----------
+    const loadScannerLib = (id, src) => new Promise((resolve, reject) => {
+      if (document.getElementById(id)) return resolve();
+      const s = document.createElement('script');
+      s.id = id;
+      s.src = src;
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error(`Failed to load ${src}`));
+      document.head.appendChild(s);
+    });
+
+    await Promise.all([
+      loadScannerLib('opencv-lazy', 'https://docs.opencv.org/4.9.0/opencv.js'),
+      loadScannerLib('tesseract-lazy', 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js')
+    ]);
+
     if (typeof cv === 'undefined' || !cv.Mat) {
       await new Promise(resolve => {
         const check = () => (typeof cv !== 'undefined' && cv.Mat) ? resolve() : setTimeout(check, 50);
