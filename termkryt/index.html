@@ -2424,26 +2424,32 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const endpoint = endpoints[cfg.provider] || endpoints.openai;
   const model = models[cfg.provider] || models.openai;
 
+  const isNvidia = cfg.provider === 'nvidia';
+  const fastThinkNote = isNvidia
+    ? '\nThink quickly and concisely in bullet points (under 200 words total): scan the board once, verify your top picks, and immediately output the final answer.'
+    : '';
+
   const body = {
     model,
     temperature: 0.2,
-    max_tokens: cfg.provider === 'nvidia' ? 4096 : (cfg.provider === 'groq' ? 600 : 250),
+    max_tokens: isNvidia ? 1200 : (cfg.provider === 'groq' ? 600 : 250),
     messages: [
-      { role: 'system', content: systemPrompt + (cfg.provider === 'nvidia' ? '\nKeep your internal reasoning brief (under 250 words) so you always output the final answer.' : '') },
+      { role: 'system', content: systemPrompt + fastThinkNote },
       { role: 'user', content: userPrompt }
     ]
   };
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
-  if (cfg.provider === 'nvidia') {
+  if (isNvidia) {
     body.chat_template_kwargs = { enable_thinking: true };
+    body.reasoning_budget = 450;
   }
 
   const CORS_WORKER_URL = 'https://termkryt-ai.49bl26tk.workers.dev';
-  const useWorker = cfg.provider === 'cloudflare' || cfg.provider === 'nvidia';
+  const useWorker = cfg.provider === 'cloudflare' || isNvidia;
 
   const res = await fetch(useWorker ? CORS_WORKER_URL : endpoint, {
     method: 'POST',
-    signal: AbortSignal.timeout(cfg.provider === 'nvidia' ? 30000 : 12000),
+    signal: AbortSignal.timeout(isNvidia ? 60000 : 12000),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${bearerToken}`,
