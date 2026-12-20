@@ -3314,13 +3314,6 @@ async function processBotTurns(state) {
       }
     };
 
-const enemyTeam = oppositeTeam(activeTeam);
-const enemyRemaining = fCells.filter(c => !isAlreadyRevealed(c) && (c.colorClass || c.color) === enemyTeam).length;
-if (isBonusGuess && unresolvedPriorClues.length === 0 && enemyRemaining > 2) {
-  await castBotPass();
-  return;
-}
-
     const isAlreadyRevealed = (c) =>
       !!c.isPlayFlipped || window.__botFlippedWords?.has((c.text || '').trim().toUpperCase());
 
@@ -3330,6 +3323,10 @@ if (isBonusGuess && unresolvedPriorClues.length === 0 && enemyRemaining > 2) {
       await castBotPass();
       return;
     }
+
+    const queueKey = `${botId}|${activeTeam}|${clue.word}|${clue.number}`;
+    let queuedWords = botGuessQueue.get(queueKey);
+
     // Filter out any words from the queue that have already been flipped on the board
     if (Array.isArray(queuedWords)) {
       queuedWords = queuedWords.filter(w =>
@@ -7450,7 +7447,6 @@ function renderPlayersPanel(players = {}) {
     }
   });
   chatOpts.appendChild(newGameButton);
-  chatOpts.appendChild(addBotBtn);
 
   content.appendChild(chatOpts);
 
