@@ -2841,6 +2841,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     ? `You may optionally add a second line starting with "CHAT: " (max 100 chars) to briefly explain your pick or coordinate with teammates.`
     : `Do NOT include any CHAT line.`;
 
+  const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
 
   const strictPickRules = [
     `CRITICAL OUTPUT RULES:`,
@@ -2864,7 +2865,6 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     };
   }
 
-  const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
   return {
     system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, once good guesses exhausted then PASS). ${strictPickRules} ${chatInstruction}`,
     user: `Available Unrevealed Words (PICK ONLY FROM THIS EXACT LIST): ${unrevealed.join(', ')}\n` +
