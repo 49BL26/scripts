@@ -2854,6 +2854,14 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
 
+  const guesserTactics = [
+    `HOW TO THINK LIKE AN ELITE GUESSER:`,
+    `1. READ EVERY CARD EVERY TIME: Scan ALL words in Available Unrevealed Words from first to last before locking in any pick (e.g. TABLE may seem like a good pick for DECOLOGUE until you see TABLET) never grab the first surface match and stop scanning.`,
+    `2. PRAGMATIC EXCLUSION (WHY THIS WORD?): Ask why the Spymaster chose "${clueWordUpper}" specifically instead of a broader, narrower, or different-register word (e.g., choosing MAMMALS instead of ANIMAL signals broader animal cards are traps, and things you may not initially think of as mammals may be intended; choosing MELODY instead of MUSIC signals BAND or CONCERT may belong to the enemy/assassin).`,
+    `3. CHECK POLYSEMY & IDIOMS: Test literal, compound, pop-culture, and verb/idiomatic senses of both "${clueWordUpper}" and every board word.`,
+    `4. TRAP AVOIDANCE: Remember the Spymaster must steer you clear of the Assassin and enemy cards—if a board word feels like a loose stretch, stop early rather than hitting a trap.`
+  ].join('\n');
+
   const strictPickRules = [
     `CRITICAL OUTPUT RULES:`,
     `- CLOSED VOCABULARY: Every word you output MUST be copied letter-for-letter from Available Unrevealed Words above (or PASS). NEVER invent or output a word that is not explicitly in Available Unrevealed Words.`,
@@ -2866,7 +2874,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   if (isBonusGuess) {
     return {
-      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1. ${chatInstruction}`,
+      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1. ${guesserTactics} ${chatInstruction}`,
       user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
             (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
             priorCluesBlock +
@@ -2877,7 +2885,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   }
 
   return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, once good guesses exhausted then PASS). ${strictPickRules} ${chatInstruction}`,
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, or PASS).\n\n${guesserTactics}\n\n${strictPickRules} ${chatInstruction}`,
     user: `Available Unrevealed Words (PICK ONLY FROM THIS EXACT LIST): ${unrevealed.join(', ')}\n` +
           (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
           priorCluesBlock +
