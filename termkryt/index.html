@@ -2427,9 +2427,9 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const body = {
     model,
     temperature: 0.2,
-    max_tokens: cfg.provider === 'nvidia' ? 2048 : (cfg.provider === 'groq' ? 600 : 250),
+    max_tokens: cfg.provider === 'nvidia' ? 4096 : (cfg.provider === 'groq' ? 600 : 250),
     messages: [
-      { role: 'system', content: systemPrompt },
+      { role: 'system', content: systemPrompt + (cfg.provider === 'nvidia' ? '\nKeep your internal reasoning brief (under 250 words) so you always output the final answer.' : '') },
       { role: 'user', content: userPrompt }
     ]
   };
@@ -2459,7 +2459,12 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   }
   const data = await res.json();
   const msgObj = data?.choices?.[0]?.message || {};
-  const reply = (msgObj.content || '').trim();
+  let reply = (msgObj.content || '').trim();
+  if (!reply && msgObj.reasoning_content) {
+    // Fallback if token cap hit right at the end of reasoning
+    const clueMatch = msgObj.reasoning_content.match(/\b([A-Za-z]{2,})\s*,\s*(\d+)\s*$/);
+    if (clueMatch) reply = `${clueMatch[1].toUpperCase()}, ${clueMatch[2]}`;
+  }
   console.log(`[AI Bot ${botLabel} | ${cfg.provider}] reply:`, reply);
   return reply;
 }
