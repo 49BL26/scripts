@@ -2426,18 +2426,36 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
 
   const isNvidia = cfg.provider === 'nvidia';
   const fastThinkNote = isNvidia
-    ? '\nThink quickly and concisely in bullet points (under 200 words total): scan the board once, verify your top picks, and immediately output the final answer.'
+    ? '\nKeep internal reasoning concise (under 200 words) and rapidly output the final answer.'
     : '';
+
+  const supportsPrefill = ['nvidia', 'openrouter', 'cloudflare'].includes(cfg.provider);
+  const messages = [
+    { role: 'system', content: systemPrompt + fastThinkNote },
+    {
+      role: 'user',
+      content: (!supportsPrefill && assistantPrefill)
+        ? `${userPrompt}\n\n${assistantPrefill}`
+        : userPrompt
+    }
+  ];
+
+  if (supportsPrefill && assistantPrefill) {
+    messages.push({ role: 'assistant', content: assistantPrefill });
+  }
 
   const body = {
     model,
     temperature: 0.2,
     max_tokens: isNvidia ? 1200 : (cfg.provider === 'groq' ? 600 : 250),
-    messages: [
-      { role: 'system', content: systemPrompt + fastThinkNote },
-      { role: 'user', content: userPrompt }
-    ]
+    messages
   };
+  if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
+  if (isNvidia) {
+    body.chat_template_kwargs = { enable_thinking: true };
+    body.reasoning_budget = 450;
+  }
+
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
   if (isNvidia) {
     body.chat_template_kwargs = { enable_thinking: true };
@@ -2762,9 +2780,13 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
   const cells = board?.cellsData || board?.cells || [];
   const teamUpper = bot.team.toUpperCase();
+  const enemyTeam = oppositeTeam(bot.team);
   const chat = state.settings?.chat || {};
   const canSpeak = chat.allowChat !== false && !chat.mutedPlayers?.[bot.id] && !chat.mutedTeams?.[bot.team];
 
+  // ============================================================
+  // A. SPYMASTER PROMPT & TELEMETRY PREFILL
+  // ============================================================
   if (bot.role === 'spymaster') {
     if (typeof ensureWordDistancesLoaded === 'function') {
       await ensureWordDistancesLoaded();
@@ -2773,48 +2795,69 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     const metrics = computeBoardMetricsForSpymaster(cells, bot.team);
     const { unresolvedPriorClues, allTeamClues } = getTeamClueHistory(state.settings, bot.team, clue);
     const totalLeftover = unresolvedPriorClues.reduce((sum, u) => sum + u.missing, 0);
+    const M = metrics.myWords.length;
+    const E = metrics.enemyWords.length;
 
-    const system = buildStageSpymasterSystemPrompt(teamUpper, metrics, totalLeftover);
+    let stageTag = 'OPENING_BALANCED';
+    let stageDirective = `Target 2-3 ${teamUpper} words via hypernym/part/tool/setting/idiom; leave 1-card buffer before traps.`;
+    if (M === 1) {
+      stageTag = 'FINAL_SNIPER';
+      stageDirective = `Only ${metrics.myWords[0]} left. Output "CLUE, 1" with unmistakable #1 match and zero trap collision.`;
+    } else if (E <= 2 && M >= 2) {
+      stageTag = 'DESPERATION_HAIL_MARY';
+      stageDirective = `Enemy at ${E} left! Link ALL ${M} remaining ${teamUpper} words in one umbrella clue (N=${M}); tolerate bystanders, avoid Assassin.`;
+    } else if (M <= 3 || metrics.unrevealedCount <= 10) {
+      stageTag = 'ENDGAME_CLEANUP';
+      stageDirective = `Few cards left (${metrics.unrevealedCount} total). Use clean 2-${M} link or surgical 1; exploit process of elimination.`;
+    } else if (M - E >= 2) {
+      stageTag = 'MIDGAME_BEHIND';
+      stageDirective = `Trailing (${M} vs ${E}). Push a 3-word cluster for tempo while avoiding Assassin.`;
+    }
 
-    // Group unrevealed words explicitly by bucket so the model never misreads tags
-    const bucketLines = [
-      `YOUR TEAM (${teamUpper} — ${metrics.myWords.length}): ${metrics.myWords.join(', ')}`,
-      `ENEMY TEAM (${oppositeTeam(bot.team).toUpperCase()} — ${metrics.enemyWords.length}): ${metrics.enemyWords.join(', ')}`,
-      `BYSTANDERS (${metrics.bystanderWords.length}): ${metrics.bystanderWords.join(', ')}`,
-      metrics.assassinWord ? `ASSASSIN (INSTANT LOSS — 1): ${metrics.assassinWord}` : ''
+    const system = [
+      `Codenames ${teamUpper} Spymaster. Output ONLY "CLUE, NUMBER" (single English dictionary word + integer; no board words, substrings, roots, or extra text).`,
+      `Never pad NUMBER unless all N ${teamUpper} words rank above every ENEMY, BYSTANDER, and ASSASSIN card.`
+    ].join('\n');
+
+    const user = [
+      `MY_${teamUpper} (${M}): ${metrics.myWords.join(', ')}`,
+      `ENEMY_${enemyTeam.toUpperCase()} (${E}): ${metrics.enemyWords.join(', ')}`,
+      `BYSTANDER (${metrics.bystanderWords.length}): ${metrics.bystanderWords.join(', ')}`,
+      metrics.assassinWord ? `ASSASSIN: ${metrics.assassinWord}` : '',
+      metrics.bestPairs.length && M >= 2 ? `CLOSE_PAIRS: ${metrics.bestPairs.map(p => `${p.a}+${p.b}`).join(', ')}` : '',
+      metrics.trapWarnings.length ? `TRAPS: ${metrics.trapWarnings.join(' | ')}` : '',
+      allTeamClues.length ? `HISTORY: ${allTeamClues.map(c => `${c.clue}(${c.number})->[${c.correctWords.join(',') || 'none'}]`).join('; ')}` : '',
+      totalLeftover > 0 ? `LEFTOVER_GUESSES: ${totalLeftover}` : ''
     ].filter(Boolean).join('\n');
 
-    const pairHint = metrics.bestPairs.length && metrics.myWords.length >= 2
-      ? `Closest ${teamUpper} pairs by semantic distance: ${metrics.bestPairs.map(p => `${p.a}+${p.b}`).join(', ')}\n`
-      : '';
+    const assistantPrefill = [
+      `[STATE] ${teamUpper} | Stage: ${stageTag} | Score: ${M} vs ${E}`,
+      `[OBJECTIVE] ${stageDirective}`,
+      `[CANDIDATE_EVAL] Top cluster & trap check vs ${metrics.assassinWord || 'Assassin'}:`
+    ].join('\n');
 
-    const trapHint = metrics.trapWarnings.length
-      ? `Trap alerts (do NOT accidentally trigger): ${metrics.trapWarnings.join(' | ')}\n`
-      : '';
-
-    const pastLog = allTeamClues.length
-      ? `Prior ${teamUpper} clues: ` + allTeamClues.map(c =>
-          `"${c.clue}, ${c.number}" (found: ${c.correctWords.join(', ') || 'none'}${c.missedWords.length ? `; missed: ${c.missedWords.join(', ')}` : ''})`
-        ).join('; ') + '\n'
-      : '';
-
-    return {
-      system,
-      user: `${bucketLines}\n\n${pairHint}${trapHint}${pastLog}Output your single best "CLUE, NUMBER" for ${teamUpper}:`
-    };
+    return { system, user, assistantPrefill };
   }
 
-  // STRICT ANTI-CHEAT GUESSER PAYLOAD: zero unrevealed colors included
+  // ============================================================
+  // B. GUESSER PROMPT & TELEMETRY PREFILL (ANTI-CHEAT)
+  // ============================================================
   if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
   const unrevealed = [];
   const revealed = [];
+  let myLeft = 0;
+  let enemyLeft = 0;
+
   cells.forEach(c => {
     const word = (c.text || '').trim().toUpperCase();
     if (!word) return;
+    const col = c.colorClass || c.color;
     if (c.isPlayFlipped || window.__botFlippedWords.has(word)) {
-      revealed.push(`${word} (${c.colorClass || c.color || 'revealed'})`);
+      revealed.push(`${word}(${col || 'rev'})`);
     } else {
       unrevealed.push(word);
+      if (col === bot.team) myLeft++;
+      else if (col === enemyTeam) enemyLeft++;
     }
   });
 
@@ -2829,106 +2872,63 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const clueWordUpper = String(clue.word || '').trim().toUpperCase();
   const clueNum = Number(clue.number) || 0;
   const remainingForCurrent = Math.max(0, clueNum - currentTurnGuesses);
-
-  const priorCluesBlock = unresolvedPriorClues.length
-    ? `Unresolved Previous Clues (still have un-guessed words): ${unresolvedPriorClues.map(u => `"${u.clue}" (${u.missing} un-guessed)`).join(', ')}\n`
-    : 'Unresolved Previous Clues: None.\n';
-
-  const progressNote = clueNum > 0
-    ? `Clue word: "${clueWordUpper}" (interpret ONLY the word "${clueWordUpper}"—the number below is strictly a card count, NOT part of the clue's meaning).\nCards to find for this clue: ${clueNum} total (${currentTurnGuesses} found so far, ${remainingForCurrent} remaining).\n`
-    : `Clue word: "${clueWordUpper}" (unlimited guesses).\n`;
-
-  const votesBlock = teammateVotesSummary
-    ? `Current Teammate Votes on Board: ${teammateVotesSummary}\n`
-    : '';
-
-  const reconNote = isReconsideration
-    ? `RECONSIDERATION ROUND: Your team has not reached consensus to auto-flip a card yet. Review your teammates' current votes above—you may switch your vote to align with a strong teammate pick, keep your pick if confident, or output PASS.\n`
-    : '';
-
-  const chatInstruction = canSpeak
-    ? `You may optionally add a second line starting with "CHAT: " (max 100 chars) to briefly explain your pick or coordinate with teammates.`
-    : `Do NOT include any CHAT line.`;
-
   const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
-
-  const guesserTactics = [
-    `HOW TO THINK LIKE AN ELITE GUESSER:`,
-    `1. READ EVERY CARD EVERY TIME: Scan ALL words in Available Unrevealed Words from first to last before locking in any pick—never grab an early word and stop scanning.`,  
-    `2. FIRST SENSE FIRST: Prioritize literal primary meaning of "${clueWordUpper}" (e.g. NAIL means a piece of metal hammered into wood first and to hit accurately second.`,
-    `3. DIRECT & CONCRETE LINKS FIRST: Prioritize immediate, unmistakable physical, literal, functional, or tight compound links to "${clueWordUpper}" (e.g., an object that causes, receives, or defines "${clueWordUpper}") over weak, indirect "X could affect Y" chains.`,
-    `4. PRAGMATIC EXCLUSION (WHY THIS WORD?): Ask why the Spymaster chose "${clueWordUpper}" specifically instead of a broader, narrower, or different-register word (e.g., choosing POODLE instead of DOG signals broader animal cards are traps; choosing MELODY instead of MUSIC signals BAND or CONCERT may belong to the enemy/assassin).`,
-    `5. CHECK POLYSEMY & IDIOMS: Test all distinct noun and verb senses of both "${clueWordUpper}" and every board word (e.g., SLUG = bullet/strike/animal; NAIL = fastener/strike; SHOP = store/workshop).`,
-    `6. TRAP AVOIDANCE: Remember the Spymaster must steer you clear of the Assassin and enemy cards—if a board word requires a multi-step story to connect, reject it.`
-  ].join('\n');
-
-  // Count remaining unrevealed cards per team (safe numbers only—never reveals card positions)
-  const enemyTeam = oppositeTeam(bot.team);
-  let myLeft = 0;
-  let enemyLeft = 0;
-  cells.forEach(c => {
-    const word = (c.text || '').trim().toUpperCase();
-    if (!word || c.isPlayFlipped || window.__botFlippedWords?.has(word)) return;
-    const col = c.colorClass || c.color;
-    if (col === bot.team) myLeft++;
-    else if (col === enemyTeam) enemyLeft++;
-  });
 
   const isMatchPoint = enemyLeft <= 2 || (myLeft <= 2 && enemyLeft <= 3);
   const isBehind = myLeft - enemyLeft >= 2;
   const isAhead = enemyLeft - myLeft >= 2 && enemyLeft >= 4;
 
-  let tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — BALANCED: Take all strong matches for "${clueWordUpper}", and use your +1 bonus guess only if you have a clear lead on an unresolved prior clue.`;
+  let gamepointTag = 'BALANCED';
+  let gamepointRule = `Take clear matches for "${clueWordUpper}"; use +1 bonus only on strong unresolved prior clues.`;
   if (isMatchPoint) {
-    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — MATCH POINT / ALL-IN: Both sides are close to winning (or the enemy wins next turn). NEVER PASS—always pick your best available unrevealed word(s), including your +1 bonus guess, because passing hands the win to ${enemyTeam.toUpperCase()}.`;
+    gamepointTag = 'MATCH_POINT_NO_PASS';
+    gamepointRule = `NEVER PASS—enemy wins next turn. Pick your #1 best available board word now (even on bonus guess).`;
+  } else if (isBonusGuess) {
+    gamepointTag = 'BONUS_GUESS_CLEANUP';
+    gamepointRule = `Already found ${clueNum} for "${clueWordUpper}". Pick 1 word ONLY for an unresolved prior clue, else PASS.`;
+  } else if (isReconsideration) {
+    gamepointTag = 'DEADLOCK_RECON';
+    gamepointRule = `Consensus stalled. Align with a strong teammate vote if plausible, keep pick if certain, or PASS.`;
   } else if (isBehind) {
-    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — BEHIND (AGGRESSIVE): You trail ${enemyTeam.toUpperCase()}. Push hard to complete all ${clueNum} cards and take your +1 bonus guess on any plausible unresolved clue rather than playing it safe.`;
+    gamepointTag = 'BEHIND_AGGRESSIVE';
+    gamepointRule = `Trailing (${myLeft} vs ${enemyLeft}). Push for all ${clueNum} cards and lean into +1 bonus guess.`;
   } else if (isAhead) {
-    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — AHEAD (DISCIPLINED): You hold a comfortable lead. Take clear, high-confidence matches, then PASS rather than gambling on low-confidence guesses that could help ${enemyTeam.toUpperCase()} or hit the Assassin.`;
+    gamepointTag = 'AHEAD_DISCIPLINED';
+    gamepointRule = `Leading (${myLeft} vs ${enemyLeft}). Lock in high-confidence matches, then PASS before risking traps.`;
   }
 
-  const strictPickRules = [
-    `CRITICAL OUTPUT RULES:`,
-    `- CLOSED VOCABULARY: Every word you output MUST be copied letter-for-letter from Available Unrevealed Words above (or PASS). NEVER invent or output a word that is not explicitly in Available Unrevealed Words.`,
-    `- NEVER output the clue word "${clueWordUpper}" itself.`,
-    `- Output between 1 and ${targetPickCount} board word(s), one per line, ranked from most confident to least confident. Stop as soon as you run out of plausible matches—do NOT pad the list with unrelated or non-board words.`,
-    isMatchPoint
-      ? `- MATCH POINT OVERRIDE: Do NOT output PASS—you MUST pick your #1 best-fitting word from Available Unrevealed Words.`
-      : (currentTurnGuesses === 0 && clueNum > 0
-          ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—pick your #1 best-fitting word from Available Unrevealed Words.`
-          : `- If no remaining word in Available Unrevealed Words fits "${clueWordUpper}", output PASS.`)
+  const numberedBoard = unrevealed.map((w, i) => `${i + 1}.${w}`).join(' ');
+  const chatRule = canSpeak
+    ? `Optional final line: "CHAT: <max 90 chars>"`
+    : `No CHAT line.`;
+
+  const system = [
+    `Codenames ${teamUpper} Guesser (${bot.name}). Output 1 to ${isBonusGuess ? 1 : targetPickCount} exact word(s) from UNREVEALED (one per line, best first) or PASS. ${chatRule}`,
+    `NEVER invent words outside UNREVEALED or output "${clueWordUpper}".`,
+    (!isMatchPoint && currentTurnGuesses === 0 && clueNum > 0 && !isBonusGuess)
+      ? `0 guesses made so far—do NOT output PASS on turn 1.`
+      : ''
+  ].filter(Boolean).join('\n');
+
+  const user = [
+    `UNREVEALED (${unrevealed.length}): ${numberedBoard}`,
+    revealed.length ? `REVEALED: ${revealed.join(', ')}` : '',
+    `CLUE: "${clueWordUpper}" | COUNT: ${clueNum} (${currentTurnGuesses} found, ${remainingForCurrent} left)`,
+    unresolvedPriorClues.length
+      ? `UNRESOLVED_PRIOR: ${unresolvedPriorClues.map(u => `"${u.clue}"(${u.missing} left)`).join(', ')}`
+      : `UNRESOLVED_PRIOR: none`,
+    teammateVotesSummary ? `TEAM_VOTES: ${teammateVotesSummary}` : ''
+  ].filter(Boolean).join('\n');
+
+  const assistantPrefill = [
+    `[TELEMETRY] ${teamUpper} | Score: ${myLeft} vs ${enemyLeft} | Phase: ${gamepointTag}`,
+    `[RULE] ${gamepointRule}`,
+    `[AUDIT_ALL_${unrevealed.length}] 1) Scan all ${unrevealed.length} words. 2) Rank direct physical/literal/idiomatic links to "${clueWordUpper}" above abstract chains. 3) Deduce why "${clueWordUpper}" was chosen over broader/narrower words:`,
+    `1.`
   ].join('\n');
 
-  if (isBonusGuess) {
-    const bonusInstruction = isMatchPoint
-      ? `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your +1 bonus guess at MATCH POINT. You ALREADY found all ${clueNum} cards for "${clueWordUpper}". Because the game is on match point, DO NOT PASS—pick 1 word from Available Unrevealed Words that best fits any Unresolved Previous Clue or overall board patterns.`
-      : `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1.`;
-
-    return {
-      system: `${bonusInstruction}\n\n${tempoDirective}\n\n${guesserTactics} ${chatInstruction}`,
-      user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
-            (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
-            priorCluesBlock +
-            votesBlock +
-            reconNote +
-            (isMatchPoint
-              ? `Match point—pick 1 word from Available Unrevealed Words now (do NOT output PASS):`
-              : `Pick 1 word from Available Unrevealed Words ONLY for an Unresolved Previous Clue, or output PASS:`)
-    };
-  }
-
-  return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, or PASS).\n\n${tempoDirective}\n\n${guesserTactics}\n\n${strictPickRules} ${chatInstruction}`,
-    user: `Available Unrevealed Words (PICK ONLY FROM THIS EXACT LIST): ${unrevealed.join(', ')}\n` +
-          (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
-          priorCluesBlock +
-          progressNote +
-          votesBlock +
-          reconNote +
-          `Output your ranked pick(s) from Available Unrevealed Words (one per line, no extra words):`
-  };
+  return { system, user, assistantPrefill };
 }
-
 
 function checkTeamConsensus(players, chat, team) {
   const teamPlayers = Object.entries(players || {}).filter(
@@ -3101,7 +3101,7 @@ async function processBotTurns(state) {
       const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
       if (!cfg) return;
 
-      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue);
+      const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue);
       const fCells = freshRoom.board?.cellsData || freshRoom.board?.cells || [];
 
       let word = '';
@@ -3111,10 +3111,11 @@ async function processBotTurns(state) {
 
       for (let attempt = 1; attempt <= 3; attempt++) {
         const retryNote = rejectedReasons.length
-          ? `\n\nYOUR PREVIOUS ATTEMPT(S) WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nDo NOT use illegal clues (no words on the board, plurals, tenses, substrings, or shared roots). Output a valid legal "CLUE, NUMBER" now:`
+          ? `\n\nYOUR PREVIOUS ATTEMPT(S) WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nDo NOT use illegal clues (no words on the board, their inflections or words obviously sharing their roots). Output a valid legal "CLUE, NUMBER" now:`
           : '';
 
-        const raw = await callBotLLM(cfg, system, user + retryNote, bot.name);
+        // <-- REPLACE THE OLD callBotLLM LINE HERE:
+        const raw = await callBotLLM(cfg, system, user + retryNote, bot.name, assistantPrefill);
         const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
         const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
 
@@ -3313,10 +3314,12 @@ async function processBotTurns(state) {
       }
     };
 
-    if (isBonusGuess && unresolvedPriorClues.length === 0) {
-      await castBotPass();
-      return;
-    }
+const enemyTeam = oppositeTeam(activeTeam);
+const enemyRemaining = fCells.filter(c => !isAlreadyRevealed(c) && (c.colorClass || c.color) === enemyTeam).length;
+if (isBonusGuess && unresolvedPriorClues.length === 0 && enemyRemaining > 2) {
+  await castBotPass();
+  return;
+}
 
     const isAlreadyRevealed = (c) =>
       !!c.isPlayFlipped || window.__botFlippedWords?.has((c.text || '').trim().toUpperCase());
@@ -3353,15 +3356,15 @@ async function processBotTurns(state) {
       }
       const teammateVotesSummary = voteParts.join('; ');
 
-      const { system, user } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
-        currentTurnGuesses,
-        unresolvedPriorClues,
-        isBonusGuess,
-        teammateVotesSummary,
-        isReconsideration
-      });
+const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
+  currentTurnGuesses,
+  unresolvedPriorClues,
+  isBonusGuess,
+  teammateVotesSummary,
+  isReconsideration
+});
 
-      const raw = await callBotLLM(cfg, system, user, bot.name);
+	  const raw = await callBotLLM(cfg, system, user, bot.name, assistantPrefill);
       const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
       const chatLine = lines.find(l => /^CHAT:/i.test(l));
       chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
