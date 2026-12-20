@@ -2862,30 +2862,63 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     `6. TRAP AVOIDANCE: Remember the Spymaster must steer you clear of the Assassin and enemy cards—if a board word requires a multi-step story to connect, reject it.`
   ].join('\n');
 
+  // Count remaining unrevealed cards per team (safe numbers only—never reveals card positions)
+  const enemyTeam = oppositeTeam(bot.team);
+  let myLeft = 0;
+  let enemyLeft = 0;
+  cells.forEach(c => {
+    const word = (c.text || '').trim().toUpperCase();
+    if (!word || c.isPlayFlipped || window.__botFlippedWords?.has(word)) return;
+    const col = c.colorClass || c.color;
+    if (col === bot.team) myLeft++;
+    else if (col === enemyTeam) enemyLeft++;
+  });
+
+  const isMatchPoint = enemyLeft <= 2 || (myLeft <= 2 && enemyLeft <= 3);
+  const isBehind = myLeft - enemyLeft >= 2;
+  const isAhead = enemyLeft - myLeft >= 2 && enemyLeft >= 4;
+
+  let tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — BALANCED: Take all strong matches for "${clueWordUpper}", and use your +1 bonus guess only if you have a clear lead on an unresolved prior clue.`;
+  if (isMatchPoint) {
+    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — MATCH POINT / ALL-IN: Both sides are close to winning (or the enemy wins next turn). NEVER PASS—always pick your best available unrevealed word(s), including your +1 bonus guess, because passing hands the win to ${enemyTeam.toUpperCase()}.`;
+  } else if (isBehind) {
+    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — BEHIND (AGGRESSIVE): You trail ${enemyTeam.toUpperCase()}. Push hard to complete all ${clueNum} cards and take your +1 bonus guess on any plausible unresolved clue rather than playing it safe.`;
+  } else if (isAhead) {
+    tempoDirective = `SCORE & TEMPO (${teamUpper}: ${myLeft} left vs ${enemyTeam.toUpperCase()}: ${enemyLeft} left) — AHEAD (DISCIPLINED): You hold a comfortable lead. Take clear, high-confidence matches, then PASS rather than gambling on low-confidence guesses that could help ${enemyTeam.toUpperCase()} or hit the Assassin.`;
+  }
+
   const strictPickRules = [
     `CRITICAL OUTPUT RULES:`,
     `- CLOSED VOCABULARY: Every word you output MUST be copied letter-for-letter from Available Unrevealed Words above (or PASS). NEVER invent or output a word that is not explicitly in Available Unrevealed Words.`,
     `- NEVER output the clue word "${clueWordUpper}" itself.`,
     `- Output between 1 and ${targetPickCount} board word(s), one per line, ranked from most confident to least confident. Stop as soon as you run out of plausible matches—do NOT pad the list with unrelated or non-board words.`,
-    currentTurnGuesses === 0 && clueNum > 0
-      ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—pick your #1 best-fitting word from Available Unrevealed Words.`
-      : `- If no remaining word in Available Unrevealed Words fits "${clueWordUpper}", output PASS.`
+    isMatchPoint
+      ? `- MATCH POINT OVERRIDE: Do NOT output PASS—you MUST pick your #1 best-fitting word from Available Unrevealed Words.`
+      : (currentTurnGuesses === 0 && clueNum > 0
+          ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—pick your #1 best-fitting word from Available Unrevealed Words.`
+          : `- If no remaining word in Available Unrevealed Words fits "${clueWordUpper}", output PASS.`)
   ].join('\n');
 
   if (isBonusGuess) {
+    const bonusInstruction = isMatchPoint
+      ? `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your +1 bonus guess at MATCH POINT. You ALREADY found all ${clueNum} cards for "${clueWordUpper}". Because the game is on match point, DO NOT PASS—pick 1 word from Available Unrevealed Words that best fits any Unresolved Previous Clue or overall board patterns.`
+      : `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1.`;
+
     return {
-      system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser) on your optional +1 bonus guess. You ALREADY found all ${clueNum} cards for "${clueWordUpper}"—do NOT guess for "${clueWordUpper}" again. Output 1 word from Available Unrevealed Words ONLY if it clearly matches one of the Unresolved Previous Clues listed below; if there are no unresolved previous clues or no strong match, output PASS on Line 1. ${guesserTactics} ${chatInstruction}`,
+      system: `${bonusInstruction}\n\n${tempoDirective}\n\n${guesserTactics} ${chatInstruction}`,
       user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
             (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
             priorCluesBlock +
             votesBlock +
             reconNote +
-            `Pick 1 word from Available Unrevealed Words ONLY for an Unresolved Previous Clue, or output PASS:`
+            (isMatchPoint
+              ? `Match point—pick 1 word from Available Unrevealed Words now (do NOT output PASS):`
+              : `Pick 1 word from Available Unrevealed Words ONLY for an Unresolved Previous Clue, or output PASS:`)
     };
   }
 
   return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, or PASS).\n\n${guesserTactics}\n\n${strictPickRules} ${chatInstruction}`,
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, or PASS).\n\n${tempoDirective}\n\n${guesserTactics}\n\n${strictPickRules} ${chatInstruction}`,
     user: `Available Unrevealed Words (PICK ONLY FROM THIS EXACT LIST): ${unrevealed.join(', ')}\n` +
           (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
           priorCluesBlock +
@@ -2894,7 +2927,6 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
           reconNote +
           `Output your ranked pick(s) from Available Unrevealed Words (one per line, no extra words):`
   };
-
 }
 
 
