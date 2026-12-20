@@ -2416,7 +2416,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const models = {
     groq: 'llama-3.3-70b-versatile',
     cloudflare: '@cf/mistralai/mistral-small-3.1-24b-instruct',
-    nvidia: 'meta/llama-3.3-70b-instruct',
+    nvidia: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     openrouter: 'openrouter/free',
     openai: 'gpt-4o-mini'
   };
@@ -2427,7 +2427,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const body = {
     model,
     temperature: 0.7,
-    max_tokens: cfg.provider === 'groq' ? 600 : 150,
+    max_tokens: (cfg.provider === 'groq' || cfg.provider === 'nvidia') ? 600 : 150,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
