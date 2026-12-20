@@ -2416,7 +2416,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const models = {
     groq: 'llama-3.3-70b-versatile',
     cloudflare: '@cf/mistralai/mistral-small-3.1-24b-instruct',
-    nvidia: 'meta/llama-3.3-70b-instruct',
+    nvidia: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
     openrouter: 'openrouter/free',
     openai: 'gpt-4o-mini'
   };
@@ -2427,7 +2427,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const body = {
     model,
     temperature: 0.2,
-    max_tokens: 300,
+    max_tokens: cfg.provider === 'nvidia' ? 2048 : (cfg.provider === 'groq' ? 600 : 250),
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -2438,12 +2438,12 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     body.chat_template_kwargs = { enable_thinking: true };
   }
 
-  const CORS_WORKER_URL = 'https://termkryt-ai.49bl26tk.workers.dev';
+  const CORS_WORKER_URL = 'https://workers.dev';
   const useWorker = cfg.provider === 'cloudflare' || cfg.provider === 'nvidia';
 
   const res = await fetch(useWorker ? CORS_WORKER_URL : endpoint, {
     method: 'POST',
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(cfg.provider === 'nvidia' ? 30000 : 12000),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${bearerToken}`,
