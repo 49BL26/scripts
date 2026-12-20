@@ -2434,6 +2434,9 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     ]
   };
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
+  if (cfg.provider === 'nvidia') {
+    body.chat_template_kwargs = { enable_thinking: false };
+  }
 
   const CORS_WORKER_URL = 'https://termkryt-ai.49bl26tk.workers.dev';
   const useWorker = cfg.provider === 'cloudflare' || cfg.provider === 'nvidia';
