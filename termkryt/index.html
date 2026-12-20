@@ -3024,6 +3024,133 @@ const botGuessQueue = new Map(); // `${botId}|${team}|${clueWord}|${clueNum}` ->
 const botFlippedWords = new Set(); // Uppercase board words already flipped by bots this game
 
 let botFollowUpTimer = null;
+
+// ============================================================
+// BOT WATCHDOG (Checks every 5s, dynamic timeout per provider)
+// ============================================================
+const BOT_PROVIDER_STALL_MS = {
+  groq: 15000,       // Fast inference (~1-3s) -> re-prompt after 15s
+  gemini: 18000,     // Flash-lite (~2-4s) -> re-prompt after 18s
+  openai: 20000,     // GPT-4o-mini (~2-5s) -> re-prompt after 20s
+  cloudflare: 22000, // Mistral 24B (~3-6s) -> re-prompt after 22s
+  openrouter: 25000, // Variable routing -> re-prompt after 25s
+  nvidia: 55000,     // Reasoning model (60s fetch timeout) -> re-prompt after 55s
+  manual: 300000     // Human copy-paste -> 5 min grace period
+};
+
+let botTurnFingerprint = '';
+let botTurnWaitingSince = 0;
+let botBusyStartedAt = 0;
+let botWatchdogTimer = null;
+
+function getExpectedBotActors(state) {
+  if (!state?.players || !state?.board) return [];
+  const players = state.players;
+  const clue = state.settings?.clue || window.liveClueState || {};
+  const chat = state.settings?.chat || {};
+  const clueNum = Number(clue.number) || 0;
+  const guessesLeft = typeof chat.guessesRemaining === 'number'
+    ? chat.guessesRemaining
+    : (clueNum === 0 ? 99 : clueNum + 1);
+
+  const hasActiveClue = !!(clue.word && clue.byTeam && !chat.turnLocked && guessesLeft > 0);
+  const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
+
+  const controlsBot = (bot) => {
+    if (!bot?.isBot) return false;
+    const ownerOnline = !!players[bot.ownerId];
+    return bot.ownerId === livePlayerId || (!ownerOnline && liveIsHost);
+  };
+
+  if (!hasActiveClue) {
+    return Object.entries(players)
+      .filter(([, b]) => controlsBot(b) && b.role === 'spymaster' && b.team === expectedTurnTeam)
+      .map(([id, b]) => ({ id, bot: b, phase: 'spymaster', team: expectedTurnTeam }));
+  }
+
+  const activeTeam = clue.byTeam;
+  return Object.entries(players)
+    .filter(([id, b]) => {
+      if (!controlsBot(b) || b.role !== 'player' || b.team !== activeTeam) return false;
+      const voted = chat.playerReactionCell?.[id] != null;
+      const passed = !!chat.passedPlayers?.[id];
+      return !voted && !passed;
+    })
+    .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
+}
+
+function startBotWatchdog() {
+  if (botWatchdogTimer) clearInterval(botWatchdogTimer);
+
+  botWatchdogTimer = setInterval(async () => {
+    if (!liveRoomId || liveHasExitedRoom || !sb) return;
+    if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
+
+    // Fetch fresh room state every 5 seconds if any bot exists in the room
+    const knownPlayers = window.lastKnownPlayers || {};
+    const hasAnyBot = Object.values(knownPlayers).some(p => p?.isBot);
+    if (!hasAnyBot) return;
+
+    const { data: latest, error } = await sb
+      .from('rooms')
+      .select('host_id, board, players, settings')
+      .eq('id', liveRoomId)
+      .single();
+
+    if (error || !latest) return;
+
+    const pendingBots = getExpectedBotActors(latest);
+    if (!pendingBots.length) {
+      botTurnFingerprint = '';
+      botTurnWaitingSince = 0;
+      return;
+    }
+
+    const clue = latest.settings?.clue || {};
+    const chat = latest.settings?.chat || {};
+    const fp = [
+      latest.board?.cellsData?.filter(c => c.isPlayFlipped).length || 0,
+      clue.byTeam || '',
+      clue.word || '',
+      clue.number ?? '',
+      clue.turnTeam || '',
+      chat.guessesRemaining ?? '',
+      pendingBots.map(a => a.id).join(',')
+    ].join('|');
+
+    const now = Date.now();
+    if (fp !== botTurnFingerprint) {
+      botTurnFingerprint = fp;
+      botTurnWaitingSince = now;
+      // Kick off immediately if idle
+      if (!botEngineBusy) processBotTurns(latest);
+      return;
+    }
+
+    // Determine dynamic stall threshold from the active bot(s)'s provider(s)
+    const maxAllowedWait = Math.max(
+      ...pendingBots.map(a => BOT_PROVIDER_STALL_MS[a.bot.provider || 'groq'] || 20000)
+    );
+    const waitedMs = now - botTurnWaitingSince;
+
+    if (waitedMs >= maxAllowedWait) {
+      console.warn(
+        `[Bot Watchdog] Turn stalled for ${Math.round(waitedMs / 1000)}s ` +
+        `(limit ${Math.round(maxAllowedWait / 1000)}s). Reinitiating...`
+      );
+      // Force-clear stuck busy lock and expired cooldowns
+      botEngineBusy = false;
+      botBusyStartedAt = 0;
+      pendingBots.forEach(a => botProviderCooldowns.delete(a.bot.provider || 'groq'));
+
+      // Reset timer so we give the retry a full window before re-firing again
+      botTurnWaitingSince = now;
+      await processBotTurns(latest);
+    }
+  }, 5000);
+}
+
+
 function scheduleBotFollowUp(delayMs = 700) {
   if (botFollowUpTimer) clearTimeout(botFollowUpTimer);
   botFollowUpTimer = setTimeout(async () => {
