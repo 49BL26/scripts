@@ -2856,10 +2856,12 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   const guesserTactics = [
     `HOW TO THINK LIKE AN ELITE GUESSER:`,
-    `1. READ EVERY CARD EVERY TIME: Scan ALL words in Available Unrevealed Words from first to last before locking in any pick (e.g. TABLE may seem like a good pick for DECOLOGUE until you see TABLET) never grab the first surface match and stop scanning.`,
-    `2. PRAGMATIC EXCLUSION (WHY THIS WORD?): Ask why the Spymaster chose "${clueWordUpper}" specifically instead of a broader, narrower, or different-register word (e.g., choosing MAMMALS instead of ANIMAL signals broader animal cards are traps, and things you may not initially think of as mammals may be intended; choosing MELODY instead of MUSIC signals BAND or CONCERT may belong to the enemy/assassin).`,
-    `3. CHECK POLYSEMY & IDIOMS: Test literal, compound, pop-culture, and verb/idiomatic senses of both "${clueWordUpper}" and every board word.`,
-    `4. TRAP AVOIDANCE: Remember the Spymaster must steer you clear of the Assassin and enemy cards—if a board word feels like a loose stretch, stop early rather than hitting a trap.`
+    `1. READ EVERY CARD EVERY TIME: Scan ALL words in Available Unrevealed Words from first to last before locking in any pick—never grab an early word and stop scanning.`,  
+    `2. FIRST SENSE FIRST: Prioritize literal primary meaning of "${clueWordUpper}" (e.g. NAIL means a piece of metal hammered into wood first and to hit accurately second.`,
+    `3. DIRECT & CONCRETE LINKS FIRST: Prioritize immediate, unmistakable physical, literal, functional, or tight compound links to "${clueWordUpper}" (e.g., an object that causes, receives, or defines "${clueWordUpper}") over weak, indirect "X could affect Y" chains.`,
+    `4. PRAGMATIC EXCLUSION (WHY THIS WORD?): Ask why the Spymaster chose "${clueWordUpper}" specifically instead of a broader, narrower, or different-register word (e.g., choosing POODLE instead of DOG signals broader animal cards are traps; choosing MELODY instead of MUSIC signals BAND or CONCERT may belong to the enemy/assassin).`,
+    `5. CHECK POLYSEMY & IDIOMS: Test all distinct noun and verb senses of both "${clueWordUpper}" and every board word (e.g., SLUG = bullet/strike/animal; NAIL = fastener/strike; SHOP = store/workshop).`,
+    `6. TRAP AVOIDANCE: Remember the Spymaster must steer you clear of the Assassin and enemy cards—if a board word requires a multi-step story to connect, reject it.`
   ].join('\n');
 
   const strictPickRules = [
