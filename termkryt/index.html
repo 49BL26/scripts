@@ -2273,7 +2273,7 @@ const { error } = await sb.from('rooms').insert({
 // AI BOT PLAYER ENGINE (Self-Naming, Anti-Cheat, Host-Safe)
 // ============================================================
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
-const BOT_STEP_DELAY_MS = 400;
+const BOT_STEP_DELAY_MS = 575;
 
 let botEngineBusy = false;
 const botProviderCooldowns = new Map();
@@ -9492,10 +9492,11 @@ async function onCardRevealed(cellIndex, color, opts) {
       const roundKey = (liveClue.word && liveClue.byTeam)
         ? (liveClue.byTeam + '|' + liveClue.word + '|' + liveClue.number)
         : null;
+
       if (roundKey) {
         if (state.lastRoundKey !== roundKey) {
           state.lastRoundKey = roundKey;
-          state.turnLocked = true;
+          state.turnLocked = !!c.turnLocked;
           state.passedPlayers = Object.create(null);
           state.guessConsumedCells = Object.create(null);
           const n = Number(liveClue.number);
