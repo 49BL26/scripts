@@ -3324,9 +3324,12 @@ if (isBonusGuess && unresolvedPriorClues.length === 0 && enemyRemaining > 2) {
     const isAlreadyRevealed = (c) =>
       !!c.isPlayFlipped || window.__botFlippedWords?.has((c.text || '').trim().toUpperCase());
 
-    const queueKey = `${botId}|${activeTeam}|${clue.word}|${clue.number}`;
-    let queuedWords = botGuessQueue.get(queueKey);
-
+    const enemyTeam = oppositeTeam(activeTeam);
+    const enemyRemaining = fCells.filter(c => !isAlreadyRevealed(c) && (c.colorClass || c.color) === enemyTeam).length;
+    if (isBonusGuess && unresolvedPriorClues.length === 0 && enemyRemaining > 2) {
+      await castBotPass();
+      return;
+    }
     // Filter out any words from the queue that have already been flipped on the board
     if (Array.isArray(queuedWords)) {
       queuedWords = queuedWords.filter(w =>
@@ -3425,10 +3428,10 @@ const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id
   }
 }
 
-async function addBotPlayer() {
+async function addBotPlayer(forcedProvider = null) {
   if (!liveRoomId || !liveIsHost) return;
 
-  const cfg = await promptBotServiceAndKey();
+  const cfg = await promptBotServiceAndKey(forcedProvider);
   if (!cfg) return;
 
   const { data: room, error } = await sb
@@ -7338,6 +7341,63 @@ function renderPlayersPanel(players = {}) {
     dragAssignLbl.append(dragAssignCb, document.createTextNode(' Drag to assign team / role'));
     advBody.appendChild(dragAssignLbl);
 
+    // --- AI Bot Builders & API Key Management ---
+    const addBotBtn = document.createElement('button');
+    addBotBtn.type = 'button';
+    addBotBtn.textContent = '+ Add AI Bot 🤖';
+    addBotBtn.addEventListener('click', async () => {
+      addBotBtn.disabled = true;
+      try {
+        await addBotPlayer(null);
+      } finally {
+        addBotBtn.disabled = false;
+      }
+    });
+    advBody.appendChild(addBotBtn);
+
+    const savedKeys = typeof getSavedBotKeys === 'function' ? getSavedBotKeys() : {};
+    Object.entries(savedKeys).forEach(([provider, keyVal]) => {
+      if (!keyVal) return;
+      const botLabel = BOT_PROVIDER_NAMES[provider] || 'Agentbot';
+      const quickBtn = document.createElement('button');
+      quickBtn.type = 'button';
+      quickBtn.textContent = `Build ${botLabel} 🤖`;
+      quickBtn.title = `Spawn a ${botLabel} (${provider}) using your saved key`;
+      quickBtn.addEventListener('click', async () => {
+        quickBtn.disabled = true;
+        try {
+          await addBotPlayer(provider);
+        } finally {
+          quickBtn.disabled = false;
+        }
+      });
+      advBody.appendChild(quickBtn);
+    });
+
+    if (Object.keys(savedKeys).length > 0) {
+      const clearKeysBtn = document.createElement('button');
+      clearKeysBtn.type = 'button';
+      clearKeysBtn.textContent = 'Clear API Keys 🗑️';
+      clearKeysBtn.addEventListener('click', async () => {
+        const typed = await uiPrompt(
+          'Type YES in all caps to erase all saved AI API keys from this session:',
+          '',
+          { title: 'Clear Saved API Keys', okLabel: 'Erase' }
+        );
+        if (typed === null) return;
+        if (typed.trim() !== 'YES') {
+          await uiAlert('Cancelled — you must type YES to erase saved API keys.');
+          return;
+        }
+        try {
+          sessionStorage.removeItem(BOT_KEYS_STORAGE);
+        } catch (e) { /* ignore */ }
+        renderPlayersPanel(players);
+        await uiAlert('All saved API keys have been erased.');
+      });
+      advBody.appendChild(clearKeysBtn);
+    }
+
     advanced.appendChild(advBody);
   }
 
@@ -7390,20 +7450,6 @@ function renderPlayersPanel(players = {}) {
     }
   });
   chatOpts.appendChild(newGameButton);
-  // Add AI Bot button right underneath New Game:
-  const addBotBtn = document.createElement('button');
-  addBotBtn.type = 'button';
-  addBotBtn.textContent = '+ Add AI Bot 🤖';
-  addBotBtn.style.display = 'block';
-  addBotBtn.style.marginTop = '8px';
-  addBotBtn.addEventListener('click', async () => {
-    addBotBtn.disabled = true;
-    try {
-      await addBotPlayer();
-    } finally {
-      addBotBtn.disabled = false;
-    }
-  });
   chatOpts.appendChild(addBotBtn);
 
   content.appendChild(chatOpts);
