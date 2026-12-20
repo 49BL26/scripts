@@ -5938,12 +5938,25 @@ async function openPairSpymastersModal(players) {
   });
 
   const body = document.createElement('div');
-  body.style.cssText = 'display:flex; flex-direction:column; gap:8px; max-height:55vh; overflow-y:auto; margin:8px 0;';
+  body.style.cssText = 'display:flex; flex-direction:column; gap:8px; max-height:55vh; overflow-y:auto; margin-top:10px;';
 
   function renderScheduleRows() {
     body.replaceChildren();
 
-    // Count how many times each member has been selected so far across rounds
+    // Column headers: Round | Red Team | Blue Team
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:grid; grid-template-columns:68px 1fr 1fr; gap:6px; font-size:12px; font-weight:700; text-transform:uppercase; opacity:0.8;';
+    const hRound = document.createElement('span');
+    hRound.textContent = 'Round';
+    const hRed = document.createElement('span');
+    hRed.textContent = teamLabel('red');
+    hRed.style.color = 'var(--t1-fg)';
+    const hBlue = document.createElement('span');
+    hBlue.textContent = teamLabel('blue');
+    hBlue.style.color = 'var(--t2-fg)';
+    headerRow.append(hRound, hRed, hBlue);
+    body.appendChild(headerRow);
+
     const redUsed = {};
     const blueUsed = {};
     schedule.forEach(s => {
@@ -5956,19 +5969,18 @@ async function openPairSpymastersModal(players) {
 
     schedule.forEach((slot, rIdx) => {
       const row = document.createElement('div');
-      row.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+      row.style.cssText = 'display:grid; grid-template-columns:68px 1fr 1fr; align-items:center; gap:6px;';
 
       const lbl = document.createElement('strong');
-      lbl.textContent = `Round ${rIdx + 1}:`;
-      lbl.style.minWidth = '68px';
+      lbl.textContent = `Round ${rIdx + 1}`;
+      lbl.style.fontSize = '13px';
       row.appendChild(lbl);
 
       const buildTeamSelect = (teamKey, members, usedMap, minUses) => {
         const sel = document.createElement('select');
-        sel.style.flex = '1';
-        sel.style.minWidth = '110px';
+        sel.style.width = '100%';
+        sel.style.minWidth = '0';
 
-        // Keep current selection + any member who hasn't exceeded the current cycle pass
         const available = members.filter(m =>
           m.id === slot[teamKey] || (usedMap[m.id] || 0) <= minUses
         );
@@ -5995,15 +6007,27 @@ async function openPairSpymastersModal(players) {
     });
   }
 
-  renderScheduleRows();
+  // Open the modal FIRST so showModal() does not overwrite modalMessage
+  const modalPromise = showModal({
+    title: 'Pair Spymasters',
+    message: `Cycles indefinitely every New Game (${roundCount} round${roundCount === 1 ? '' : 's'} per cycle):`,
+    dismiss: null,
+    buttons: [
+      { label: 'Clear Schedule', value: 'clear', danger: true },
+      { label: 'Cancel', value: null },
+      { label: 'Save & Apply Round 1', value: 'save', primary: true }
+    ]
+  });
 
-  // Inject our interactive schedule rows into the modal
+  renderScheduleRows();
   const modalMsg = document.getElementById('modal-message');
   if (modalMsg) {
     modalMsg.style.display = 'block';
-    modalMsg.textContent = `Cycles indefinitely every New Game (${roundCount} round${roundCount === 1 ? '' : 's'} per cycle):`;
     modalMsg.appendChild(body);
   }
+
+  const choice = await modalPromise;
+  if (!choice) return;
 
   const choice = await showModal({
     title: 'Pair Spymasters',
