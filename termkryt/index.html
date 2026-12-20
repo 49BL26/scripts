@@ -2372,6 +2372,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     const host = ['generativelanguage', 'googleapis', 'com'].join('.');
     const path = ['v1beta', 'models', 'gemini-3.5-flash-lite:generateContent'].join('/');
     const url = `https://${host}/${path}?key=${encodeURIComponent(cfg.apiKey)}`;
+	const llmStart = Date.now();
     const res = await fetch(url, {
       method: 'POST',
       signal: AbortSignal.timeout(12000),
@@ -2391,6 +2392,8 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     }
     const data = await res.json();
     const reply = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+	const guessedPhase = assistantPrefill?.startsWith('[STATE]') ? 'spymaster' : 'guesser';
+	recordBotLatency(cfg.provider, guessedPhase, Date.now() - llmStart);
     console.log(`[AI Bot ${botLabel} | ${cfg.provider}] reply:`, reply);
     return reply;
   }
