@@ -3026,17 +3026,59 @@ const botFlippedWords = new Set(); // Uppercase board words already flipped by b
 let botFollowUpTimer = null;
 
 // ============================================================
-// BOT WATCHDOG (Checks every 5s, dynamic timeout per provider)
+// ADAPTIVE BOT WATCHDOG (Self-tuning latency + phase-aware)
 // ============================================================
-const BOT_PROVIDER_STALL_MS = {
-  groq: 15000,       // Fast inference (~1-3s) -> re-prompt after 15s
-  gemini: 18000,     // Flash-lite (~2-4s) -> re-prompt after 18s
-  openai: 20000,     // GPT-4o-mini (~2-5s) -> re-prompt after 20s
-  cloudflare: 22000, // Mistral 24B (~3-6s) -> re-prompt after 22s
-  openrouter: 25000, // Variable routing -> re-prompt after 25s
-  nvidia: 55000,     // Reasoning model (60s fetch timeout) -> re-prompt after 55s
-  manual: 300000     // Human copy-paste -> 5 min grace period
+const BOT_BASE_LATENCY_MS = {
+  groq:       { spymaster: 3000,  guesser: 1800 },
+  gemini:     { spymaster: 4000,  guesser: 2200 },
+  openai:     { spymaster: 4500,  guesser: 2500 },
+  cloudflare: { spymaster: 5500,  guesser: 3000 },
+  openrouter: { spymaster: 6500,  guesser: 3500 },
+  nvidia:     { spymaster: 22000, guesser: 14000 },
+  manual:     { spymaster: 120000, guesser: 120000 }
 };
+
+// Tracks live rolling latency: key = `${provider}:${phase}` -> ms
+const botLatencyEMA = new Map();
+
+function recordBotLatency(provider, phase, durationMs) {
+  if (!provider || provider === 'manual' || !Number.isFinite(durationMs)) return;
+  const key = `${provider}:${phase}`;
+  const fallback = BOT_BASE_LATENCY_MS[provider]?.[phase] || 4000;
+  const prev = botLatencyEMA.get(key) ?? fallback;
+  // Clamp outliers (e.g. a 60s timeout) so one spike doesn't ruin future fast recoveries
+  const clamped = Math.min(durationMs, fallback * 4);
+  botLatencyEMA.set(key, Math.round(prev * 0.65 + clamped * 0.35));
+}
+
+function getDynamicStallLimitMs(actor, state) {
+  const provider = actor.bot.provider || 'groq';
+  if (provider === 'manual') return 300000;
+
+  // 1. Zero-API-call path: if guesser already has a cached queue item, it should act in ~5s
+  if (actor.phase === 'guesser') {
+    const clue = state.settings?.clue || {};
+    const qKey = `${actor.id}|${actor.team}|${clue.word}|${clue.number}`;
+    const queued = botGuessQueue.get(qKey);
+    if (Array.isArray(queued) && queued.length > 0) {
+      return 5000;
+    }
+  }
+
+  // 2. Dynamic threshold from observed EMA latency (2.5x expected time + 3s buffer)
+  const key = `${provider}:${actor.phase}`;
+  const expectedMs = botLatencyEMA.get(key)
+    ?? BOT_BASE_LATENCY_MS[provider]?.[actor.phase]
+    ?? 4000;
+
+  // Scale slightly by unrevealed board size (endgame is faster than 25-card opening)
+  const unrevealed = (state.board?.cellsData || []).filter(c => !c.isPlayFlipped).length || 25;
+  const boardFactor = 0.75 + 0.25 * (unrevealed / 25);
+
+  const dynamicLimit = Math.round((expectedMs * boardFactor * 2.5) + 3000);
+  const maxCap = provider === 'nvidia' ? 58000 : 25000;
+  return Math.max(6000, Math.min(maxCap, dynamicLimit));
+}
 
 let botTurnFingerprint = '';
 let botTurnWaitingSince = 0;
@@ -3069,7 +3111,7 @@ function getExpectedBotActors(state) {
   }
 
   const activeTeam = clue.byTeam;
-  return Object.entries(players)
+  const unacted = Object.entries(players)
     .filter(([id, b]) => {
       if (!controlsBot(b) || b.role !== 'player' || b.team !== activeTeam) return false;
       const voted = chat.playerReactionCell?.[id] != null;
@@ -3077,6 +3119,25 @@ function getExpectedBotActors(state) {
       return !voted && !passed;
     })
     .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
+
+  if (unacted.length) return unacted;
+
+  // Also detect consensus deadlock when all bots voted/passed but auto-flip hasn't fired
+  const allTeamGuessers = Object.entries(players).filter(
+    ([, p]) => p && p.team === activeTeam && p.role === 'player'
+  );
+  if (allTeamGuessers.length > 1 && chat.autoFlipEnabled) {
+    const everyoneActed = allTeamGuessers.every(
+      ([id]) => chat.playerReactionCell?.[id] != null || !!chat.passedPlayers?.[id]
+    );
+    if (everyoneActed && checkTeamConsensus(players, chat, activeTeam).winningCellIdx == null) {
+      return Object.entries(players)
+        .filter(([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam)
+        .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
+    }
+  }
+
+  return [];
 }
 
 function startBotWatchdog() {
@@ -3086,10 +3147,8 @@ function startBotWatchdog() {
     if (!liveRoomId || liveHasExitedRoom || !sb) return;
     if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
 
-    // Fetch fresh room state every 5 seconds if any bot exists in the room
     const knownPlayers = window.lastKnownPlayers || {};
-    const hasAnyBot = Object.values(knownPlayers).some(p => p?.isBot);
-    if (!hasAnyBot) return;
+    if (!Object.values(knownPlayers).some(p => p?.isBot)) return;
 
     const { data: latest, error } = await sb
       .from('rooms')
@@ -3115,6 +3174,8 @@ function startBotWatchdog() {
       clue.number ?? '',
       clue.turnTeam || '',
       chat.guessesRemaining ?? '',
+      Object.keys(chat.playerReactionCell || {}).sort().join(','),
+      Object.keys(chat.passedPlayers || {}).sort().join(','),
       pendingBots.map(a => a.id).join(',')
     ].join('|');
 
@@ -3122,34 +3183,29 @@ function startBotWatchdog() {
     if (fp !== botTurnFingerprint) {
       botTurnFingerprint = fp;
       botTurnWaitingSince = now;
-      // Kick off immediately if idle
       if (!botEngineBusy) processBotTurns(latest);
       return;
     }
 
-    // Determine dynamic stall threshold from the active bot(s)'s provider(s)
+    // Dynamic limit based on observed latency, phase, queue state & board size
     const maxAllowedWait = Math.max(
-      ...pendingBots.map(a => BOT_PROVIDER_STALL_MS[a.bot.provider || 'groq'] || 20000)
+      ...pendingBots.map(a => getDynamicStallLimitMs(a, latest))
     );
     const waitedMs = now - botTurnWaitingSince;
 
     if (waitedMs >= maxAllowedWait) {
       console.warn(
-        `[Bot Watchdog] Turn stalled for ${Math.round(waitedMs / 1000)}s ` +
-        `(limit ${Math.round(maxAllowedWait / 1000)}s). Reinitiating...`
+        `[Bot Watchdog] Stalled ${Math.round(waitedMs / 1000)}s ` +
+        `(dynamic limit ${Math.round(maxAllowedWait / 1000)}s). Reinitiating...`
       );
-      // Force-clear stuck busy lock and expired cooldowns
       botEngineBusy = false;
       botBusyStartedAt = 0;
       pendingBots.forEach(a => botProviderCooldowns.delete(a.bot.provider || 'groq'));
-
-      // Reset timer so we give the retry a full window before re-firing again
       botTurnWaitingSince = now;
       await processBotTurns(latest);
     }
-  }, 5000);
+  }, 3000); // Poll every 3s so 5–6s dynamic limits trigger promptly
 }
-
 
 function scheduleBotFollowUp(delayMs = 700) {
   if (botFollowUpTimer) clearTimeout(botFollowUpTimer);
