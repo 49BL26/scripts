@@ -2438,7 +2438,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     body.chat_template_kwargs = { enable_thinking: true };
   }
 
-  const CORS_WORKER_URL = 'https://workers.dev';
+  const CORS_WORKER_URL = 'termkryt-ai.49bl26tk.workers.dev';
   const useWorker = cfg.provider === 'cloudflare' || cfg.provider === 'nvidia';
 
   const res = await fetch(useWorker ? CORS_WORKER_URL : endpoint, {
