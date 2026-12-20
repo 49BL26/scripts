@@ -2354,7 +2354,7 @@ async function promptBotServiceAndKey(forcedProvider = null) {
   return { provider, apiKey };
 }
 
-async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned') {
+async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned', assistantPrefill = '') {
   if (!cfg || cfg.provider === 'manual') {
     const combined = `${systemPrompt}\n\n${userPrompt}`;
     await uiShowText(
