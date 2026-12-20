@@ -2831,9 +2831,11 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     ].filter(Boolean).join('\n');
 
     const assistantPrefill = [
-      `[STATE] ${teamUpper} | Stage: ${stageTag} | Score: ${M} vs ${E}`,
+      `[STATE] ${teamUpper} | Stage: ${stageTag} | Score: ${M} vs ${E}${totalLeftover > 0 ? ` | Leftover: ${totalLeftover}` : ''}`,
       `[OBJECTIVE] ${stageDirective}`,
-      `[CANDIDATE_EVAL] Top cluster & trap check vs ${metrics.assassinWord || 'Assassin'}:`
+      `[1_CLUSTERS_AND_POLYSEMY] Scan ${metrics.myWords.join(', ')} for hypernyms, parts, tools, settings, pop-culture & idioms (and rescue any isolated orphans):`,
+      `[2_TRAP_AND_COLLOCATION_GATE] Rank every unrevealed card against top candidates; reject any clue where ${metrics.assassinWord || 'ASSASSIN'}, ENEMY, or BYSTANDER outranks target #N or forms a tight compound:`,
+      `[3_FINAL_LEGAL_CLUE]`
     ].join('\n');
 
     return { system, user, assistantPrefill };
@@ -5896,6 +5898,163 @@ async function setSummaryDisplayMode(mode) {
   return saved;
 }
 
+function getTeamMembersForPairing(players, team) {
+  return Object.entries(players || {})
+    .filter(([, p]) => p && (p.team === team || (p.role === 'bystander' && p.previousTeam === team)))
+    .map(([id, p]) => ({
+      id,
+      name: `${p.charIcon ? p.charIcon + ' ' : ''}${p.name || 'Player'}${p.isBot ? ' 🤖' : ''}`,
+      isSpymaster: p.role === 'spymaster'
+    }))
+    .sort((a, b) => Number(b.isSpymaster) - Number(a.isSpymaster) || a.name.localeCompare(b.name));
+}
+
+async function openPairSpymastersModal(players) {
+  if (!liveIsHost || !liveRoomId) return;
+
+  const redMembers = getTeamMembersForPairing(players, 'red');
+  const blueMembers = getTeamMembersForPairing(players, 'blue');
+
+  if (!redMembers.length && !blueMembers.length) {
+    await uiAlert('Assign players or bots to Red and Blue teams first.');
+    return;
+  }
+
+  const roundCount = Math.max(1, redMembers.length, blueMembers.length);
+  const existing = Array.isArray(liveRoomSettings?.spymasterSchedule)
+    ? liveRoomSettings.spymasterSchedule
+    : [];
+
+  // Initialize round slots (if odd/uneven, the first member of the smaller team repeats)
+  const schedule = Array.from({ length: roundCount }, (_, r) => {
+    const saved = existing[r] || {};
+    const validRed = redMembers.some(m => m.id === saved.red)
+      ? saved.red
+      : (redMembers[r % Math.max(1, redMembers.length)]?.id || '');
+    const validBlue = blueMembers.some(m => m.id === saved.blue)
+      ? saved.blue
+      : (blueMembers[r % Math.max(1, blueMembers.length)]?.id || '');
+    return { red: validRed, blue: validBlue };
+  });
+
+  const body = document.createElement('div');
+  body.style.cssText = 'display:flex; flex-direction:column; gap:8px; max-height:55vh; overflow-y:auto; margin:8px 0;';
+
+  function renderScheduleRows() {
+    body.replaceChildren();
+
+    // Count how many times each member has been selected so far across rounds
+    const redUsed = {};
+    const blueUsed = {};
+    schedule.forEach(s => {
+      if (s.red) redUsed[s.red] = (redUsed[s.red] || 0) + 1;
+      if (s.blue) blueUsed[s.blue] = (blueUsed[s.blue] || 0) + 1;
+    });
+
+    const minRedUses = redMembers.length ? Math.min(...redMembers.map(m => redUsed[m.id] || 0)) : 0;
+    const minBlueUses = blueMembers.length ? Math.min(...blueMembers.map(m => blueUsed[m.id] || 0)) : 0;
+
+    schedule.forEach((slot, rIdx) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+
+      const lbl = document.createElement('strong');
+      lbl.textContent = `Round ${rIdx + 1}:`;
+      lbl.style.minWidth = '68px';
+      row.appendChild(lbl);
+
+      const buildTeamSelect = (teamKey, members, usedMap, minUses) => {
+        const sel = document.createElement('select');
+        sel.style.flex = '1';
+        sel.style.minWidth = '110px';
+
+        // Keep current selection + any member who hasn't exceeded the current cycle pass
+        const available = members.filter(m =>
+          m.id === slot[teamKey] || (usedMap[m.id] || 0) <= minUses
+        );
+        const pool = available.length ? available : members;
+
+        pool.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.name;
+          if (m.id === slot[teamKey]) opt.selected = true;
+          sel.appendChild(opt);
+        });
+
+        sel.addEventListener('change', () => {
+          schedule[rIdx][teamKey] = sel.value;
+          renderScheduleRows();
+        });
+        return sel;
+      };
+
+      row.appendChild(buildTeamSelect('red', redMembers, redUsed, minRedUses));
+      row.appendChild(buildTeamSelect('blue', blueMembers, blueUsed, minBlueUses));
+      body.appendChild(row);
+    });
+  }
+
+  renderScheduleRows();
+
+  // Inject our interactive schedule rows into the modal
+  const modalMsg = document.getElementById('modal-message');
+  if (modalMsg) {
+    modalMsg.style.display = 'block';
+    modalMsg.textContent = `Cycles indefinitely every New Game (${roundCount} round${roundCount === 1 ? '' : 's'} per cycle):`;
+    modalMsg.appendChild(body);
+  }
+
+  const choice = await showModal({
+    title: 'Pair Spymasters',
+    message: '',
+    dismiss: null,
+    buttons: [
+      { label: 'Clear Schedule', value: 'clear', danger: true },
+      { label: 'Cancel', value: null },
+      { label: 'Save & Apply Round 1', value: 'save', primary: true }
+    ]
+  });
+
+  if (!choice) return;
+
+  const { data: room } = await sb.from('rooms').select('players, settings').eq('id', liveRoomId).single();
+  if (!room) return;
+
+  if (choice === 'clear') {
+    const nextSettings = mergeRoomSettings(room.settings || {}, {
+      spymasterSchedule: null,
+      spymasterRotationIndex: 0
+    });
+    await publishLivePatch({ settings: nextSettings });
+    return;
+  }
+
+  // Save schedule at index 0 and apply Round 1 immediately
+  const nextPlayers = { ...(room.players || {}) };
+  const round1 = schedule[0] || {};
+  Object.entries(nextPlayers).forEach(([id, p]) => {
+    if (!p || p.role === 'bystander') return;
+    if (p.team === 'red') {
+      nextPlayers[id] = normalizePlayerState(p, {
+        team: 'red',
+        role: round1.red === id ? 'spymaster' : 'player'
+      });
+    } else if (p.team === 'blue') {
+      nextPlayers[id] = normalizePlayerState(p, {
+        team: 'blue',
+        role: round1.blue === id ? 'spymaster' : 'player'
+      });
+    }
+  });
+
+  const nextSettings = mergeRoomSettings(room.settings || {}, {
+    spymasterSchedule: schedule,
+    spymasterRotationIndex: 0
+  });
+  await publishLivePatch({ players: nextPlayers, settings: nextSettings });
+}
+
 async function startNewLiveGame() {
   if (!liveIsHost || !liveRoomId) return false;
   await liveBoardWriteQueue;
@@ -5948,6 +6107,13 @@ async function startNewLiveGame() {
     return false;
   }
   const newBoard = createBoardWithKey(room.board, words, layout);
+  const schedule = Array.isArray(room.settings?.spymasterSchedule) && room.settings.spymasterSchedule.length
+    ? room.settings.spymasterSchedule
+    : null;
+  const nextRotationIndex = schedule
+    ? ((Number(room.settings?.spymasterRotationIndex) || 0) + 1) % schedule.length
+    : 0;
+  const activePair = schedule ? schedule[nextRotationIndex] : null;
 
   let redCount = 0;
   let blueCount = 0;
@@ -5960,9 +6126,15 @@ async function startNewLiveGame() {
           : redCount <= blueCount ? 'red' : 'blue';
       if (team === 'red') redCount++;
       else blueCount++;
+
+      const isScheduledSpy = activePair && (
+        (team === 'red' && activePair.red === id) ||
+        (team === 'blue' && activePair.blue === id)
+      );
+
       return [id, normalizePlayerState(player, {
         team,
-        role: 'player',
+        role: isScheduledSpy ? 'spymaster' : 'player',
         forceDisplay: false
       })];
     })
@@ -5973,6 +6145,7 @@ async function startNewLiveGame() {
   const turnTeam = redHasMore ? 'red' : 'blue';
   const settings = {
     ...(room.settings || {}),
+    spymasterRotationIndex: nextRotationIndex,
     clue: { word: null, number: null, byTeam: null, turnTeam },
     gameReview: { rounds: [] },
     chat: {
@@ -7394,6 +7567,11 @@ function renderPlayersPanel(players = {}) {
       });
       advBody.appendChild(clearKeysBtn);
     }
+    const pairSpyBtn = document.createElement('button');
+    pairSpyBtn.type = 'button';
+    pairSpyBtn.textContent = 'Pair Spymasters 🎭';
+    pairSpyBtn.addEventListener('click', () => openPairSpymastersModal(players));
+    advBody.appendChild(pairSpyBtn);
 
     advanced.appendChild(advBody);
   }
