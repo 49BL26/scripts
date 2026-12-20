@@ -2426,8 +2426,8 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
 
   const body = {
     model,
-    temperature: 0.7,
-    max_tokens: (cfg.provider === 'groq' || cfg.provider === 'nvidia') ? 600 : 150,
+    temperature: 0.2,
+    max_tokens: cfg.provider === 'nvidia' ? 900 : (cfg.provider === 'groq' ? 600 : 150),
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt }
@@ -2435,7 +2435,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   };
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
   if (cfg.provider === 'nvidia') {
-    body.chat_template_kwargs = { enable_thinking: false };
+    body.chat_template_kwargs = { enable_thinking: true };
   }
 
   const CORS_WORKER_URL = 'https://termkryt-ai.49bl26tk.workers.dev';
