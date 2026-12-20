@@ -6029,19 +6029,6 @@ async function openPairSpymastersModal(players) {
   const choice = await modalPromise;
   if (!choice) return;
 
-  const choice = await showModal({
-    title: 'Pair Spymasters',
-    message: '',
-    dismiss: null,
-    buttons: [
-      { label: 'Clear Schedule', value: 'clear', danger: true },
-      { label: 'Cancel', value: null },
-      { label: 'Save & Apply Round 1', value: 'save', primary: true }
-    ]
-  });
-
-  if (!choice) return;
-
   const { data: room } = await sb.from('rooms').select('players, settings').eq('id', liveRoomId).single();
   if (!room) return;
 
