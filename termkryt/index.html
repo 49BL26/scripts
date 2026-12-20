@@ -2841,14 +2841,15 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     ? `You may optionally add a second line starting with "CHAT: " (max 100 chars) to briefly explain your pick or coordinate with teammates.`
     : `Do NOT include any CHAT line.`;
 
+
   const strictPickRules = [
     `CRITICAL OUTPUT RULES:`,
-    `- Line 1 MUST be an exact word copied verbatim from Available Unrevealed Words (or PASS).`,
-    `- NEVER output the clue word "${clueWordUpper}" itself on Line 1—output the BOARD WORD you want to touch!`,
-    `- Rank candidates by strongest, most direct semantic or functional connection to "${clueWordUpper}" FIRST before considering obscure idioms or secondary wordplay.`,
+    `- CLOSED VOCABULARY: Every word you output MUST be copied letter-for-letter from Available Unrevealed Words above (or PASS). NEVER invent or output a word that is not explicitly in Available Unrevealed Words.`,
+    `- NEVER output the clue word "${clueWordUpper}" itself.`,
+    `- Output between 1 and ${targetPickCount} board word(s), one per line, ranked from most confident to least confident. Stop as soon as you run out of plausible matches—do NOT pad the list with unrelated or non-board words.`,
     currentTurnGuesses === 0 && clueNum > 0
-      ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—even if the link feels indirect or metaphorical, pick your #1 best-fitting word from Available Unrevealed Words!`
-      : `- If a connection is indirect or metaphorical, still pick the strongest match from Available Unrevealed Words unless you have already found all ${clueNum} cards or every remaining word is a dangerous trap.`
+      ? `- You have made 0 guesses for "${clueWordUpper}" so far. Do NOT output PASS on your first guess—pick your #1 best-fitting word from Available Unrevealed Words.`
+      : `- If no remaining word in Available Unrevealed Words fits "${clueWordUpper}", output PASS.`
   ].join('\n');
 
   if (isBonusGuess) {
@@ -2865,15 +2866,16 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   const targetPickCount = clueNum > 0 ? Math.max(1, remainingForCurrent) : 1;
   return {
-    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Output up to ${targetPickCount} matching board word(s) copied verbatim from Available Unrevealed Words, one per line in ranked order from most confident to least confident (or PASS). ${strictPickRules} ${chatInstruction}`,
-    user: `Available Unrevealed Words: ${unrevealed.join(', ')}\n` +
+    system: `You are ${bot.name}, a ${teamUpper} Field Operative (Guesser). Select matching words ONLY from Available Unrevealed Words (1 to ${targetPickCount} words, one per line, best match first, once good guesses exhausted then PASS). ${strictPickRules} ${chatInstruction}`,
+    user: `Available Unrevealed Words (PICK ONLY FROM THIS EXACT LIST): ${unrevealed.join(', ')}\n` +
           (revealed.length ? `Already Revealed (DO NOT PICK): ${revealed.join(', ')}\n` : '') +
           priorCluesBlock +
           progressNote +
           votesBlock +
           reconNote +
-          `List your top ${targetPickCount} matching board word(s) from Available Unrevealed Words right now (one per line):`
+          `Output your ranked pick(s) from Available Unrevealed Words (one per line, no extra words):`
   };
+
 }
 
 
