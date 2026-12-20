@@ -2466,10 +2466,8 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
   const data = await res.json();
   const msgObj = data?.choices?.[0]?.message || {};
   let reply = (msgObj.content || '').trim();
-  if (!reply && msgObj.reasoning_content) {
-    // Fallback if token cap hit right at the end of reasoning
-    const clueMatch = msgObj.reasoning_content.match(/\b([A-Za-z]{2,})\s*,\s*(\d+)\s*$/);
-    if (clueMatch) reply = `${clueMatch[1].toUpperCase()}, ${clueMatch[2]}`;
+  if (msgObj.reasoning_content) {
+    console.debug(`[AI Bot ${botLabel} | ${cfg.provider}] thought:`, msgObj.reasoning_content);
   }
   console.log(`[AI Bot ${botLabel} | ${cfg.provider}] reply:`, reply);
   return reply;
