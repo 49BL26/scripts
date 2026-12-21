@@ -10243,9 +10243,6 @@ async function performAutoFlipNow(cellIndex) {
     const idx = Number(cellIndex);
     if (!Number.isFinite(idx)) return;
 
-    const idx = Number(cellIndex);
-    if (!Number.isFinite(idx)) return;
-
     // Fetch latest chat votes from Supabase so concurrent bot votes never clobber each other
     if (window.sb && window.liveRoomId) {
       const { data: latestRoom } = await window.sb
