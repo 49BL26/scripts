@@ -14782,6 +14782,56 @@ async function scanWordsLive() {
   const suggestBar = document.createElement('div');
   suggestBar.style.cssText = 'display:none; flex-wrap:wrap; gap:6px; justify-content:center; margin-bottom:8px;';
 
+  let userLenInput = 0;
+  let userMultiMode = null; // null = auto, true = force two words, false = force one word
+
+  const adjustBar = document.createElement('div');
+  adjustBar.style.cssText = 'display:flex; gap:6px; justify-content:space-between; align-items:center; margin-bottom:8px;';
+
+  const btnShorter = document.createElement('button');
+  btnShorter.type = 'button';
+  btnShorter.textContent = 'Shorter (0)';
+  btnShorter.style.cssText = 'flex:1; padding:6px 8px; font-size:12px; font-weight:700; border-radius:8px;';
+
+  const btnWordToggle = document.createElement('button');
+  btnWordToggle.type = 'button';
+  btnWordToggle.textContent = 'Two words';
+  btnWordToggle.style.cssText = 'flex:1; padding:6px 8px; font-size:12px; font-weight:700; border-radius:8px;';
+
+  const btnLonger = document.createElement('button');
+  btnLonger.type = 'button';
+  btnLonger.textContent = 'Longer (0)';
+  btnLonger.style.cssText = 'flex:1; padding:6px 8px; font-size:12px; font-weight:700; border-radius:8px;';
+
+  function updateAdjustButtonsUI() {
+    btnShorter.textContent = userLenInput < 0 ? `Shorter (${userLenInput})` : 'Shorter';
+    btnLonger.textContent = userLenInput > 0 ? `Longer (+${userLenInput})` : 'Longer';
+    btnWordToggle.textContent = userMultiMode === true ? 'One word' : 'Two words';
+  }
+
+  btnShorter.addEventListener('click', () => {
+    userLenInput = Math.max(-5, userLenInput - 1);
+    shownSuggestNorms.clear();
+    updateAdjustButtonsUI();
+    refreshSuggestions(getBlockedWords(currentIdx));
+  });
+
+  btnWordToggle.addEventListener('click', () => {
+    userMultiMode = userMultiMode === true ? false : true;
+    shownSuggestNorms.clear();
+    updateAdjustButtonsUI();
+    refreshSuggestions(getBlockedWords(currentIdx));
+  });
+
+  btnLonger.addEventListener('click', () => {
+    userLenInput = Math.min(5, userLenInput + 1);
+    shownSuggestNorms.clear();
+    updateAdjustButtonsUI();
+    refreshSuggestions(getBlockedWords(currentIdx));
+  });
+
+  adjustBar.append(btnShorter, btnWordToggle, btnLonger);
+
   // 5x5 Mini-Map so user sees progress & can tap any slot to rescan
   const miniGrid = document.createElement('div');
   miniGrid.style.cssText = 'display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-bottom:6px;';
@@ -14873,7 +14923,7 @@ async function scanWordsLive() {
   const msgEl = document.getElementById('modal-message');
   if (msgEl) {
     msgEl.style.display = 'block';
-    msgEl.replaceChildren(wrap, cueBanner, suggestBar, miniGrid);
+    msgEl.replaceChildren(wrap, cueBanner, suggestBar, adjustBar, miniGrid);
   }
 
   try {
@@ -14973,6 +15023,9 @@ async function scanWordsLive() {
   function resetCardAttempt() {
     lastSoloCand = '';
     soloStreak = 0;
+    userLenInput = 0;
+    userMultiMode = null;
+    updateAdjustButtonsUI();
     cardScanStart = Date.now();
     lastSuggestRefresh = 0;
     shownSuggestNorms.clear();
@@ -15026,9 +15079,15 @@ async function scanWordsLive() {
   }
 
   function refreshSuggestions(blocked) {
+    const reads = recentLowReads.length
+      ? recentLowReads
+      : [{ text: '', multi: false, len: 5 }];
+
     const merged = new Map();
-    for (const item of recentLowReads) {
-      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi, item.len)) {
+    for (const item of reads) {
+      const adjLen = Math.max(2, (item.len || 5) + userLenInput);
+      const effMulti = userMultiMode !== null ? userMultiMode : item.multi;
+      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen)) {
         const prev = merged.get(cand.norm);
         if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
       }
@@ -15039,8 +15098,10 @@ async function scanWordsLive() {
 
     if (!top3.length && shownSuggestNorms.size > 0) {
       shownSuggestNorms.clear();
-      for (const item of recentLowReads) {
-        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi, item.len)) {
+      for (const item of reads) {
+        const adjLen = Math.max(2, (item.len || 5) + userLenInput);
+        const effMulti = userMultiMode !== null ? userMultiMode : item.multi;
+        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen)) {
           const prev = merged.get(cand.norm);
           if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
         }
@@ -15095,9 +15156,12 @@ async function scanWordsLive() {
       if (stopped) break;
 
       const rawText = resUp?.data?.text || '';
-      const multiOnly = hasTextGap(rawText, upCtx, cropW, cropH);
+      const multiOnly = userMultiMode !== null ? userMultiMode : hasTextGap(rawText, upCtx, cropW, cropH);
       const estLen = estimateWordLength(rawText, upCtx, cropW, cropH, resUp?.data);
-      const match = matchDictWord(rawText, blocked, multiOnly);
+      const adjustedText = userLenInput !== 0
+        ? rawText.padEnd(Math.max(2, norm(rawText).length + userLenInput), ' ')
+        : rawText;
+      const match = matchDictWord(adjustedText, blocked, multiOnly);
       let lockedMatch = null;
 
       if (match) {
