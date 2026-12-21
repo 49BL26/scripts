@@ -1293,7 +1293,6 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 
 
     <!-- ===== SPYMASTER ===== -->
-	
     <div class="control-group" id="g-spy">
         <label for="spy-action">Action:</label>
         <select id="spy-action" onchange="updateStats()">
@@ -1305,6 +1304,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
             <option value="red">Red</option>
             <option value="blue">Blue</option>
         </select>
+        <button type="button" id="btn-spy-curtain" onclick="toggleSpymasterCurtain()">🙈 Hide Unrevealed Cards</button>
     </div>
 
     <!-- ===== SETUP ===== -->
@@ -4749,6 +4749,11 @@ function applyLiveRoomState(state) {
 
   // Update permissions/role before rendering the board.
   const me = state.players?.[livePlayerId];
+  if (me && me.spyCurtainPin === null && typeof spyCurtainLocked !== 'undefined' && spyCurtainLocked) {
+  spyCurtainLocked = false;
+  spyCurtainPin = null;
+  if (typeof updateSpyCurtainUI === 'function') updateSpyCurtainUI();
+}
   liveRole = me?.role ?? null;
   liveTeam = me?.team ?? null;
 
@@ -8767,6 +8772,21 @@ if (!player.isHost) {
   identity.appendChild(controls);
   row.appendChild(identity);
 
+if (player.role === 'spymaster' && player.spyCurtainPin) {
+  const unlockBtn = document.createElement('button');
+  unlockBtn.type = 'button';
+  unlockBtn.textContent = `🔓 Unlock (${player.spyCurtainPin})`;
+  unlockBtn.style.cssText = 'margin-top:4px; font-size:11px; padding:3px 7px;';
+  unlockBtn.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    await hostUnlockSpyCurtain(id);
+    renderPlayersPanel(players);
+  });
+  row.appendChild(unlockBtn);
+}
+
+
     // Bystanders: Make display (default OFF)
     if (isBystanderRole(player.role)) {
       const dispLbl = document.createElement('label');
@@ -12349,6 +12369,149 @@ function addRandomWord() {
     saveCurrentState();
 }
 
+/* ============================================================
+   SPYMASTER PRIVACY CURTAIN (4-Digit PIN Lock)
+   ============================================================ */
+let spyCurtainPin = null;
+let spyCurtainLocked = false;
+
+function updateSpyCurtainUI() {
+  const boardEl = document.getElementById('board');
+  const btn = document.getElementById('btn-spy-curtain');
+
+  // Preserve solitaire-blind if Solitaire mode is active; otherwise follow curtain lock
+  const isSolitaire = typeof solitaireSession !== 'undefined' && !!solitaireSession.role;
+  const isLiveNonSpy = !!window.liveRoomId && window.liveRole !== 'spymaster';
+
+  if (boardEl && !isSolitaire && !isLiveNonSpy) {
+    boardEl.classList.toggle('solitaire-blind', spyCurtainLocked);
+  }
+
+  if (btn) {
+    btn.textContent = spyCurtainLocked
+      ? '👁️ Show Unrevealed Cards'
+      : '🙈 Hide Unrevealed Cards';
+  }
+}
+
+async function toggleSpymasterCurtain() {
+  // --- UNLOCKING ---
+  if (spyCurtainLocked) {
+    const entered = await uiPrompt(
+      'Enter the 4-digit numeric PIN to reveal unrevealed card colors:',
+      '',
+      { title: 'Unlock Spymaster View', okLabel: 'Unlock' }
+    );
+    if (entered === null) return;
+
+    if (String(entered).trim() !== spyCurtainPin) {
+      await uiAlert('Incorrect 4-digit PIN.', 'Access Denied');
+      return;
+    }
+
+    spyCurtainLocked = false;
+    spyCurtainPin = null;
+    updateSpyCurtainUI();
+
+    // Sync unlocked state if in a live room
+    if (window.liveRoomId && window.livePlayerId && typeof window.sb !== 'undefined') {
+      await syncSpyCurtainToRoom(null);
+    }
+    return;
+  }
+
+  // --- LOCKING ---
+  const rawPin = await uiPrompt(
+    'Set a 4-digit numeric PIN (0000–9999) to hide unrevealed card colors:',
+    '',
+    { title: 'Hide Unrevealed Cards', okLabel: 'Lock' }
+  );
+  if (rawPin === null) return;
+
+  const cleanPin = String(rawPin).trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    await uiAlert('Please enter an exact 4-digit numeric PIN (e.g., 1234).', 'Invalid PIN');
+    return;
+  }
+
+  spyCurtainPin = cleanPin;
+  spyCurtainLocked = true;
+  updateSpyCurtainUI();
+
+  // Sync PIN to room so the Host can inspect or manually unlock it
+  if (window.liveRoomId && window.livePlayerId && typeof window.sb !== 'undefined') {
+    await syncSpyCurtainToRoom(cleanPin);
+  }
+}
+
+async function syncSpyCurtainToRoom(pinOrNull) {
+  try {
+    const { data: room } = await window.sb
+      .from('rooms')
+      .select('players, board, settings')
+      .eq('id', window.liveRoomId)
+      .single();
+    if (!room?.players?.[window.livePlayerId]) return;
+
+    const nextPlayers = { ...room.players };
+    nextPlayers[window.livePlayerId] = {
+      ...nextPlayers[window.livePlayerId],
+      spyCurtainPin: pinOrNull
+    };
+
+    await window.sb
+      .from('rooms')
+      .update({ players: nextPlayers, updated_at: new Date().toISOString() })
+      .eq('id', window.liveRoomId);
+  } catch (e) {
+    console.warn('Could not sync spymaster curtain PIN:', e);
+  }
+}
+
+async function hostUnlockSpyCurtain(targetPlayerId) {
+  if (!window.liveIsHost || !window.liveRoomId || !targetPlayerId) return;
+
+  // If the host is unlocking themselves
+  if (targetPlayerId === window.livePlayerId) {
+    spyCurtainLocked = false;
+    spyCurtainPin = null;
+    updateSpyCurtainUI();
+  }
+
+  await syncSpyCurtainForPlayer(targetPlayerId, null);
+}
+
+async function syncSpyCurtainForPlayer(pid, pinOrNull) {
+  const { data: room } = await window.sb
+    .from('rooms')
+    .select('players, board, settings')
+    .eq('id', window.liveRoomId)
+    .single();
+  if (!room?.players?.[pid]) return;
+
+  const nextPlayers = { ...room.players };
+  nextPlayers[pid] = {
+    ...nextPlayers[pid],
+    spyCurtainPin: pinOrNull
+  };
+
+  const { data: updated } = await window.sb
+    .from('rooms')
+    .update({ players: nextPlayers, updated_at: new Date().toISOString() })
+    .eq('id', window.liveRoomId)
+    .select('players, board, settings')
+    .single();
+
+  if (updated && window.liveChannel) {
+    window.liveChannel.send({
+      type: 'broadcast',
+      event: 'room-state',
+      payload: { state: updated, sender: window.livePlayerId }
+    });
+  }
+}
+
+
 /* ===== COMMAND PALETTE (press ` to open) ===== */
 function executeCommand(raw) {
     const args = raw.trim().split(/\s+/);
@@ -12377,6 +12540,7 @@ function executeCommand(raw) {
 		'ghost':           () => ghostifySelf(),
 		'end':             () => endLiveGameAsHost(),
 		'exit':            () => exitLiveGame(),
+		'code': 		   () => { if (spyCurtainLocked && spyCurtainPin) { uiAlert(`Current Spymaster PIN: ${spyCurtainPin}`, 'Passcode');} else { uiAlert('No Spymaster passcode is currently active.', 'Passcode');}},
 		'kick':            async () => { const id = await uiPrompt('Kick who?', ''); if (id) kickLivePlayer(id); },
 		'j':               () => joinGame(prompt('What is the room code?')),
 		'jubilee':         () => clearSessionBanlist(),
@@ -13083,6 +13247,7 @@ cell.addEventListener('click', (e) => {
     });
     handleModeChange();
     updateStats();
+	if (typeof updateSpyCurtainUI === 'function') updateSpyCurtainUI();
     if (window.LiveChat && typeof window.LiveChat.refreshReactions === 'function') {
       window.LiveChat.refreshReactions();
     }
