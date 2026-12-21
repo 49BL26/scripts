@@ -2400,16 +2400,29 @@ const { error } = await sb.from('rooms').insert({
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
 const BOT_STEP_DELAY_MS = 575;
 
-// Model complexity tiers for chat verbosity & teammate deference
-const BOT_MODEL_TIERS = {
-  nvidia: 'strong',
-  openai: 'strong',
-  groq: 'strong',
-  openrouter: 'strong',
-  manual: 'strong',
-  gemini: 'basic',
-  cloudflare: 'basic'
+// Model complexity tiers: caveman (1) < basic (2) < intermediate (3) < advanced (4)
+const BOT_TIER_RANK = {
+  caveman: 1,
+  basic: 2,
+  intermediate: 3,
+  advanced: 4
 };
+
+const BOT_MODEL_TIERS = {
+  nvidia: 'advanced',
+  openai: 'advanced',
+  groq: 'intermediate',
+  openrouter: 'intermediate',
+  manual: 'advanced',
+  cloudflare: 'basic',
+  gemini: 'caveman'
+};
+
+function getBotTier(bot) {
+  if (bot?.tier && BOT_TIER_RANK[bot.tier]) return bot.tier;
+  return BOT_MODEL_TIERS[bot?.provider] || 'basic';
+}
+
 
 let botEngineBusy = false;
 const botProviderCooldowns = new Map();
