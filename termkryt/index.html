@@ -4852,6 +4852,9 @@ async function joinGame(code) {
   }
 
   const { data, error } = await sb.from('rooms').select('*').eq('id', code).single();
+  if (error || !data) {
+    alert('Room not found');
+    clearLiveSession();
     return;
   }
 
