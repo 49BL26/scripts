@@ -2398,7 +2398,7 @@ const { error } = await sb.from('rooms').insert({
 // AI BOT PLAYER ENGINE (Self-Naming, Anti-Cheat, Host-Safe)
 // ============================================================
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
-const BOT_STEP_DELAY_MS = 575;
+const BOT_STEP_DELAY_MS = 2200;
 
 // Model complexity tiers: caveman (1) < basic (2) < intermediate (3) < advanced (4)
 const BOT_TIER_RANK = {
@@ -2940,6 +2940,65 @@ function getTeamChatHistory(settings, players, team, limit = 12) {
     });
 }
 
+function extractTeamConsensusPicks(state, team, clueWordUpper) {
+  const cells = state.board?.cellsData || state.board?.cells || [];
+  const players = state.players || {};
+  const chat = state.settings?.chat || {};
+  const unrevealedSet = new Set(
+    cells
+      .filter(c => !c.isPlayFlipped && c.text)
+      .map(c => c.text.trim().toUpperCase())
+  );
+  unrevealedSet.delete(clueWordUpper);
+
+  const scores = new Map(); // WORD -> { points, voters: Set }
+  const addScore = (word, pts, who) => {
+    if (!unrevealedSet.has(word)) return;
+    const cur = scores.get(word) || { points: 0, voters: new Set() };
+    cur.points += pts;
+    if (who) cur.voters.add(who);
+    scores.set(word, cur);
+  };
+
+  // 1. Weight active board votes heavily (3 pts per vote)
+  for (const [cIdx, voters] of Object.entries(chat.reactions || {})) {
+    const word = (cells[Number(cIdx)]?.text || '').trim().toUpperCase();
+    for (const [pid, info] of Object.entries(voters || {})) {
+      const p = players[pid] || {};
+      if ((p.team || team) !== team) continue;
+      const tierBonus = p.isBot ? (BOT_TIER_RANK[getBotTier(p)] || 1) * 0.25 : 1.5;
+      addScore(word, 3 + tierBonus, info?.name || pid);
+    }
+  }
+
+  // 2. Scan recent same-team chat messages (last 8) for nominated board words
+  const recentMsgs = (chat.messages || [])
+    .filter(m => m && m.text && (m.team || players[m.playerId]?.team) === team)
+    .slice(-8);
+
+  for (const m of recentMsgs) {
+    const p = players[m.playerId] || {};
+    const tierBonus = p.isBot ? (BOT_TIER_RANK[getBotTier(p)] || 1) * 0.2 : 1.2;
+    const tokens = String(m.text).toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').split(/\s+/);
+    const mentioned = [];
+    for (const tok of tokens) {
+      if (unrevealedSet.has(tok) && !mentioned.includes(tok)) {
+        mentioned.push(tok);
+      }
+    }
+    // First word mentioned in a message gets 2.0 pts, 2nd gets 1.2 pts, 3rd gets 0.8 pts
+    mentioned.forEach((w, idx) => {
+      const posWeight = idx === 0 ? 2.0 : idx === 1 ? 1.2 : 0.8;
+      addScore(w, posWeight + tierBonus, m.name || m.playerId);
+    });
+  }
+
+  return [...scores.entries()]
+    .map(([word, info]) => ({ word, points: info.points, supporters: info.voters.size }))
+    .sort((a, b) => b.points - a.points || b.supporters - a.supporters);
+}
+
+
 async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
   const cells = board?.cellsData || board?.cells || [];
@@ -3275,9 +3334,9 @@ function getDynamicStallLimitMs(actor, state) {
   const unrevealed = (state.board?.cellsData || []).filter(c => !c.isPlayFlipped).length || 25;
   const boardFactor = 0.75 + 0.25 * (unrevealed / 25);
 
-  const dynamicLimit = Math.round((expectedMs * boardFactor * 2.5) + 3000);
-  const maxCap = provider === 'nvidia' ? 58000 : 25000;
-  return Math.max(6000, Math.min(maxCap, dynamicLimit));
+  const dynamicLimit = Math.round((expectedMs * boardFactor * 2.5) + 5000);
+  const maxCap = provider === 'nvidia' ? 58000 : 30000;
+  return Math.max(12000, Math.min(maxCap, dynamicLimit));
 }
 
 let botTurnFingerprint = '';
@@ -3626,17 +3685,21 @@ async function processBotTurns(state) {
   const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
   const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
 
-  // 1. Pick any bot on the team that hasn't voted or passed yet 
+  // Sort bots from highest tier to lowest so stronger models speak first in chat
+  teamBots.sort(([, a], [, b]) =>
+    (BOT_TIER_RANK[getBotTier(b)] || 2) - (BOT_TIER_RANK[getBotTier(a)] || 2)
+  );
+
+  // 1. Pick any bot on the team that hasn't voted or passed yet
   let nextBotEntry = teamBots.find(([id]) => {
     const voted = chat.playerReactionCell?.[id] != null;
     const passed = !!chat.passedPlayers?.[id];
     return !voted && !passed;
   });
   let isReconsideration = false;
+  let forceFinalConsensus = false;
 
-  // 2. Deadlock breaker: ONLY if there are multiple players (human or bot) on
-  //    this team, everyone has already voted/passed, and votes are still sitting
-  //    with insufficient votes to reach the auto-flip threshold
+  // 2. Consensus convergence when everyone voted/passed but votes are split
   const allTeamGuessers = Object.entries(players).filter(
     ([, p]) => p && p.team === activeTeam && p.role === 'player'
   );
@@ -3651,11 +3714,10 @@ async function processBotTurns(state) {
       if (consensus.winningCellIdx == null) {
         const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
         const maxReconSteps = teamBots.length * 2;
-        if (reconCount < maxReconSteps) {
-          nextBotEntry = teamBots[reconCount % teamBots.length];
-          isReconsideration = true;
-          botRoundConsensusRounds.set(roundKey, reconCount + 1);
-        }
+        nextBotEntry = teamBots[reconCount % teamBots.length];
+        isReconsideration = true;
+        forceFinalConsensus = reconCount >= maxReconSteps;
+        botRoundConsensusRounds.set(roundKey, reconCount + 1);
       }
     }
   }
@@ -3776,6 +3838,32 @@ async function processBotTurns(state) {
 
     let pickLine = '';
     let chatMsg = null;
+
+    // During reconsideration (or final tie-break), converge on the team's #1 consensus word
+    if (isReconsideration) {
+      const consensusList = extractTeamConsensusPicks(freshRoom, activeTeam, String(fClue.word || '').toUpperCase());
+      const topPick = consensusList[0]?.word;
+      const myCurrentCell = fChat.playerReactionCell?.[botId];
+      const myCurrentWord = myCurrentCell != null ? (fCells[Number(myCurrentCell)]?.text || '').trim().toUpperCase() : '';
+
+      if (topPick && (topPick !== myCurrentWord || forceFinalConsensus)) {
+        const targetIdx = fCells.findIndex(
+          c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === topPick
+        );
+        if (targetIdx >= 0) {
+          const agreeMsg = `Good call team—switching my vote to ${topPick} to lock it in.`;
+          await sendBotChatMessage(botId, bot, agreeMsg, freshRoom.settings);
+          if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+          window.__botFlippedWords.add(topPick);
+          await window.LiveChat.castBotVote(botId, bot, targetIdx);
+          scheduleBotFollowUp(1200);
+          return;
+        }
+      } else if (forceFinalConsensus) {
+        await castBotPass(`We're split on ${fClue.word}—passing to stay safe.`);
+        return;
+      }
+    }
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
