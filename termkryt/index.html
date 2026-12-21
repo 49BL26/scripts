@@ -14628,62 +14628,79 @@ async function scanWordsLive() {
   }
 
 
-  function filterPool(cleanLen, blockedSet, excludeNorms, multiOnly) {
-    const minLen = Math.max(2, cleanLen - 1);
-    const maxLen = cleanLen + 1;
-    return dictList.filter(entry =>
-      !blockedSet.has(entry.norm) &&
-      (!excludeNorms || !excludeNorms.has(entry.norm)) &&
-      entry.norm.length >= minLen &&
-      entry.norm.length <= maxLen &&
-      (!multiOnly || entry.isMultiWord)
-    );
+  function getFirstVowel(word) {
+    const m = String(word || '').toUpperCase().match(/[AEIOUY]/);
+    return m ? m[0] : null;
   }
 
-  function matchDictWord(raw, blockedSet, multiOnly = false) {
+  function vowelCertaintyBoost(vowel) {
+    if (!vowel) return 0;
+    if (vowel === 'E') return 0.08;
+    if (vowel === 'Y') return 0.28;
+    return 0.16; // A, I, O, U
+  }
+
+  function filterPool(cleanLen, blockedSet, excludeNorms, multiOnly, strictMulti = false, firstVowel = null) {
+    const minLen = Math.max(2, cleanLen - 1);
+    const maxLen = cleanLen + 1;
+    return dictList.filter(entry => {
+      if (blockedSet.has(entry.norm)) return false;
+      if (excludeNorms && excludeNorms.has(entry.norm)) return false;
+      if (multiOnly && !entry.isMultiWord) return false;
+      if (userMultiMode === false && entry.isMultiWord) return false;
+      if (firstVowel && getFirstVowel(entry.norm) !== firstVowel) return false;
+      // When strict two-word mode is toggled on, show all available two-word entries regardless of length
+      if (strictMulti && multiOnly) return true;
+      return entry.norm.length >= minLen && entry.norm.length <= maxLen;
+    });
+  }
+
+  function matchDictWord(raw, blockedSet, multiOnly = false, strictMulti = false, firstVowel = null) {
     const clean = norm(raw);
     if (clean.length < 2) return null;
-    let candidates = filterPool(clean.length, blockedSet, null, multiOnly);
-    // Fallback to single-word pool if multi-word gap was a false alarm
-    if (!candidates.length && multiOnly) {
-      candidates = filterPool(clean.length, blockedSet, null, false);
+    let candidates = filterPool(clean.length, blockedSet, null, multiOnly, strictMulti, firstVowel);
+    if (!candidates.length && multiOnly && !strictMulti) {
+      candidates = filterPool(clean.length, blockedSet, null, false, false, firstVowel);
     }
+    const boost = vowelCertaintyBoost(firstVowel);
     let best = { norm: '', display: null, sim: 0 };
     for (let i = 0; i < candidates.length; i++) {
       const entry = candidates[i];
-      const s = similarity(clean, entry.norm);
+      const s = Math.min(1, similarity(clean, entry.norm) + boost);
       if (s > best.sim) best = { norm: entry.norm, display: entry.display, sim: s };
     }
     return best.sim >= 0.72 ? best : null;
   }
 
-  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3, multiOnly = false, estLen = 0) {
+  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3, multiOnly = false, estLen = 0, strictMulti = false, firstVowel = null) {
     const clean = norm(raw);
     const targetLen = estLen >= 2 ? estLen : clean.length;
-    if (clean.length < 1 && targetLen < 2) return [];
+    if (clean.length < 1 && targetLen < 2 && !strictMulti && !firstVowel) return [];
 
-    // Try strict ±1 length window first, widen to ±2 if fewer than 3 matches exist
-    let candidates = filterPool(targetLen, blockedSet, excludeNorms, multiOnly);
-    if (candidates.length < limit) {
+    let candidates = filterPool(targetLen, blockedSet, excludeNorms, multiOnly, strictMulti, firstVowel);
+    if (candidates.length < limit && !(strictMulti && multiOnly)) {
       candidates = dictList.filter(entry =>
         !blockedSet.has(entry.norm) &&
         (!excludeNorms || !excludeNorms.has(entry.norm)) &&
-        Math.abs(entry.norm.length - targetLen) <= 2 &&
-        (!multiOnly || entry.isMultiWord)
+        (!multiOnly || entry.isMultiWord) &&
+        (userMultiMode !== false || !entry.isMultiWord) &&
+        (!firstVowel || getFirstVowel(entry.norm) === firstVowel) &&
+        Math.abs(entry.norm.length - targetLen) <= 2
       );
     }
-    if (!candidates.length && multiOnly) {
-      candidates = filterPool(targetLen, blockedSet, excludeNorms, false);
+    if (!candidates.length && multiOnly && !strictMulti) {
+      candidates = filterPool(targetLen, blockedSet, excludeNorms, false, false, firstVowel);
     }
 
+    const boost = vowelCertaintyBoost(firstVowel);
     const scored = [];
     for (let i = 0; i < candidates.length; i++) {
       const entry = candidates[i];
-      const charSim = clean.length >= 2 ? similarity(clean, entry.norm) : 0.4;
+      const charSim = clean.length >= 2 ? similarity(clean, entry.norm) : 0.45;
       const lenDiff = Math.abs(entry.norm.length - targetLen);
-      const lenScore = Math.max(0, 1 - lenDiff * 0.25); // 1.0 = exact length, 0.75 = ±1, 0.5 = ±2
-      const combined = charSim * 0.7 + lenScore * 0.3;
-      if (combined >= 0.38) {
+      const lenScore = (strictMulti && multiOnly) ? 0.85 : Math.max(0, 1 - lenDiff * 0.25);
+      const combined = Math.min(1, charSim * 0.7 + lenScore * 0.3 + boost);
+      if (combined >= 0.35 || strictMulti || firstVowel) {
         scored.push({ norm: entry.norm, display: entry.display, sim: combined });
       }
     }
@@ -14784,6 +14801,8 @@ async function scanWordsLive() {
 
   let userLenInput = 0;
   let userMultiMode = null; // null = auto, true = force two words, false = force one word
+  let userFirstVowel = null; // null or 'A' | 'E' | 'I' | 'O' | 'U' | 'Y'
+
 
   const adjustBar = document.createElement('div');
   adjustBar.style.cssText = 'display:flex; gap:6px; justify-content:space-between; align-items:center; margin-bottom:8px;';
@@ -14807,7 +14826,16 @@ async function scanWordsLive() {
     btnShorter.textContent = userLenInput < 0 ? `Shorter (${userLenInput})` : 'Shorter';
     btnLonger.textContent = userLenInput > 0 ? `Longer (+${userLenInput})` : 'Longer';
     btnWordToggle.textContent = userMultiMode === true ? 'One word' : 'Two words';
+    btnWordToggle.style.background = userMultiMode === true ? '#1976d2' : '';
+    btnWordToggle.style.color = userMultiMode === true ? '#fff' : '';
+    Object.entries(vowelButtons).forEach(([v, btn]) => {
+      const active = userFirstVowel === v;
+      btn.style.background = active ? '#1976d2' : '';
+      btn.style.color = active ? '#fff' : '';
+      btn.style.borderColor = active ? '#0d47a1' : '';
+    });
   }
+
 
   btnShorter.addEventListener('click', () => {
     userLenInput = Math.max(-5, userLenInput - 1);
@@ -14906,8 +14934,7 @@ async function scanWordsLive() {
         keepOpen: true,
         action: () => {
           currentIdx = (currentIdx + 1) % 25;
-          lastSoloCand = '';
-          soloStreak = 0;
+          resetCardAttempt();
           refreshMiniMap();
         }
       },
@@ -14923,7 +14950,7 @@ async function scanWordsLive() {
   const msgEl = document.getElementById('modal-message');
   if (msgEl) {
     msgEl.style.display = 'block';
-    msgEl.replaceChildren(wrap, cueBanner, suggestBar, adjustBar, miniGrid);
+    msgEl.replaceChildren(wrap, cueBanner, suggestBar, adjustBar, vowelBar, miniGrid);
   }
 
   try {
@@ -15025,6 +15052,7 @@ async function scanWordsLive() {
     soloStreak = 0;
     userLenInput = 0;
     userMultiMode = null;
+    userFirstVowel = null;
     updateAdjustButtonsUI();
     cardScanStart = Date.now();
     lastSuggestRefresh = 0;
@@ -15087,7 +15115,8 @@ async function scanWordsLive() {
     for (const item of reads) {
       const adjLen = Math.max(2, (item.len || 5) + userLenInput);
       const effMulti = userMultiMode !== null ? userMultiMode : item.multi;
-      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen)) {
+      const strictMulti = userMultiMode === true;
+      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen, strictMulti, userFirstVowel)) {
         const prev = merged.get(cand.norm);
         if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
       }
@@ -15098,10 +15127,11 @@ async function scanWordsLive() {
 
     if (!top3.length && shownSuggestNorms.size > 0) {
       shownSuggestNorms.clear();
-      for (const item of reads) {
-        const adjLen = Math.max(2, (item.len || 5) + userLenInput);
-        const effMulti = userMultiMode !== null ? userMultiMode : item.multi;
-        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen)) {
+    for (const item of reads) {
+      const adjLen = Math.max(2, (item.len || 5) + userLenInput);
+      const effMulti = userMultiMode !== null ? userMultiMode : item.multi;
+      const strictMulti = userMultiMode === true;
+      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, effMulti, adjLen, strictMulti, userFirstVowel)) {
           const prev = merged.get(cand.norm);
           if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
         }
@@ -15161,7 +15191,7 @@ async function scanWordsLive() {
       const adjustedText = userLenInput !== 0
         ? rawText.padEnd(Math.max(2, norm(rawText).length + userLenInput), ' ')
         : rawText;
-      const match = matchDictWord(adjustedText, blocked, multiOnly);
+      const match = matchDictWord(adjustedText, blocked, multiOnly, userMultiMode === true, userFirstVowel);
       let lockedMatch = null;
 
       if (match) {
