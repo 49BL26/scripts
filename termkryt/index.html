@@ -14778,10 +14778,10 @@ async function scanWordsLive() {
   video.muted = true;
   video.style.cssText = 'width:100%; height:100%; object-fit:cover; display:block;';
 
-  // Single-word upright reticle
+  // Single-word upright reticle (raised to align with the active OCR band)
   const reticle = document.createElement('div');
   reticle.style.cssText = [
-    'position:absolute; inset:38% 18%; border:3px solid #00ff88; border-radius:10px;',
+    'position:absolute; top:24%; bottom:52%; left:18%; right:18%; border:3px solid #00ff88; border-radius:10px;',
     'box-shadow:0 0 0 9999px rgba(0,0,0,0.55); pointer-events:none; transition:border-color 0.15s, transform 0.15s;',
     'display:flex; align-items:flex-end; justify-content:center; padding-bottom:4px;'
   ].join('');
@@ -14790,8 +14790,15 @@ async function scanWordsLive() {
   guideLabel.style.cssText = 'font-size:10px; font-weight:700; color:rgba(0,255,136,0.85); letter-spacing:1px;';
   guideLabel.textContent = 'CENTER WORD HERE';
   reticle.appendChild(guideLabel);
-  wrap.append(video, reticle);
 
+  const lockFlash = document.createElement('div');
+  lockFlash.style.cssText = [
+    'position:absolute; inset:0; display:none; align-items:center; justify-content:center; padding:16px;',
+    'background:rgba(15,23,42,0.86); color:#00ff88; font-size:28px; font-weight:900; letter-spacing:1px;',
+    'text-align:center; text-transform:uppercase; pointer-events:none; z-index:4;'
+  ].join('');
+
+  wrap.append(video, reticle, lockFlash);
 
   const cueBanner = document.createElement('div');
   cueBanner.style.cssText = 'font-size:14px; font-weight:800; text-align:center; padding:6px 10px; border-radius:8px; background:#1976d2; color:#fff; margin-bottom:8px;';
@@ -15097,10 +15104,17 @@ async function scanWordsLive() {
     if (navigator.vibrate) navigator.vibrate(65);
     reticle.style.borderColor = '#ffeb3b';
     reticle.style.transform = 'scale(1.03)';
-    setTimeout(() => {
-      reticle.style.borderColor = '#00ff88';
-      reticle.style.transform = 'scale(1)';
-    }, 280);
+    lockFlash.textContent = displayWord.toUpperCase();
+    lockFlash.style.display = 'flex';
+    suggestBar.style.display = 'none';
+
+    await new Promise(r => setTimeout(r, 1000));
+
+    lockFlash.style.display = 'none';
+    reticle.style.borderColor = '#00ff88';
+    reticle.style.transform = 'scale(1)';
+
+    if (stopped) return true;
 
     const prevIdx = currentIdx;
     resetCardAttempt();
@@ -15188,7 +15202,7 @@ async function scanWordsLive() {
   // Continuous async OCR loop
   (async function scanLoop() {
     while (!stopped) {
-      if (!video.videoWidth || !worker) {
+      if (!video.videoWidth || !worker || lockFlash.style.display === 'flex') {
         await new Promise(r => setTimeout(r, 120));
         continue;
       }
@@ -15196,11 +15210,17 @@ async function scanWordsLive() {
       const vw = video.videoWidth;
       const vh = video.videoHeight;
 
-      // Match reticle inset (38% top/bottom, 18% left/right)
-      const rx = vw * 0.18;
-      const ry = vh * 0.38;
-      const rw = vw * 0.64;
-      const rh = vh * 0.24;
+      // Match raised reticle (top: 24%, height: 24%, left/right: 18%) inside object-fit: cover
+      const coverScale = Math.max(wrap.clientWidth / vw, wrap.clientHeight / vh);
+      const visW = wrap.clientWidth / coverScale;
+      const visH = wrap.clientHeight / coverScale;
+      const offX = (vw - visW) / 2;
+      const offY = (vh - visH) / 2;
+      const rx = offX + visW * 0.18;
+      const ry = offY + visH * 0.24;
+      const rw = visW * 0.64;
+      const rh = visH * 0.24;
+
 
       upCtx.drawImage(video, rx, ry, rw, rh, 0, 0, cropW, cropH);
       enhanceContrast(upCtx, cropW, cropH);
