@@ -2275,6 +2275,17 @@ const { error } = await sb.from('rooms').insert({
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
 const BOT_STEP_DELAY_MS = 575;
 
+// Model complexity tiers for chat verbosity & teammate deference
+const BOT_MODEL_TIERS = {
+  nvidia: 'strong',
+  openai: 'strong',
+  groq: 'strong',
+  openrouter: 'strong',
+  manual: 'strong',
+  gemini: 'basic',
+  cloudflare: 'basic'
+};
+
 let botEngineBusy = false;
 const botProviderCooldowns = new Map();
 const botRoundConsensusRounds = new Map();
@@ -2453,12 +2464,6 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     max_tokens: isNvidia ? 1200 : (cfg.provider === 'groq' ? 600 : 250),
     messages
   };
-  if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
-  if (isNvidia) {
-    body.chat_template_kwargs = { enable_thinking: true };
-    body.reasoning_budget = 450;
-  }
-
   if (cfg.provider === 'openrouter') body.reasoning = { effort: 'none' };
   if (isNvidia) {
     body.chat_template_kwargs = { enable_thinking: true };
@@ -2779,6 +2784,24 @@ function buildStageSpymasterSystemPrompt(teamUpper, metrics, totalLeftover) {
   return baseRules.join('\n');
 }
 
+function getTeamChatHistory(settings, players, team, limit = 12) {
+  const msgs = Array.isArray(settings?.chat?.messages) ? settings.chat.messages : [];
+  return msgs
+    .filter(m => {
+      if (!m || !m.text) return false;
+      const senderTeam = m.team || players?.[m.playerId]?.team;
+      return senderTeam === team; // Same team only (humans + bots); ignore enemy chat
+    })
+    .slice(-limit)
+    .map(m => {
+      const p = players?.[m.playerId] || {};
+      const tag = p.isBot
+        ? ` [${getBotTier(p).toUpperCase()} BOT]`
+        : ' [HUMAN]';
+      return `${m.name || 'Teammate'}${tag}: ${m.text}`;
+    });
+}
+
 async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
   const board = state.board;
   const cells = board?.cellsData || board?.cells || [];
@@ -2885,30 +2908,49 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   let gamepointTag = 'BALANCED';
   let gamepointRule = `Take clear matches for "${clueWordUpper}"; use +1 bonus only on strong unresolved prior clues.`;
-  if (isMatchPoint) {
-    gamepointTag = 'MATCH_POINT_NO_PASS';
-    gamepointRule = `NEVER PASS—enemy wins next turn. Pick your #1 best available board word now (even on bonus guess).`;
-  } else if (isBonusGuess) {
-    gamepointTag = 'BONUS_GUESS_CLEANUP';
-    gamepointRule = `Already found ${clueNum} for "${clueWordUpper}". Pick 1 word ONLY for an unresolved prior clue, else PASS.`;
-  } else if (isReconsideration) {
-    gamepointTag = 'DEADLOCK_RECON';
-    gamepointRule = `Consensus stalled. Align with a strong teammate vote if plausible, keep pick if certain, or PASS.`;
-  } else if (isBehind) {
-    gamepointTag = 'BEHIND_AGGRESSIVE';
-    gamepointRule = `Trailing (${myLeft} vs ${enemyLeft}). Push for all ${clueNum} cards and lean into +1 bonus guess.`;
-  } else if (isAhead) {
-    gamepointTag = 'AHEAD_DISCIPLINED';
-    gamepointRule = `Leading (${myLeft} vs ${enemyLeft}). Lock in high-confidence matches, then PASS before risking traps.`;
-  }
+  const tier = getBotTier(bot);
+  const myRank = BOT_TIER_RANK[tier] || 2;
+  const teamChatLines = getTeamChatHistory(state.settings, state.players, bot.team, 12);
+  const maxChatPicks = isBonusGuess ? 1 : Math.max(1, clueNum || 1);
+
+  const tierPersonas = {
+    caveman: [
+      `PERSONA (CAVEMAN TIER): Speak in blunt, broken 2-to-6-word fragments (max 70 chars in CHAT). Use only instant primal word association (e.g., "FREEZE COLD. VOTE COLD." or "ANIMAL CAT DOG.").`,
+      `DEFERENCE: You are the lowest tier. If ANY [HUMAN], [ADVANCED BOT], [INTERMEDIATE BOT], or [BASIC BOT] nominated a valid board word in TEAM_CHAT, copy their #1 consensus pick without arguing.`
+    ].join('\n'),
+
+    basic: [
+      `PERSONA (BASIC TIER): Use simple, straightforward, literal 1-step logic (max 105 chars in CHAT). Example: "FREEZING means COLD, so I vote COLD." Avoid abstract leaps or obscure trivia.`,
+      `DEFERENCE: Defer to [HUMAN], [ADVANCED BOT], and [INTERMEDIATE BOT] teammates in TEAM_CHAT when they explain a connection—adopt their highest-ranked consensus word unless you have an unmistakable literal match.`
+    ].join('\n'),
+
+    intermediate: [
+      `PERSONA (INTERMEDIATE TIER): Give clear, structured tactical reasoning (max 125 chars in CHAT). Connect shared categories, functions, tools, and common idioms. List your top ${maxChatPicks} pick(s) in ranked order with concise reasons.`,
+      `DEFERENCE: Respect [HUMAN] and [ADVANCED BOT] insights in TEAM_CHAT, merging their best ideas with your own top picks to build consensus.`
+    ].join('\n'),
+
+    advanced: [
+      `PERSONA (ADVANCED TIER): Be articulate, perceptive, and analytical (up to 140 chars in CHAT). Uncover subtle or vague connections—idioms, double meanings, wordplay, pop culture, and indirect links—while warning against traps. List your top ${maxChatPicks} ranked pick(s) clearly so lower-tier teammates can follow your lead.`,
+      `DEFERENCE: Value [HUMAN] teammates' intuition, and synthesize all team nominations into the strongest ranked list.`
+    ].join('\n')
+  };
+
+  const consensusRule = [
+    `CONSENSUS & RANKING RULE: Read all messages in TEAM_CHAT and TEAM_VOTES (ignore enemy chat).`,
+    `1) Put your own best guesses up to ${maxChatPicks} word(s) in ranked order (#1 first) with your reasoning in CHAT.`,
+    `2) Strongly favor voting for the word nominated most frequently and closest to #1 across teammates' lists (especially higher-tier teammates).`
+  ].join('\n');
 
   const numberedBoard = unrevealed.map((w, i) => `${i + 1}.${w}`).join(' ');
   const chatRule = canSpeak
-    ? `Optional final line: "CHAT: <max 90 chars>"`
+    ? `REQUIRED final line: "CHAT: <your ranked picks up to ${maxChatPicks} + reasoning matching your ${tier.toUpperCase()} persona>"`
     : `No CHAT line.`;
 
   const system = [
-    `Codenames ${teamUpper} Guesser (${bot.name}). Output 1 to ${isBonusGuess ? 1 : targetPickCount} exact word(s) from UNREVEALED (one per line, best first) or PASS. ${chatRule}`,
+    `Codenames ${teamUpper} Guesser (${bot.name} | Tier: ${tier.toUpperCase()}). Output 1 to ${isBonusGuess ? 1 : targetPickCount} exact word(s) from UNREVEALED (one per line, best first) or PASS.`,
+    chatRule,
+    tierPersonas[tier] || tierPersonas.basic,
+    consensusRule,
     `NEVER invent words outside UNREVEALED or output "${clueWordUpper}".`,
     (!isMatchPoint && currentTurnGuesses === 0 && clueNum > 0 && !isBonusGuess)
       ? `0 guesses made so far—do NOT output PASS on turn 1.`
@@ -2922,13 +2964,14 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     unresolvedPriorClues.length
       ? `UNRESOLVED_PRIOR: ${unresolvedPriorClues.map(u => `"${u.clue}"(${u.missing} left)`).join(', ')}`
       : `UNRESOLVED_PRIOR: none`,
-    teammateVotesSummary ? `TEAM_VOTES: ${teammateVotesSummary}` : ''
+    teammateVotesSummary ? `TEAM_VOTES: ${teammateVotesSummary}` : '',
+    teamChatLines.length ? `TEAM_CHAT (same team only):\n${teamChatLines.join('\n')}` : `TEAM_CHAT: (no messages yet)`
   ].filter(Boolean).join('\n');
 
   const assistantPrefill = [
-    `[TELEMETRY] ${teamUpper} | Score: ${myLeft} vs ${enemyLeft} | Phase: ${gamepointTag}`,
+    `[TELEMETRY] ${teamUpper} | Tier: ${tier.toUpperCase()} (Rank ${myRank}/4) | Score: ${myLeft} vs ${enemyLeft} | Phase: ${gamepointTag}`,
     `[RULE] ${gamepointRule}`,
-    `[AUDIT_ALL_${unrevealed.length}] 1) Scan all ${unrevealed.length} words. 2) Rank direct physical/literal/idiomatic links to "${clueWordUpper}" above abstract chains. 3) Deduce why "${clueWordUpper}" was chosen over broader/narrower words:`,
+    `[CHAT_&_CONSENSUS_CHECK] Read TEAM_CHAT & TEAM_VOTES, defer to higher tiers if applicable, pick the most common #1 consensus word, and write a ${tier.toUpperCase()}-style CHAT line with up to ${maxChatPicks} ranked guess(es) + reasons:`,
     `1.`
   ].join('\n');
 
