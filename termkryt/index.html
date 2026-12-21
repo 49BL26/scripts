@@ -3736,7 +3736,7 @@ async function processBotTurns(state) {
     return !voted && !passed;
   });
   let isReconsideration = false;
-  let forceFinalConsensus = false;
+  let forceTieBreak = false;
 
   // 2. Consensus convergence when everyone voted/passed but votes are split
   const allTeamGuessers = Object.entries(players).filter(
