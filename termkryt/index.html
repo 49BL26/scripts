@@ -2228,6 +2228,113 @@ async function ghostifySelf() {
 
 window.ghostifySelf = ghostifySelf;
 
+async function getRoomingList(includeStale = false) {
+  if (!sb) {
+    await uiAlert('Supabase client is not initialized.');
+    return [];
+  }
+
+  let query = sb
+    .from('rooms')
+    .select('id, host_id, players, updated_at')
+    .order('updated_at', { ascending: false })
+    .limit(50);
+
+  if (!includeStale) {
+    const cutoff = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(); // last 2 hours
+    query = query.gte('updated_at', cutoff);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    console.error('Could not fetch rooming list:', error);
+    await uiAlert('Could not fetch rooms: ' + (error?.message || 'Unknown error'));
+    return [];
+  }
+
+  console.table(
+    data.map(r => {
+      const players = Object.values(r.players || {});
+      const host = r.players?.[r.host_id];
+      return {
+        room: r.id,
+        host: host?.name || 'Unknown',
+        humans: players.filter(p => !p.isBot).length,
+        bots: players.filter(p => p.isBot).length,
+        updated: r.updated_at ? new Date(r.updated_at).toLocaleString() : 'N/A'
+      };
+    })
+  );
+
+  const modalPromise = showModal({
+    title: includeStale ? 'All Rooms (Including Stale)' : 'Active Rooms (Last 2h)',
+    message: 'Loading…',
+    buttons: [
+      {
+        label: includeStale ? 'Hide Stale' : 'Show Stale',
+        keepOpen: true,
+        action: () => {
+          settleModal(null);
+          getRoomingList(!includeStale);
+        }
+      },
+      { label: 'Close', value: null, primary: true }
+    ]
+  });
+
+  const msgEl = document.getElementById('modal-message');
+  if (msgEl) {
+    msgEl.replaceChildren();
+    if (!data.length) {
+      msgEl.textContent = includeStale ? 'No rooms found in database.' : 'No active rooms in the last 2 hours.';
+    } else {
+      const list = document.createElement('div');
+      list.style.cssText = 'display:flex; flex-direction:column; gap:6px; max-height:55vh; overflow-y:auto; margin-top:6px;';
+
+      data.forEach(room => {
+        const players = Object.values(room.players || {});
+        const host = room.players?.[room.host_id];
+        const hostLabel = host ? `${host.charIcon || '👤'} ${host.name}` : 'Unknown host';
+        const humans = players.filter(p => !p.isBot).length;
+        const bots = players.filter(p => p.isBot).length;
+        const ageMin = room.updated_at
+          ? Math.max(0, Math.round((Date.now() - new Date(room.updated_at).getTime()) / 60000))
+          : null;
+
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 10px; border:1px solid #ccc; border-radius:8px;';
+
+        const info = document.createElement('div');
+        info.style.fontSize = '13px';
+        const title = document.createElement('strong');
+        title.textContent = `${room.id} — ${hostLabel}`;
+        const sub = document.createElement('div');
+        sub.style.opacity = '0.75';
+        sub.textContent = `${humans} human${humans === 1 ? '' : 's'}${bots ? `, ${bots} bot${bots === 1 ? '' : 's'}` : ''}${ageMin != null ? ` · ${ageMin}m ago` : ''}`;
+        info.append(title, sub);
+
+        const joinBtn = document.createElement('button');
+        joinBtn.type = 'button';
+        joinBtn.textContent = 'Join';
+        joinBtn.className = 'modal-btn primary';
+        joinBtn.addEventListener('click', () => {
+          settleModal(null);
+          joinGame(room.id);
+        });
+
+        row.append(info, joinBtn);
+        list.appendChild(row);
+      });
+
+      msgEl.appendChild(list);
+    }
+  }
+
+  await modalPromise;
+  return data;
+}
+
+window.getRoomingList = getRoomingList;
 
 async function makePlayerHost(playerId) {
   if (!liveIsHost || !liveRoomId || !playerId || playerId === livePlayerId) return false;
@@ -12165,6 +12272,7 @@ function executeCommand(raw) {
 		'j':               () => joinGame(prompt('What is the room code?')),
 		'jubilee':         () => clearSessionBanlist(),
 		'wban':            () => banCurrentBoardWordsForSession(),
+		'roominglist':     () => getRoomingList(arg.toLowerCase() === 'true' || arg.toLowerCase() === 'all'),
         'help':            () => uiAlert('Commands: invert, flip-h, flip-v, flip-ur, flip-ul, shift-up, shift-down, shift-left, shift-right, rotate, rot-words, flip-cards, clear, randomize, add-word, import-words, host, end, exit'),
     };
 
