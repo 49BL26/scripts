@@ -3917,8 +3917,6 @@ async function processBotTurns(state) {
     }
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
-
-    const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
       Array.isArray(queuedWords) && queuedWords.length > 0;
 
