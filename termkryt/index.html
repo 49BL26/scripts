@@ -3142,12 +3142,13 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   const tierPersonas = {
     caveman: [
-      `PERSONA (CAVEMAN TIER): Speak in blunt, broken 2-to-6-word fragments (max 70 chars in CHAT). Use only instant primal word association (e.g., "FREEZE COLD. VOTE COLD." or "ANIMAL CAT DOG.").`,
+      `PERSONA (CAVEMAN TIER): Read EVERY SINGLE word in UNREVEALED from start to finish before picking—do NOT skip words at the end!`,
+      `Speak in blunt, broken 2-to-6-word fragments (max 75 chars in CHAT). Use instant primal word association (e.g., "FREEZE COLD. VOTE COLD." or "MUSIC TRACK.").`,
       `DEFERENCE: You are the lowest tier. If ANY [HUMAN], [ADVANCED BOT], [INTERMEDIATE BOT], or [BASIC BOT] nominated a valid board word in TEAM_CHAT, copy their #1 consensus pick without arguing.`
     ].join('\n'),
 
     basic: [
-      `PERSONA (BASIC TIER): Use simple, straightforward, literal 1-step logic (max 105 chars in CHAT). Example: "FREEZING means COLD, so I vote COLD." Avoid abstract leaps or obscure trivia.`,
+      `PERSONA (BASIC TIER): Check EVERY word in UNREVEALED carefully so you don't miss obvious matches. Use simple, literal 1-step logic (max 105 chars in CHAT). Example: "FREEZING means COLD, so I vote COLD."`,
       `DEFERENCE: Defer to [HUMAN], [ADVANCED BOT], and [INTERMEDIATE BOT] teammates in TEAM_CHAT when they explain a connection—adopt their highest-ranked consensus word unless you have an unmistakable literal match.`
     ].join('\n'),
 
@@ -3176,7 +3177,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     `3) If tied with an equal-tier bot, the higher-numbered/junior bot (larger base-36 name) defers to the senior bot (e.g., Cloudbot beats Cloudbot1, Cloudbot1 beats Cloudbot9) and cites seniority in CHAT.`
   ].join('\n');
 
-  const numberedBoard = unrevealed.map((w, i) => `${i + 1}.${w}`).join(' ');
+  const numberedBoard = unrevealed.join(', ');
   const chatRule = canSpeak
     ? `REQUIRED final line: "CHAT: <your ranked picks up to ${maxChatPicks} + reasoning matching your ${tier.toUpperCase()} persona>"`
     : `No CHAT line.`;
@@ -3886,35 +3887,55 @@ async function processBotTurns(state) {
     const consensusList = extractTeamConsensusPicks(freshRoom, activeTeam, String(fClue.word || '').toUpperCase());
     const nominatedWords = new Set(consensusList.map(c => c.word));
 
-    // Final tie-breaker: equal-tier tie resolved by base-36 seniority (junior concedes to senior)
-    if (forceTieBreak && consensusList.length > 0) {
-      const seniorEntry = teamBots[0]; // Lowest base-36 name = highest seniority
-      const seniorId = seniorEntry?.[0];
-      const seniorName = seniorEntry?.[1]?.name || 'senior teammate';
-      const seniorCell = seniorId != null ? fChat.playerReactionCell?.[seniorId] : null;
-      const seniorWord = seniorCell != null
-        ? (fCells[Number(seniorCell)]?.text || '').trim().toUpperCase()
-        : '';
+    // Final tie-breaker: equal-tier tie resolved strictly by teammate rank & base-36 seniority
+    if (forceTieBreak) {
+      const rankedTeammates = Object.entries(freshRoom.players || {})
+        .filter(([, p]) => p && p.team === activeTeam && p.role === 'player')
+        .sort(([, a], [, b]) => {
+          // Humans outrank all bots
+          if (!a.isBot && b.isBot) return -1;
+          if (a.isBot && !b.isBot) return 1;
+          const tierDiff = (BOT_TIER_RANK[getBotTier(b)] || 2) - (BOT_TIER_RANK[getBotTier(a)] || 2);
+          if (tierDiff !== 0) return tierDiff;
+          return getBotSeniorityScore(a) - getBotSeniorityScore(b);
+        });
 
-      const tieWinner = (seniorWord && nominatedWords.has(seniorWord))
-        ? seniorWord
-        : consensusList[0].word;
+      let leaderId = null;
+      let leaderName = null;
+      let tieWinner = null;
 
-      const targetIdx = fCells.findIndex(
-        c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === tieWinner
-      );
-      if (targetIdx >= 0) {
-        const concedeMsg = (seniorId && seniorId !== botId)
-          ? `We're tied—deferring to ${seniorName}'s seniority and voting ${tieWinner}!`
-          : `Breaking the tie on our top consensus pick: ${tieWinner}!`;
-        await sendBotChatMessage(botId, bot, concedeMsg, freshRoom.settings);
-        if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
-        window.__botFlippedWords.add(tieWinner);
-        await window.LiveChat.castBotVote(botId, bot, targetIdx);
-        scheduleBotFollowUp(getBotStepDelayMs(fChat, true));
-        return;
+      for (const [pid, p] of rankedTeammates) {
+        const cellIdx = fChat.playerReactionCell?.[pid];
+        if (cellIdx != null && fCells[Number(cellIdx)] && !isAlreadyRevealed(fCells[Number(cellIdx)])) {
+          leaderId = pid;
+          leaderName = p.name || 'teammate';
+          tieWinner = (fCells[Number(cellIdx)].text || '').trim().toUpperCase();
+          break;
+        }
+      }
+
+      if (!tieWinner && consensusList.length > 0) {
+        tieWinner = consensusList[0].word;
+      }
+
+      if (tieWinner) {
+        const targetIdx = fCells.findIndex(
+          c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === tieWinner
+        );
+        if (targetIdx >= 0) {
+          const concedeMsg = (leaderId && leaderId !== botId)
+            ? `We're tied—deferring to ${leaderName}'s seniority and voting ${tieWinner}!`
+            : `Breaking the tie on our top consensus pick: ${tieWinner}!`;
+          await sendBotChatMessage(botId, bot, concedeMsg, freshRoom.settings);
+          if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+          window.__botFlippedWords.add(tieWinner);
+          await window.LiveChat.castBotVote(botId, bot, targetIdx);
+          scheduleBotFollowUp(getBotStepDelayMs(fChat, true));
+          return;
+        }
       }
     }
+
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
@@ -10068,6 +10089,35 @@ async function performAutoFlipNow(cellIndex) {
     const idx = Number(cellIndex);
     if (!Number.isFinite(idx)) return;
 
+    const idx = Number(cellIndex);
+    if (!Number.isFinite(idx)) return;
+
+    // Fetch latest chat votes from Supabase so concurrent bot votes never clobber each other
+    if (window.sb && window.liveRoomId) {
+      const { data: latestRoom } = await window.sb
+        .from('rooms')
+        .select('settings')
+        .eq('id', window.liveRoomId)
+        .single();
+      const srvChat = latestRoom?.settings?.chat;
+      if (srvChat) {
+        if (srvChat.reactions && typeof srvChat.reactions === 'object') {
+          state.reactions = srvChat.reactions;
+        }
+        if (srvChat.playerReactionCell && typeof srvChat.playerReactionCell === 'object') {
+          state.playerReactionCell = srvChat.playerReactionCell;
+        }
+        if (srvChat.passedPlayers && typeof srvChat.passedPlayers === 'object') {
+          state.passedPlayers = Object.assign(Object.create(null), srvChat.passedPlayers);
+        }
+        if (srvChat.turnLocked) state.turnLocked = true;
+      }
+    }
+
+    if (state.turnLocked || (typeof state.guessesRemaining === 'number' && state.guessesRemaining <= 0)) {
+      return;
+    }
+
     const key = String(idx);
     const prevKey = state.playerReactionCell[botId] != null
       ? String(state.playerReactionCell[botId])
@@ -10091,15 +10141,11 @@ async function performAutoFlipNow(cellIndex) {
     };
     state.playerReactionCell[botId] = idx;
     renderReactions();
+
     await broadcast('chat-reaction', {
       reactions: state.reactions,
       playerReactionCell: state.playerReactionCell
     });
-
-    // Re-check turnLocked after async broadcast in case another card just flipped & ended the turn
-    if (state.turnLocked || (typeof state.guessesRemaining === 'number' && state.guessesRemaining <= 0)) {
-      return;
-    }
 
     const reachedThreshold = state.autoFlipEnabled && voteCountOnCell(idx) >= votesNeeded();
 
