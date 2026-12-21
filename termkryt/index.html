@@ -14537,6 +14537,20 @@ async function scanWordsLive() {
     return best.sim >= 0.72 ? best : null;
   }
 
+  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3) {
+    const clean = norm(raw);
+    if (clean.length < 2) return [];
+    const scored = [];
+    for (let i = 0; i < dictList.length; i++) {
+      const entry = dictList[i];
+      if (blockedSet.has(entry.norm) || excludeNorms.has(entry.norm)) continue;
+      const s = similarity(clean, entry.norm);
+      if (s >= 0.35) scored.push({ norm: entry.norm, display: entry.display, sim: s });
+    }
+    scored.sort((a, b) => b.sim - a.sim);
+    return scored.slice(0, limit);
+  }
+
   const boardCells = Array.from(document.querySelectorAll('#board .cell'));
   const scannedWords = boardCells.map((c, i) => {
     const t = (c.querySelector('.cell-text')?.textContent || '').trim();
@@ -14585,6 +14599,9 @@ async function scanWordsLive() {
 
   const cueBanner = document.createElement('div');
   cueBanner.style.cssText = 'font-size:14px; font-weight:800; text-align:center; padding:6px 10px; border-radius:8px; background:#1976d2; color:#fff; margin-bottom:8px;';
+
+  const suggestBar = document.createElement('div');
+  suggestBar.style.cssText = 'display:none; flex-wrap:wrap; gap:6px; justify-content:center; margin-bottom:8px;';
 
   // 5x5 Mini-Map so user sees progress & can tap any slot to rescan
   const miniGrid = document.createElement('div');
@@ -14669,7 +14686,7 @@ async function scanWordsLive() {
   const msgEl = document.getElementById('modal-message');
   if (msgEl) {
     msgEl.style.display = 'block';
-    msgEl.replaceChildren(wrap, cueBanner, miniGrid);
+    msgEl.replaceChildren(wrap, cueBanner, suggestBar, miniGrid);
   }
 
   try {
@@ -14761,6 +14778,109 @@ async function scanWordsLive() {
 
   let lastSoloCand = '';
   let soloStreak = 0;
+  let cardScanStart = Date.now();
+  let lastSuggestRefresh = 0;
+  let shownSuggestNorms = new Set();
+  let recentLowReads = [];
+
+  function resetCardAttempt() {
+    lastSoloCand = '';
+    soloStreak = 0;
+    cardScanStart = Date.now();
+    lastSuggestRefresh = 0;
+    shownSuggestNorms.clear();
+    recentLowReads = [];
+    suggestBar.style.display = 'none';
+    suggestBar.replaceChildren();
+  }
+
+  async function commitScannedWord(displayWord) {
+    scannedWords[currentIdx] = displayWord;
+    if (boardCells[currentIdx]) {
+      boardCells[currentIdx].querySelector('.cell-text').textContent = displayWord;
+    }
+    if (typeof updateStats === 'function') updateStats();
+    if (typeof saveCurrentState === 'function') saveCurrentState();
+
+    if (navigator.vibrate) navigator.vibrate(65);
+    reticle.style.borderColor = '#ffeb3b';
+    reticle.style.transform = 'scale(1.03)';
+    setTimeout(() => {
+      reticle.style.borderColor = '#00ff88';
+      reticle.style.transform = 'scale(1)';
+    }, 280);
+
+    const prevIdx = currentIdx;
+    resetCardAttempt();
+
+    const nextEmpty = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
+    if (nextEmpty !== -1) {
+      currentIdx = nextEmpty;
+    } else if (scannedWords.every(Boolean)) {
+      refreshMiniMap(`✅ Locked "${displayWord.toUpperCase()}" — All 25 cards scanned!`);
+      await new Promise(r => setTimeout(r, 850));
+      await cleanup();
+      settleModal(true);
+      return true;
+    } else {
+      currentIdx = (prevIdx + 1) % 25;
+    }
+
+    const panHint = (currentIdx === prevIdx + 1 && (prevIdx % 5) < 4)
+      ? 'Pan RIGHT ➔'
+      : (currentIdx === prevIdx + 1)
+        ? 'Next Row (Down & Left) ↙'
+        : `Move to Card ${currentIdx + 1}`;
+
+    refreshMiniMap(`✅ ${displayWord.toUpperCase()}! ${panHint}`);
+    return false;
+  }
+
+  function refreshSuggestions(blocked) {
+    const merged = new Map();
+    for (const rawRead of recentLowReads) {
+      for (const cand of getTopCandidates(rawRead, blocked, shownSuggestNorms, 5)) {
+        const prev = merged.get(cand.norm);
+        if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
+      }
+    }
+    let top3 = Array.from(merged.values())
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, 3);
+
+    // If all close matches were already cycled through, reset cycle and show top 3 again
+    if (!top3.length && shownSuggestNorms.size > 0) {
+      shownSuggestNorms.clear();
+      for (const rawRead of recentLowReads) {
+        for (const cand of getTopCandidates(rawRead, blocked, shownSuggestNorms, 5)) {
+          const prev = merged.get(cand.norm);
+          if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
+        }
+      }
+      top3 = Array.from(merged.values())
+        .sort((a, b) => b.sim - a.sim)
+        .slice(0, 3);
+    }
+
+    if (!top3.length) return;
+
+    top3.forEach(c => shownSuggestNorms.add(c.norm));
+    suggestBar.replaceChildren();
+    suggestBar.style.display = 'flex';
+
+    top3.forEach(cand => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = `${cand.display.toUpperCase()}?`;
+      btn.style.cssText = 'padding:6px 10px; font-size:12px; font-weight:700; border-radius:8px; border:1px solid #ff9800; background:#fff8e1; color:#e65100; cursor:pointer;';
+      btn.addEventListener('click', async () => {
+        const finished = await commitScannedWord(cand.display);
+        if (!finished) cardScanStart = Date.now() + 750;
+      });
+      suggestBar.appendChild(btn);
+    });
+  }
+
 
   // Continuous async OCR loop
   (async function scanLoop() {
@@ -14786,7 +14906,8 @@ async function scanWordsLive() {
       const resUp = await worker.recognize(upCanvas);
       if (stopped) break;
 
-      const match = matchDictWord(resUp?.data?.text, blocked);
+      const rawText = resUp?.data?.text || '';
+      const match = matchDictWord(rawText, blocked);
       let lockedMatch = null;
 
       if (match) {
@@ -14805,52 +14926,26 @@ async function scanWordsLive() {
         lastSoloCand = '';
         soloStreak = 0;
       }
-if (lockedMatch) {
-// Commit word to board
-scannedWords[currentIdx] = lockedMatch.display;
-if (boardCells[currentIdx]) {
-boardCells[currentIdx].querySelector('.cell-text').textContent = lockedMatch.display;
-}
-if (typeof updateStats === 'function') updateStats();
-if (typeof saveCurrentState === 'function') saveCurrentState();
-// Haptic & visual lock feedback
-if (navigator.vibrate) navigator.vibrate(65);
-reticle.style.borderColor = '#ffeb3b';
-reticle.style.transform = 'scale(1.03)';
-setTimeout(() => {
-reticle.style.borderColor = '#00ff88';
-reticle.style.transform = 'scale(1)';
-}, 280);
-const prevIdx = currentIdx;
-lastSoloCand = '';
-soloStreak = 0;
-// Advance to next empty slot (or wrap to next index)
-const nextEmpty = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
-if (nextEmpty !== -1) {
-currentIdx = nextEmpty;
-} else if (scannedWords.every(Boolean)) {
-refreshMiniMap(`✅ Locked "${lockedMatch.display.toUpperCase()}" — All 25 cards scanned!`);
-await new Promise(r => setTimeout(r, 850));
-await cleanup();
-settleModal(true);
-return;
-} else {
-currentIdx = (prevIdx + 1) % 25;
-}
-// Directional pan cue based on grid movement
-const panHint = (currentIdx === prevIdx + 1 && (prevIdx % 5) < 4)
-? 'Pan RIGHT ➔'
-: (currentIdx === prevIdx + 1)
-? 'Next Row (Down & Left) ↙'
-: `Move to Card ${currentIdx + 1}`;
-refreshMiniMap(`✅ ${lockedMatch.display.toUpperCase()}! ${panHint}`);
-// Brief pause so it doesn't accidentally double-read the same card while panning
-await new Promise(r => setTimeout(r, 750));
-} else {
-await new Promise(r => setTimeout(r, 60));
-}
-}
-})();
+
+      if (lockedMatch) {
+        const finished = await commitScannedWord(lockedMatch.display);
+        if (finished) return;
+        await new Promise(r => setTimeout(r, 750));
+      } else {
+        if (norm(rawText).length >= 2) {
+          recentLowReads.push(rawText);
+          if (recentLowReads.length > 8) recentLowReads.shift();
+        }
+        const now = Date.now();
+        if (now - cardScanStart >= 5000 && now - lastSuggestRefresh >= 5000) {
+          lastSuggestRefresh = now;
+          refreshSuggestions(blocked);
+        }
+        await new Promise(r => setTimeout(r, 60));
+      }
+    }
+  })();
+
 await modalPromise;
 await cleanup();
 }
