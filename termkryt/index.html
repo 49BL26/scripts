@@ -1207,6 +1207,75 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 #stat-red { color: var(--t1-solid) !important; }
 #stat-blue { color: var(--t2-solid) !important; }
 
+#key-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 10px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+.kc-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+.kc-pick:hover,
+.kc-pick:focus-visible {
+  border-color: #ff9800;
+  background: rgba(255, 152, 0, 0.12);
+  outline: none;
+}
+.kc-pick .keycard-frame {
+  width: 72px;
+  padding: 8px;
+  border-radius: 8px;
+  border-width: 1px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.kc-pick .keycard-frame::before {
+  inset: 3px;
+  border-radius: 6px;
+  border-width: 1px;
+}
+.kc-pick .keycard-light.top,
+.kc-pick .keycard-light.bottom { width: 12px; height: 3px; }
+.kc-pick .keycard-light.top    { top: 3px; }
+.kc-pick .keycard-light.bottom { bottom: 3px; }
+.kc-pick .keycard-light.left,
+.kc-pick .keycard-light.right  { width: 3px; height: 12px; }
+.kc-pick .keycard-light.left   { left: 3px; }
+.kc-pick .keycard-light.right  { right: 3px; }
+.kc-pick .keycard-tray {
+  gap: 2px;
+  padding: 3px;
+  border-radius: 5px;
+}
+.kc-pick .kc-tile {
+  border-radius: 2px;
+}
+.kc-pick .kc-tile.r::after,
+.kc-pick .kc-tile.b::after {
+  border-width: 1px;
+}
+.kc-pick .kc-tile.d::before,
+.kc-pick .kc-tile.d::after {
+  height: 1.5px;
+}
+.kc-pick-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.78;
+  line-height: 1;
+}
 /* end of css */
 </style>
 </head>
@@ -1452,6 +1521,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
         </div>
     </div>
     <div id="key-status"></div>
+    <div id="key-gallery"></div>
 </div>
 
 <!-- ================= THINK PANEL ================= -->
@@ -12691,6 +12761,45 @@ async function keyCellClick(cell) {
 
 function keyReset() { keyFixed.clear(); keyPrompted = ''; keyAskedMajority = false; keyAskedAssassin = false; keyUpdate(); }
 
+function renderKeyGallery(cands) {
+    const gallery = document.getElementById('key-gallery');
+    if (!gallery) return;
+    gallery.replaceChildren();
+    if (!Array.isArray(cands) || !cands.length || typeof renderKeycardHTML !== 'function') return;
+
+    cands.forEach(k => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'kc-pick';
+        btn.title = `Select card ${k.tag} (${k.rot * 90}°)`;
+        btn.setAttribute('aria-label', btn.title);
+
+        btn.appendChild(renderKeycardHTML(k));
+
+        const lbl = document.createElement('span');
+        lbl.className = 'kc-pick-lbl';
+        lbl.textContent = `${k.tag} · ${k.rot * 90}°`;
+        btn.appendChild(lbl);
+
+        btn.addEventListener('click', () => {
+            const cells = [...board.getElementsByClassName('cell')];
+            cells.forEach((cell, i) => {
+                const wasRevealed = cell.classList.contains('play-active');
+                cell.className = 'cell ' + KEY_CLS[k.g[i]] + (wasRevealed ? ' play-active' : '');
+                delete cell.dataset.seq;
+            });
+            keyAssistActive = false;
+            keyReset();
+            document.getElementById('mode-select').value = 'text';
+            handleModeChange();
+            updateStats();
+            saveCurrentState();
+        });
+
+        gallery.appendChild(btn);
+    });
+}
+
 function keyUpdate() {
     if (document.getElementById('mode-select').value !== 'keyassist') return;
     const cands = keyCands(), cells = [...board.getElementsByClassName('cell')];
@@ -12715,8 +12824,10 @@ function keyUpdate() {
             if (keyFixed.has(i) && keyFixed.size < 25) cell.classList.add('key-fixed');
         });
 
+        renderKeyGallery(cands);
         if (keyAskedAssassin === false) keyAskAssassin();
-        localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
+    	renderKeyGallery(cands);
+    	localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
         updateStats();
         saveCurrentState();
         return;
