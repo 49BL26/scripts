@@ -2305,13 +2305,16 @@ async function getRoomingList(includeStale = false) {
         row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 10px; border:1px solid #ccc; border-radius:8px;';
 
         const info = document.createElement('div');
-        info.style.fontSize = '13px';
+        info.style.cssText = 'font-size:13px; flex:1; min-width:0;';
         const title = document.createElement('strong');
         title.textContent = `${room.id} — ${hostLabel}`;
         const sub = document.createElement('div');
         sub.style.opacity = '0.75';
         sub.textContent = `${humans} human${humans === 1 ? '' : 's'}${bots ? `, ${bots} bot${bots === 1 ? '' : 's'}` : ''}${ageMin != null ? ` · ${ageMin}m ago` : ''}`;
         info.append(title, sub);
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; align-items:center; gap:6px; flex-shrink:0;';
 
         const joinBtn = document.createElement('button');
         joinBtn.type = 'button';
@@ -2322,7 +2325,55 @@ async function getRoomingList(includeStale = false) {
           joinGame(room.id);
         });
 
-        row.append(info, joinBtn);
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'host-kick-btn';
+        closeBtn.textContent = '❌';
+        closeBtn.title = `Close room ${room.id}`;
+        closeBtn.setAttribute('aria-label', `Close room ${room.id}`);
+        closeBtn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+
+          if (!confirm(`Close room ${room.id} (${host?.name || 'Unknown host'}) and delete it for everyone?`)) {
+            return;
+          }
+
+          closeBtn.disabled = true;
+
+          // If you are currently in this exact room, notify connected players first
+          if (liveRoomId === room.id && liveChannel) {
+            try {
+              await liveChannel.send({
+                type: 'broadcast',
+                event: 'room-ended',
+                payload: { by: livePlayerId }
+              });
+            } catch (err) { /* ignore */ }
+          }
+
+          const { error: delErr } = await sb.from('rooms').delete().eq('id', room.id);
+          if (delErr) {
+            console.error('Could not close room:', delErr);
+            alert('Could not close room: ' + delErr.message);
+            closeBtn.disabled = false;
+            return;
+          }
+
+          if (liveRoomId === room.id) {
+            settleModal(null);
+            await leaveLiveRoomLocal();
+            return;
+          }
+
+          row.remove();
+          if (!list.children.length) {
+            msgEl.textContent = includeStale ? 'No rooms found in database.' : 'No active rooms in the last 2 hours.';
+          }
+        });
+
+        actions.append(joinBtn, closeBtn);
+        row.append(info, actions);
         list.appendChild(row);
       });
 
@@ -7991,6 +8042,7 @@ async function recordLiveReviewPass() {
   };
   return publishLivePatch({ settings });
 }
+window.recordLiveReviewPass = recordLiveReviewPass;
 
 function renderPlayersPanel(players = {}) {
   const el = document.getElementById('live-players-panel');
