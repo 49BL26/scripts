@@ -12816,10 +12816,23 @@ function keyInit() {
     try { keyFixed = new Map(JSON.parse(localStorage.getItem('keyFixed') || '[]')); } catch (e) {}
 }
 
+const KEY_CODE_FOR_CLS = { red: 'r', blue: 'b', white: 'w', black: 'd' };
+
+function keyRevealedConstraints() {
+    const known = new Map(keyFixed);
+    const cells = board.getElementsByClassName('cell');
+    for (let i = 0; i < cells.length; i++) {
+        if (!cells[i].classList.contains('play-active') || known.has(i)) continue;
+        const code = KEY_CODE_FOR_CLS[getColor(cells[i])];
+        if (code) known.set(i, code);
+    }
+    return [...known];
+}
+
 function keyCands() {
     const maj = document.getElementById('key-majority').value;
-    const fx = [...keyFixed];
-    return KEY_POOL.filter(k => k.maj === maj && fx.every(([i, c]) => k.g[i] === c));
+    const constraints = keyRevealedConstraints();
+    return KEY_POOL.filter(k => k.maj === maj && constraints.every(([i, c]) => k.g[i] === c));
 }
 
 async function keyCellClick(cell) {
@@ -12938,9 +12951,13 @@ function keyUpdate() {
               + ' — backtrack by clicking a marked cell again.';
 
         cells.forEach((cell, i) => {
-            const code = keyFixed.get(i) || 'w';
-            cell.classList.remove('red','blue','black','white','play-active','think','key-fixed','key-hint');
+            const wasRevealed = cell.classList.contains('play-active');
+            const code = keyFixed.get(i)
+                || (wasRevealed ? KEY_CODE_FOR_CLS[getColor(cell)] : null)
+                || 'w';
+            cell.classList.remove('red','blue','black','white','think','key-fixed','key-hint');
             cell.classList.add(KEY_CLS[code]);
+            if (wasRevealed) cell.classList.add('play-active');
             delete cell.dataset.seq;
             if (keyFixed.has(i) && keyFixed.size < 25) cell.classList.add('key-fixed');
         });
@@ -12970,11 +12987,15 @@ function keyUpdate() {
         const m = Math.max(...Object.values(t));
         if (m < hs) { hs = m; hint = i; }
     }
-
     cells.forEach((cell, i) => {
-        const code = keyFixed.get(i) || cons[i] || 'w';
-        cell.classList.remove('red','blue','black','white','play-active','think','key-fixed','key-hint');
+        const wasRevealed = cell.classList.contains('play-active');
+        const code = keyFixed.get(i)
+            || (wasRevealed ? KEY_CODE_FOR_CLS[getColor(cell)] : null)
+            || cons[i]
+            || 'w';
+        cell.classList.remove('red','blue','black','white','think','key-fixed','key-hint');
         cell.classList.add(KEY_CLS[code]);
+        if (wasRevealed) cell.classList.add('play-active');
         delete cell.dataset.seq;
         if (keyFixed.has(i) && keyFixed.size < 25) cell.classList.add('key-fixed');
         if (i === hint) cell.classList.add('key-hint');
