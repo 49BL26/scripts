@@ -2908,6 +2908,22 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
 
   let gamepointTag = 'BALANCED';
   let gamepointRule = `Take clear matches for "${clueWordUpper}"; use +1 bonus only on strong unresolved prior clues.`;
+  if (isMatchPoint) {
+    gamepointTag = 'MATCH_POINT_NO_PASS';
+    gamepointRule = `NEVER PASS—enemy wins next turn. Pick your #1 best available board word now (even on bonus guess).`;
+  } else if (isBonusGuess) {
+    gamepointTag = 'BONUS_GUESS_CLEANUP';
+    gamepointRule = `Already found ${clueNum} for "${clueWordUpper}". Pick 1 word ONLY for an unresolved prior clue, else PASS.`;
+  } else if (isReconsideration) {
+    gamepointTag = 'DEADLOCK_RECON';
+    gamepointRule = `Consensus stalled. Align with the most common #1 word in TEAM_CHAT / TEAM_VOTES, keep pick if certain, or PASS.`;
+  } else if (isBehind) {
+    gamepointTag = 'BEHIND_AGGRESSIVE';
+    gamepointRule = `Trailing (${myLeft} vs ${enemyLeft}). Push for all ${clueNum} cards and lean into +1 bonus guess.`;
+  } else if (isAhead) {
+    gamepointTag = 'AHEAD_DISCIPLINED';
+    gamepointRule = `Leading (${myLeft} vs ${enemyLeft}). Lock in high-confidence matches, then PASS before risking traps.`;
+  }
   const tier = getBotTier(bot);
   const myRank = BOT_TIER_RANK[tier] || 2;
   const teamChatLines = getTeamChatHistory(state.settings, state.players, bot.team, 12);
@@ -3623,9 +3639,11 @@ async function processBotTurns(state) {
     let pickLine = '';
     let chatMsg = null;
 
-    // Use the next cached guess in order ONLY if we aren't in a consensus reconsideration round
-    // and we still have remaining guesses for the current clue (!isBonusGuess)
-    if (!isReconsideration && !isBonusGuess && Array.isArray(queuedWords) && queuedWords.length > 0) {
+    const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
+    const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
+      Array.isArray(queuedWords) && queuedWords.length > 0;
+
+    if (useCachedQueue) {
       pickLine = queuedWords.shift();
       botGuessQueue.set(queueKey, queuedWords);
       console.log(`[AI Bot ${bot.name}] applying queued guess #${currentTurnGuesses + 1}: ${pickLine} (remaining in queue: ${queuedWords.join(', ') || 'none'})`);
@@ -3641,28 +3659,28 @@ async function processBotTurns(state) {
       }
       const teammateVotesSummary = voteParts.join('; ');
 
-const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
-  currentTurnGuesses,
-  unresolvedPriorClues,
-  isBonusGuess,
-  teammateVotesSummary,
-  isReconsideration
-});
+      const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id: botId }, freshRoom, fClue, {
+        currentTurnGuesses,
+        unresolvedPriorClues,
+        isBonusGuess,
+        teammateVotesSummary,
+        isReconsideration
+      });
 
-	  const raw = await callBotLLM(cfg, system, user, bot.name, assistantPrefill);
+      const raw = await callBotLLM(cfg, system, user, bot.name, assistantPrefill);
       const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
       const chatLine = lines.find(l => /^CHAT:/i.test(l));
       chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
 
       // Parse ALL numbered/listed guesses in order (up to clueNum)
       const parsedWords = lines
-        .filter(l => !/^CHAT:/i.test(l))
+        .filter(l => !/^CHAT:/i.test(l) && !/^\[/.test(l))
         .map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase())
         .filter(Boolean);
 
       if (!parsedWords.length || parsedWords[0] === 'PASS') {
         botGuessQueue.delete(queueKey);
-        await castBotPass(chatMsg);
+        await castBotPass(chatMsg || `No safe matches left for ${fClue.word}, passing.`);
         return;
       }
 
@@ -3673,8 +3691,20 @@ const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id
 
       if (!validOrdered.length) {
         botGuessQueue.delete(queueKey);
-        await castBotPass(chatMsg);
+        await castBotPass(chatMsg || `Passing on ${fClue.word}.`);
         return;
+      }
+
+      if (!chatMsg) {
+        const listed = validOrdered.slice(0, Math.max(1, clueNum || 1)).join(', ');
+        const tier = getBotTier(bot);
+        if (tier === 'caveman') {
+          chatMsg = `${fClue.word} ${validOrdered[0]}. VOTE ${validOrdered[0]}.`;
+        } else if (tier === 'basic') {
+          chatMsg = `${fClue.word} means ${listed}, voting ${validOrdered[0]}.`;
+        } else {
+          chatMsg = `Linking ${fClue.word} to ${listed} — starting with ${validOrdered[0]}.`;
+        }
       }
 
       pickLine = validOrdered.shift();
