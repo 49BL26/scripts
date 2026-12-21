@@ -14549,31 +14549,82 @@ async function scanWordsLive() {
     return maxZeroRun >= 14;
   }
 
-  function estimateWordLength(raw, ctx, w, h) {
+  function estimateWordLength(raw, ctx, w, h, tesseractData = null) {
     const ocrLen = norm(raw).length;
-    if (!ctx) return ocrLen;
+    // Count high-confidence character symbols directly from Tesseract's layout tree
+    const symbolCount = Array.isArray(tesseractData?.symbols)
+      ? tesseractData.symbols.filter(s => /[A-Z]/i.test(s.text || '') && (s.confidence || 0) >= 35).length
+      : 0;
 
-    // Measure horizontal ink span on the sharpened canvas to estimate character count
+    if (!ctx) return Math.max(ocrLen, symbolCount);
+
     const img = ctx.getImageData(0, 0, w, h).data;
-    let minX = w, maxX = 0, inkRows = 0;
-    const rowHasInk = new Uint8Array(h);
 
-    for (let y = 4; y < h - 4; y++) {
-      for (let x = 4; x < w - 4; x++) {
-        if (img[(y * w + x) * 4] < 135) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          rowHasInk[y] = 1;
-        }
+    // 1. Find the vertical band (topY..botY) where the dense word actually sits (ignores top/bottom card borders)
+    const rowInk = new Uint16Array(h);
+    for (let y = 6; y < h - 6; y++) {
+      let count = 0;
+      for (let x = 10; x < w - 10; x++) {
+        if (img[(y * w + x) * 4] < 130) count++;
       }
-      if (rowHasInk[y]) inkRows++;
+      rowInk[y] = count;
     }
 
-    if (maxX <= minX || inkRows < 8) return ocrLen;
-    // Bold Codenames card glyphs have an average aspect ratio ~0.68 width-to-height
-    const visualEst = Math.round((maxX - minX) / (inkRows * 0.68));
-    if (ocrLen >= 2) return Math.round((ocrLen * 2 + visualEst) / 3);
-    return Math.max(2, Math.min(12, visualEst));
+    let peakRow = 0;
+    for (let y = 6; y < h - 6; y++) {
+      if (rowInk[y] > peakRow) peakRow = rowInk[y];
+    }
+    if (peakRow < 8) return Math.max(ocrLen, symbolCount);
+
+    // Keep only rows with at least 25% of the peak ink density
+    let topY = h, botY = 0;
+    for (let y = 6; y < h - 6; y++) {
+      if (rowInk[y] >= peakRow * 0.25) {
+        if (y < topY) topY = y;
+        if (y > botY) botY = y;
+      }
+    }
+    const textH = botY - topY + 1;
+    if (textH < 10 || textH > h * 0.75) return Math.max(ocrLen, symbolCount);
+
+    // 2. Count distinct vertical character columns (ink runs separated by whitespace) inside [topY..botY]
+    const colInk = new Uint16Array(w);
+    for (let x = 10; x < w - 10; x++) {
+      let count = 0;
+      for (let y = topY; y <= botY; y++) {
+        if (img[(y * w + x) * 4] < 130) count++;
+      }
+      colInk[x] = count;
+    }
+
+    const minColHits = Math.max(2, Math.floor(textH * 0.15));
+    let charRuns = 0;
+    let inRun = false;
+    let runWidth = 0;
+    const maxSingleGlyphW = textH * 1.15; // Wide letters like M/W are ~1.0x text height; wider runs = 2 touched letters
+
+    for (let x = 10; x < w - 10; x++) {
+      if (colInk[x] >= minColHits) {
+        inRun = true;
+        runWidth++;
+      } else if (inRun) {
+        if (runWidth >= 2) {
+          charRuns += Math.max(1, Math.round(runWidth / (textH * 0.65)));
+        }
+        inRun = false;
+        runWidth = 0;
+      }
+    }
+    if (inRun && runWidth >= 2) {
+      charRuns += Math.max(1, Math.round(runWidth / (textH * 0.65)));
+    }
+
+    // 3. Combine visual character-run count with OCR/symbol count
+    const bestOcr = Math.max(ocrLen, symbolCount);
+    if (charRuns >= 2 && bestOcr >= 2) {
+      return Math.round((charRuns + bestOcr) / 2);
+    }
+    return charRuns >= 2 ? charRuns : bestOcr;
   }
 
 
@@ -15045,7 +15096,7 @@ async function scanWordsLive() {
 
       const rawText = resUp?.data?.text || '';
       const multiOnly = hasTextGap(rawText, upCtx, cropW, cropH);
-      const estLen = estimateWordLength(rawText, upCtx, cropW, cropH);
+      const estLen = estimateWordLength(rawText, upCtx, cropW, cropH, resUp?.data);
       const match = matchDictWord(rawText, blocked, multiOnly);
       let lockedMatch = null;
 
