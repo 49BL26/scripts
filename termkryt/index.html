@@ -3203,18 +3203,6 @@ function startBotWatchdog() {
     );
     const waitedMs = now - botTurnWaitingSince;
 
-
-    if (waitedMs >= maxAllowedWait) {
-      console.warn(
-        `[Bot Watchdog] Stalled ${Math.round(waitedMs / 1000)}s ` +
-        `(dynamic limit ${Math.round(maxAllowedWait / 1000)}s). Reinitiating...`
-      );
-      botEngineBusy = false;
-      botBusyStartedAt = 0;
-      pendingBots.forEach(a => botProviderCooldowns.delete(a.bot.provider || 'groq'));
-      botTurnWaitingSince = now;
-      await processBotTurns(latest);
-    }
     if (waitedMs >= maxAllowedWait) {
       console.warn(
         `[Bot Watchdog] Stalled ${Math.round(waitedMs / 1000)}s ` +
@@ -7139,7 +7127,15 @@ async function subscribeToRoom(code) {
     liveChannel = null;
   }
 
-  startBotWatchdog();
+  liveChannel = sb.channel('room:' + code, {
+    config: {
+      broadcast: {
+        self: false,
+        ack: true
+      }
+    }
+  });
+
   liveChannel.on(
     'broadcast',
     { event: 'room-ended' },
@@ -9646,30 +9642,35 @@ async function performAutoFlipNow(cellIndex) {
       if (state.passedPlayers[pid]) {
         delete state.passedPlayers[pid];
       }
+      if (!state.reactions[key]) state.reactions[key] = {};
+      state.reactions[key][pid] = {
+        emoji: emoji,
+        name: me.name || 'Player'
+      };
+      state.playerReactionCell[pid] = idx;
+    }
+
     renderReactions();
     await broadcast('chat-reaction', {
       reactions: state.reactions,
       playerReactionCell: state.playerReactionCell
     });
+    await persist();
+    if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
 
-    const reachedThreshold = state.autoFlipEnabled && voteCountOnCell(idx) >= votesNeeded();
-
-    if (reachedThreshold) {
-      if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
-      window.__pendingLocalReveals.add(idx);
-      await broadcast('auto-flip-request', {
-        cellIndex: idx,
-        reactions: state.reactions,
-        playerReactionCell: state.playerReactionCell
-      });
-      if (window.liveIsHost) {
-        await performAutoFlip(idx);
-      } else {
-        await persist();
+    // Threshold reached: host flips (voters only request)
+    if (state.autoFlipEnabled && !isRemoving) {
+      const need = votesNeeded();
+      if (voteCountOnCell(idx) >= need) {
+        await broadcast('auto-flip-request', {
+          cellIndex: idx,
+          reactions: state.reactions,
+          playerReactionCell: state.playerReactionCell
+        });
+        if (window.liveIsHost) {
+          await performAutoFlip(idx);
+        }
       }
-    } else {
-      await persist();
-      if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
     }
   }
 
@@ -9703,30 +9704,30 @@ async function performAutoFlipNow(cellIndex) {
       name: bot?.name || 'Bot'
     };
     state.playerReactionCell[botId] = idx;
-
     renderReactions();
     await broadcast('chat-reaction', {
       reactions: state.reactions,
       playerReactionCell: state.playerReactionCell
     });
-    await persist();
-    if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
 
-    // Exact same auto-flip check & trigger as human toggleReaction
-    if (state.autoFlipEnabled) {
-      const need = votesNeeded();
-      if (voteCountOnCell(idx) >= need) {
-        if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
-        window.__pendingLocalReveals.add(idx);
-        await broadcast('auto-flip-request', {
-          cellIndex: idx,
-          reactions: state.reactions,
-          playerReactionCell: state.playerReactionCell
-        });
-        if (window.liveIsHost) {
-          await performAutoFlip(idx);
-        }
+    const reachedThreshold = state.autoFlipEnabled && voteCountOnCell(idx) >= votesNeeded();
+
+    if (reachedThreshold) {
+      if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
+      window.__pendingLocalReveals.add(idx);
+      await broadcast('auto-flip-request', {
+        cellIndex: idx,
+        reactions: state.reactions,
+        playerReactionCell: state.playerReactionCell
+      });
+      if (window.liveIsHost) {
+        await performAutoFlip(idx);
+      } else {
+        await persist();
       }
+    } else {
+      await persist();
+      if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
     }
   }
 
