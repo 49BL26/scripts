@@ -6459,8 +6459,6 @@ function renderLiveClueUI() {
 
   bar.style.display = 'block';
 
-  const clue = window.liveClueState || {};
-  const chatState = (typeof window.LiveChat?.getState === 'function')
     ? window.LiveChat.getState()
     : null;
   const hasClue =
