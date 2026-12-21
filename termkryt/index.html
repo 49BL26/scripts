@@ -2335,10 +2335,6 @@ async function getRoomingList(includeStale = false) {
           e.preventDefault();
           e.stopPropagation();
 
-          if (!confirm(`Close room ${room.id} (${host?.name || 'Unknown host'}) and delete it for everyone?`)) {
-            return;
-          }
-
           closeBtn.disabled = true;
 
           // If you are currently in this exact room, notify connected players first
