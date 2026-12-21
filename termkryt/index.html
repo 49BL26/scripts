@@ -14462,6 +14462,9 @@ document.getElementById('scan-camera').addEventListener('change', handleScanFile
    LIVE KEYCARD QR-STYLE SCANNER
    Streams rear camera into a 5x5 reticle and auto-locks via KEY_POOL
    ============================================================ */
+/* ============================================================
+   LIVE KEYCARD QR-STYLE SCANNER (Full-Board Consensus + Live Preview)
+   ============================================================ */
 async function scanKeycardLive() {
   if (!Array.isArray(KEY_POOL) || !KEY_POOL.length) {
     await uiAlert('keycards.js not loaded — check script order.');
@@ -14476,7 +14479,6 @@ async function scanKeycardLive() {
   let rafId = null;
   let stopped = false;
 
-  // Build live viewfinder inside the existing modal overlay
   const wrap = document.createElement('div');
   wrap.style.cssText = 'position:relative; width:100%; max-width:340px; aspect-ratio:1/1; margin:0 auto 10px; border-radius:12px; overflow:hidden; background:#000;';
 
@@ -14485,14 +14487,28 @@ async function scanKeycardLive() {
   video.muted = true;
   video.style.cssText = 'width:100%; height:100%; object-fit:cover; display:block;';
 
-  // Reticle overlay showing the 5x5 grid box + 4 edge majority-light markers
+  // Reticle with live color-dot feedback so you can see what the camera sees in each cell
   const reticle = document.createElement('div');
   reticle.style.cssText = [
     'position:absolute; inset:14%; border:3px solid #00ff88; border-radius:8px;',
-    'box-shadow:0 0 0 9999px rgba(0,0,0,0.45); pointer-events:none;',
-    'background-image:linear-gradient(to right, rgba(0,255,136,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,255,136,0.35) 1px, transparent 1px);',
-    'background-size:20% 20%;'
+    'box-shadow:0 0 0 9999px rgba(0,0,0,0.48); pointer-events:none;',
+    'display:grid; grid-template-columns:repeat(5,1fr); grid-template-rows:repeat(5,1fr);'
   ].join('');
+
+  const previewDots = [];
+  for (let i = 0; i < 25; i++) {
+    const cellBox = document.createElement('div');
+    cellBox.style.cssText = 'border:1px solid rgba(0,255,136,0.35); display:flex; align-items:center; justify-content:center;';
+    const dot = document.createElement('span');
+    dot.style.cssText = 'width:10px; height:10px; border-radius:50%; background:transparent; border:1px solid rgba(255,255,255,0.6);';
+    cellBox.appendChild(dot);
+    reticle.appendChild(cellBox);
+    previewDots.push(dot);
+  }
+
+  const statusLine = document.createElement('div');
+  statusLine.style.cssText = 'font-size:12px; font-weight:600; text-align:center; margin-top:4px; opacity:0.85;';
+  statusLine.textContent = 'Center the 5×5 grid inside the green box…';
 
   wrap.append(video, reticle);
 
@@ -14504,7 +14520,7 @@ async function scanKeycardLive() {
 
   const modalPromise = showModal({
     title: 'Scan Keycard 🗝️',
-    message: 'Align the 5×5 keycard grid inside the green square:',
+    message: 'Match the 25 dots to your keycard:',
     dismiss: null,
     buttons: [
       { label: 'Cancel', value: null, action: cleanup }
@@ -14514,7 +14530,7 @@ async function scanKeycardLive() {
   const msgEl = document.getElementById('modal-message');
   if (msgEl) {
     msgEl.style.display = 'block';
-    msgEl.appendChild(wrap);
+    msgEl.append(wrap, statusLine);
   }
 
   try {
@@ -14537,7 +14553,6 @@ async function scanKeycardLive() {
   canvas.height = SIZE;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  // Require 2 consecutive identical frame locks to eliminate false triggers while moving
   let lastCandidateTag = '';
   let streak = 0;
 
@@ -14553,10 +14568,14 @@ async function scanKeycardLive() {
     }
     r /= (n || 1); g /= (n || 1); b /= (n || 1);
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const redScore = r - Math.max(g, b);
-    const blueScore = b - Math.max(r, g);
-    return { lum, redScore, blueScore };
+    // Normalized chroma scores (resistant to warm/cool indoor lighting)
+    const maxC = Math.max(r, g, b, 1);
+    const redChroma = (r - Math.max(g, b)) / maxC;
+    const blueChroma = (b - Math.max(r, g)) / maxC;
+    return { lum, redChroma, blueChroma };
   }
+
+  const DOT_COLORS = { r: '#ff3b30', b: '#007aff', d: '#111111', w: '#dfd1a5' };
 
   function scanFrame() {
     if (stopped || !video.videoWidth) {
@@ -14564,99 +14583,107 @@ async function scanKeycardLive() {
       return;
     }
 
-    // Crop the center square of the video matching object-fit: cover
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     const side = Math.min(vw, vh);
-    const sx = (vw - side) / 2;
-    const sy = (vh - side) / 2;
-    ctx.drawImage(video, sx, sy, side, side, 0, 0, SIZE, SIZE);
+    ctx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, SIZE, SIZE);
 
-    // Reticle occupies inset: 14% -> grid spans 0.14*SIZE to 0.86*SIZE (width = 0.72*SIZE)
     const gridStart = SIZE * 0.14;
     const gridSpan = SIZE * 0.72;
     const cellSpan = gridSpan / 5;
 
-    // 1. Sample 4 majority border lights just outside the 14% reticle box (at ~7% and ~93%)
-    const edgePoints = [
-      [SIZE * 0.50, SIZE * 0.07],
-      [SIZE * 0.50, SIZE * 0.93],
-      [SIZE * 0.07, SIZE * 0.50],
-      [SIZE * 0.93, SIZE * 0.50]
-    ];
-    let edgeRed = 0, edgeBlue = 0;
-    edgePoints.forEach(([ex, ey]) => {
-      const s = sampleBox(ex, ey, SIZE * 0.025);
-      edgeRed += Math.max(0, s.redScore);
-      edgeBlue += Math.max(0, s.blueScore);
-    });
-    const detectedMaj = (edgeRed > 30 || edgeBlue > 30)
-      ? (edgeRed >= edgeBlue ? 'r' : 'b')
-      : null;
-
-    // 2. Sample the 25 interior squares inside the reticle
+    // 1. Sample all 25 squares (inner 36% of each cell to avoid black grid lines)
     const samples = [];
     for (let idx = 0; idx < 25; idx++) {
       const row = Math.floor(idx / 5);
       const col = idx % 5;
       const cx = gridStart + (col + 0.5) * cellSpan;
       const cy = gridStart + (row + 0.5) * cellSpan;
-      samples.push({ idx, ...sampleBox(cx, cy, cellSpan * 0.22) });
+      samples.push({ idx, ...sampleBox(cx, cy, cellSpan * 0.18) });
     }
 
-    // 3. Minimal-info KEY_POOL narrowing: darkest square = Assassin + high-chroma Red/Blue
-    const sortedByLum = samples.slice().sort((a, b) => a.lum - b.lum);
-    const darkest = sortedByLum[0];
-    const secondDarkest = sortedByLum[1];
+    // 2. Classify the 25 cells by relative rank (1 darkest = 'd', top chroma = 'r'/'b', rest = 'w')
+    const detected = new Array(25).fill('w');
+    const byLum = samples.slice().sort((a, b) => a.lum - b.lum);
+    const assassinCell = byLum[0];
+    const secondDarkest = byLum[1];
 
-    // Ensure the Assassin square is clearly darker than the next-darkest square
-    if (secondDarkest.lum - darkest.lum > 18) {
-      let pool = KEY_POOL.filter(k =>
-        (!detectedMaj || k.maj === detectedMaj) && k.g[darkest.idx] === 'd'
-      );
-      if (!pool.length) pool = KEY_POOL.filter(k => k.g[darkest.idx] === 'd');
+    // Assassin must be noticeably darker than every other square
+    if (secondDarkest.lum - assassinCell.lum > 14) {
+      detected[assassinCell.idx] = 'd';
 
-      const highChroma = samples
-        .filter(s => s.idx !== darkest.idx && Math.max(s.redScore, s.blueScore) > 32)
-        .sort((a, b) => Math.max(b.redScore, b.blueScore) - Math.max(a.redScore, a.blueScore));
+      const remaining = samples.filter(s => s.idx !== assassinCell.idx);
+      const reds = remaining
+        .filter(s => s.redChroma > 0.14 && s.redChroma > s.blueChroma)
+        .sort((a, b) => b.redChroma - a.redChroma)
+        .slice(0, 9);
+      const blues = remaining
+        .filter(s => s.blueChroma > 0.14 && s.blueChroma > s.redChroma)
+        .sort((a, b) => b.blueChroma - a.blueChroma)
+        .slice(0, 9);
 
-      for (const s of highChroma) {
-        if (pool.length <= 1) break;
-        const colCode = s.redScore >= s.blueScore ? 'r' : 'b';
-        const narrowed = pool.filter(k => k.g[s.idx] === colCode);
-        if (narrowed.length >= 1) pool = narrowed;
+      reds.forEach(s => { detected[s.idx] = 'r'; });
+      blues.forEach(s => { detected[s.idx] = 'b'; });
+
+      // Update live dots inside the viewfinder so user sees exact alignment
+      for (let i = 0; i < 25; i++) {
+        previewDots[i].style.background = DOT_COLORS[detected[i]];
       }
 
-      if (pool.length === 1) {
-        const match = pool[0];
-        const keySig = `${match.tag}:${match.rot}`;
-        if (keySig === lastCandidateTag) {
+      // 3. Score against ALL 160 layouts in KEY_POOL (require >= 22/25 exact matches + clear margin)
+      let best = null;
+      let bestMatches = -1;
+      let secondMatches = -1;
+
+      for (const k of KEY_POOL) {
+        if (k.g[assassinCell.idx] !== 'd') continue;
+        let matches = 0;
+        for (let i = 0; i < 25; i++) {
+          if (k.g[i] === detected[i]) matches++;
+        }
+        if (matches > bestMatches) {
+          secondMatches = bestMatches;
+          bestMatches = matches;
+          best = k;
+        } else if (matches > secondMatches) {
+          secondMatches = matches;
+        }
+      }
+
+      statusLine.textContent = `Best match: ${Math.max(0, bestMatches)}/25 cells`;
+
+      if (best && bestMatches >= 22 && (bestMatches - secondMatches) >= 3) {
+        const sig = `${best.tag}:${best.rot}`;
+        if (sig === lastCandidateTag) {
           streak++;
         } else {
-          lastCandidateTag = keySig;
+          lastCandidateTag = sig;
           streak = 1;
         }
 
-        // Lock in once 3 consecutive frames agree
-        if (streak >= 3) {
+        if (streak >= 4) {
           cleanup();
           const clsMap = { r: 'red', b: 'blue', w: 'white', d: 'black' };
           const cells = Array.from(board.getElementsByClassName('cell'));
           cells.forEach((cell, i) => {
             const wasRevealed = cell.classList.contains('play-active');
-            cell.className = 'cell ' + clsMap[match.g[i]] + (wasRevealed ? ' play-active' : '');
+            cell.className = 'cell ' + clsMap[best.g[i]] + (wasRevealed ? ' play-active' : '');
             delete cell.dataset.seq;
           });
           keyReset();
           updateStats();
           saveCurrentState();
-          settleModal(match);
+          settleModal(best);
           return;
         }
       } else {
         lastCandidateTag = '';
         streak = 0;
       }
+    } else {
+      statusLine.textContent = 'Align keycard so the black square is clearly visible…';
+      lastCandidateTag = '';
+      streak = 0;
     }
 
     rafId = requestAnimationFrame(scanFrame);
