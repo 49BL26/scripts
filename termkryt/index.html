@@ -14568,24 +14568,20 @@ async function scanWordsLive() {
   video.muted = true;
   video.style.cssText = 'width:100%; height:100%; object-fit:cover; display:block;';
 
-  // Single-card reticle with center divider (top = upside-down word, bottom = upright word)
+  // Single-word upright reticle
   const reticle = document.createElement('div');
   reticle.style.cssText = [
-    'position:absolute; inset:16% 10%; border:3px solid #00ff88; border-radius:10px;',
-    'box-shadow:0 0 0 9999px rgba(0,0,0,0.52); pointer-events:none; transition:border-color 0.15s, transform 0.15s;',
-    'display:flex; flex-direction:column; justify-content:space-between;'
+    'position:absolute; inset:38% 18%; border:3px solid #00ff88; border-radius:10px;',
+    'box-shadow:0 0 0 9999px rgba(0,0,0,0.55); pointer-events:none; transition:border-color 0.15s, transform 0.15s;',
+    'display:flex; align-items:flex-end; justify-content:center; padding-bottom:4px;'
   ].join('');
 
-  const topGuide = document.createElement('div');
-  topGuide.style.cssText = 'height:45%; border-bottom:1px dashed rgba(0,255,136,0.45); display:flex; align-items:center; justify-content:center; font-size:10px; color:rgba(255,255,255,0.65); letter-spacing:1px;';
-  topGuide.textContent = 'UPSIDE-DOWN WORD';
-
-  const botGuide = document.createElement('div');
-  botGuide.style.cssText = 'height:55%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:rgba(0,255,136,0.9); letter-spacing:1px;';
-  botGuide.textContent = 'UPRIGHT WORD';
-
-  reticle.append(topGuide, botGuide);
+  const guideLabel = document.createElement('span');
+  guideLabel.style.cssText = 'font-size:10px; font-weight:700; color:rgba(0,255,136,0.85); letter-spacing:1px;';
+  guideLabel.textContent = 'CENTER WORD HERE';
+  reticle.appendChild(guideLabel);
   wrap.append(video, reticle);
+
 
   const cueBanner = document.createElement('div');
   cueBanner.style.cssText = 'font-size:14px; font-weight:800; text-align:center; padding:6px 10px; border-radius:8px; background:#1976d2; color:#fff; margin-bottom:8px;';
@@ -14725,18 +14721,13 @@ async function scanWordsLive() {
     return;
   }
 
-  // Offscreen canvases for upright (bottom) & 180°-rotated (top) word strips
-  const cropW = 420;
-  const cropH = 140;
+  // Offscreen canvas for the upright word strip
+  const cropW = 440;
+  const cropH = 120;
   const upCanvas = document.createElement('canvas');
   upCanvas.width = cropW;
   upCanvas.height = cropH;
   const upCtx = upCanvas.getContext('2d', { willReadFrequently: true });
-
-  const downCanvas = document.createElement('canvas');
-  downCanvas.width = cropW;
-  downCanvas.height = cropH;
-  const downCtx = downCanvas.getContext('2d', { willReadFrequently: true });
 
   function enhanceContrast(ctx, w, h) {
     const srcImg = ctx.getImageData(0, 0, w, h);
@@ -14779,52 +14770,41 @@ async function scanWordsLive() {
         continue;
       }
 
-      const vw = video.videoWidth;
+      const vw = video.videoWidth;      const vw = video.videoWidth;
       const vh = video.videoHeight;
 
-	// Match reticle inset (16% top/bottom, 10% left/right)
-const rx = vw * 0.10;
-const ry = vh * 0.16;
-const rw = vw * 0.80;
-const rh = vh * 0.68;
-// Bottom 55% of reticle = upright word
-upCtx.drawImage(video, rx, ry + rh * 0.45, rw, rh * 0.55, 0, 0, cropW, cropH);
-enhanceContrast(upCtx, cropW, cropH);
-// Top 45% of reticle rotated 180° = upside-down word
-downCtx.save();
-downCtx.translate(cropW / 2, cropH / 2);
-downCtx.rotate(Math.PI);
-downCtx.drawImage(video, rx, ry, rw, rh * 0.45, -cropW / 2, -cropH / 2, cropW, cropH);
-downCtx.restore();
-enhanceContrast(downCtx, cropW, cropH);
-const blocked = getBlockedWords(currentIdx);
-const [resUp, resDown] = await Promise.all([
-worker.recognize(upCanvas),
-worker.recognize(downCanvas)
-]);
-if (stopped) break;
-const matchUp = matchDictWord(resUp?.data?.text, blocked);
-const matchDown = matchDictWord(resDown?.data?.text, blocked);
-let lockedMatch = null;
-// Case 1: Both upright and upside-down reads agree on the exact same word!
-if (matchUp && matchDown && matchUp.norm === matchDown.norm) {
-lockedMatch = matchUp;
-} else {
-// Case 2: One orientation has a very high-confidence match twice in a row
-const bestSingle = (!matchUp || (matchDown && matchDown.sim > matchUp.sim)) ? matchDown : matchUp;
-if (bestSingle && bestSingle.sim >= 0.88) {
-if (bestSingle.norm === lastSoloCand) {
-soloStreak++;
-if (soloStreak >= 2) lockedMatch = bestSingle;
-} else {
-lastSoloCand = bestSingle.norm;
-soloStreak = 1;
-}
-} else {
-lastSoloCand = '';
-soloStreak = 0;
-}
-}
+      // Match reticle inset (38% top/bottom, 18% left/right)
+      const rx = vw * 0.18;
+      const ry = vh * 0.38;
+      const rw = vw * 0.64;
+      const rh = vh * 0.24;
+
+      upCtx.drawImage(video, rx, ry, rw, rh, 0, 0, cropW, cropH);
+      enhanceContrast(upCtx, cropW, cropH);
+
+      const blocked = getBlockedWords(currentIdx);
+      const resUp = await worker.recognize(upCanvas);
+      if (stopped) break;
+
+      const match = matchDictWord(resUp?.data?.text, blocked);
+      let lockedMatch = null;
+
+      if (match) {
+        if (match.sim >= 0.92) {
+          lockedMatch = match;
+        } else if (match.sim >= 0.78) {
+          if (match.norm === lastSoloCand) {
+            soloStreak++;
+            if (soloStreak >= 2) lockedMatch = match;
+          } else {
+            lastSoloCand = match.norm;
+            soloStreak = 1;
+          }
+        }
+      } else {
+        lastSoloCand = '';
+        soloStreak = 0;
+      }
 if (lockedMatch) {
 // Commit word to board
 scannedWords[currentIdx] = lockedMatch.display;
