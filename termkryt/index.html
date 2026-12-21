@@ -14753,6 +14753,55 @@ async function scanWordsLive() {
     }
   }
 
+  let scanDir = 1; // +1 = left-to-right, -1 = right-to-left
+
+  function advanceDynamicSlot(fromIdx, requireEmpty = true) {
+    const isFree = idx => !requireEmpty || !scannedWords[idx];
+    const row = Math.floor(fromIdx / 5);
+    const col = fromIdx % 5;
+
+    // 1. Check remaining slots on the current row heading in scanDir
+    for (let c = col + scanDir; c >= 0 && c < 5; c += scanDir) {
+      const idx = row * 5 + c;
+      if (isFree(idx)) return idx;
+    }
+
+    // 2. If this row still has open slots on the opposite side, head toward that edge
+    const oppDir = -scanDir;
+    for (let c = oppDir === 1 ? 0 : 4; c >= 0 && c < 5; c += oppDir) {
+      const idx = row * 5 + c;
+      if (idx !== fromIdx && isFree(idx)) {
+        scanDir = oppDir;
+        return idx;
+      }
+    }
+
+    // 3. Row is full: push to the last column in scanDir, drop one row, and sweep back
+    const edgeCol = scanDir === 1 ? 4 : 0;
+    const returnDir = -scanDir;
+    for (let rStep = 1; rStep <= 5; rStep++) {
+      const r = (row + rStep) % 5;
+      for (let c = edgeCol; c >= 0 && c < 5; c += returnDir) {
+        const idx = r * 5 + c;
+        if (idx !== fromIdx && isFree(idx)) {
+          scanDir = returnDir;
+          return idx;
+        }
+      }
+    }
+
+    return -1;
+  }
+
+  function dynamicPanCue(fromIdx, toIdx) {
+    const fr = Math.floor(fromIdx / 5), fc = fromIdx % 5;
+    const tr = Math.floor(toIdx / 5), tc = toIdx % 5;
+    if (tr === (fr + 1) % 5 && tc === fc) return 'Pan DOWN ↓';
+    if (tr === fr && tc > fc) return 'Pan RIGHT ➔';
+    if (tr === fr && tc < fc) return 'Pan LEFT ⬅';
+    return `Move to Card ${toIdx + 1}`;
+  }
+
   // Start at first empty slot (or 0 if all filled)
   let currentIdx = scannedWords.findIndex(w => !w);
   if (currentIdx < 0) currentIdx = 0;
@@ -14961,10 +15010,12 @@ async function scanWordsLive() {
     dismiss: null,
     buttons: [
       {
+      {
         label: 'Skip Card ⏭️',
         keepOpen: true,
         action: () => {
-          currentIdx = (currentIdx + 1) % 25;
+          const nextIdx = advanceDynamicSlot(currentIdx, false);
+          if (nextIdx !== -1) currentIdx = nextIdx;
           resetCardAttempt();
           refreshMiniMap();
         }
@@ -15119,12 +15170,9 @@ async function scanWordsLive() {
     const prevIdx = currentIdx;
     resetCardAttempt();
 
-    const nextEmptyAfter = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
-    const firstEmptyAny = scannedWords.findIndex(w => !w);
-    if (nextEmptyAfter !== -1) {
-      currentIdx = nextEmptyAfter;
-    } else if (firstEmptyAny !== -1) {
-      currentIdx = firstEmptyAny;
+    const nextIdx = advanceDynamicSlot(prevIdx, true);
+    if (nextIdx !== -1) {
+      currentIdx = nextIdx;
     } else {
       refreshMiniMap(`✅ Locked "${displayWord.toUpperCase()}" — All 25 cards scanned!`);
       await new Promise(r => setTimeout(r, 850));
@@ -15133,14 +15181,7 @@ async function scanWordsLive() {
       return true;
     }
 
-
-    const panHint = (currentIdx === prevIdx + 1 && (prevIdx % 5) < 4)
-      ? 'Pan RIGHT ➔'
-      : (currentIdx === prevIdx + 1)
-        ? 'Next Row (Down & Left) ↙'
-        : `Move to Card ${currentIdx + 1}`;
-
-    refreshMiniMap(`✅ ${displayWord.toUpperCase()}! ${panHint}`);
+    refreshMiniMap(`✅ ${displayWord.toUpperCase()}! ${dynamicPanCue(prevIdx, currentIdx)}`);
     return false;
   }
 
