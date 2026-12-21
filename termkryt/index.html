@@ -103,6 +103,13 @@ body.dark-mode .cell.play-active.white {
     color: #757575 !important;
     border-color: #e0e0e0 !important;
 }
+#board.solitaire-blind .cell.think {
+    outline: none !important;
+}
+#board.solitaire-blind .cell.think::after {
+    display: none !important;
+}
+
     * { box-sizing: border-box; }
     body {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -12383,6 +12390,7 @@ function updateSpyCurtainUI() {
   const boardEl = document.getElementById('board');
   const btn = document.getElementById('btn-spy-curtain');
 
+  // Preserve solitaire-blind if Solitaire mode is active; otherwise follow curtain lock
   const isSolitaire = typeof solitaireSession !== 'undefined' && !!solitaireSession.role;
   const isLiveNonSpy = !!window.liveRoomId && window.liveRole !== 'spymaster';
 
@@ -12395,6 +12403,8 @@ function updateSpyCurtainUI() {
       ? '👁️ Show Unrevealed Cards'
       : '🙈 Hide Unrevealed Cards';
   }
+
+  if (typeof updateStats === 'function') updateStats();
 }
 
 async function toggleSpymasterCurtain() {
@@ -13654,11 +13664,11 @@ if (tcBlue) tcBlue.textContent = teamLabel('blue') + (team === 'blue' ? ' (yours
         `${mine} yours · ${theirs} theirs · ${groups.white.length} bystander · ${groups.black.length} assassin`;
     }
 
-    const showPanel = picked.length > 0 || (mode === 'spymaster' && spyActionEl && spyActionEl.value === 'think');
+    const showPanel = !spyCurtainLocked && (picked.length > 0 || (mode === 'spymaster' && spyActionEl && spyActionEl.value === 'think'));
     if (thinkPanel) thinkPanel.classList.toggle('open', showPanel);
 
     const banner = document.getElementById('assassin-banner');
-    if (banner) banner.classList.toggle('open', groups.black.length > 0);
+    if (banner) banner.classList.toggle('open', !spyCurtainLocked && groups.black.length > 0);
     const aw = document.getElementById('assassin-word');
     if (aw) aw.textContent = groups.black.join('  ·  ');
 }
