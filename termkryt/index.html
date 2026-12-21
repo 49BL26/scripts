@@ -14504,7 +14504,96 @@ async function scanWordsLive() {
       }
     });
   }
-  const dictList = Array.from(dictMap, ([n, display]) => ({ norm: n, display }));
+
+  const dictList = Array.from(dictMap, ([n, display]) => ({
+    norm: n,
+    display,
+    isMultiWord: /\s+/.test(display.trim())
+  }));
+
+  function hasTextGap(raw, ctx, w, h) {
+    // 1. OCR already detected an internal space between two letter groups
+    const trimmed = String(raw || '').trim().toUpperCase().replace(/[^A-Z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const parts = trimmed.split(' ').filter(p => p.length >= 2);
+    if (parts.length >= 2) return true;
+
+    // 2. Column-projection check on sharpened canvas for an internal blank gap between ink blocks
+    if (!ctx) return false;
+    const img = ctx.getImageData(0, 0, w, h).data;
+    const colInk = new Uint16Array(w);
+    for (let y = 4; y < h - 4; y++) {
+      for (let x = 0; x < w; x++) {
+        if (img[(y * w + x) * 4] < 135) colInk[x]++;
+      }
+    }
+    let firstInk = -1, lastInk = -1;
+    for (let x = 0; x < w; x++) {
+      if (colInk[x] >= 2) {
+        if (firstInk < 0) firstInk = x;
+        lastInk = x;
+      }
+    }
+    if (firstInk < 0 || lastInk - firstInk < 40) return false;
+
+    // Look for an interior blank gap >= 14px wide flanked by solid letter columns
+    let zeroRun = 0;
+    let maxZeroRun = 0;
+    for (let x = firstInk; x <= lastInk; x++) {
+      if (colInk[x] === 0) {
+        zeroRun++;
+        if (zeroRun > maxZeroRun) maxZeroRun = zeroRun;
+      } else {
+        zeroRun = 0;
+      }
+    }
+    return maxZeroRun >= 14;
+  }
+
+  function filterPool(cleanLen, blockedSet, excludeNorms, multiOnly) {
+    const minLen = Math.max(2, cleanLen - 1);
+    const maxLen = cleanLen + 1;
+    return dictList.filter(entry =>
+      !blockedSet.has(entry.norm) &&
+      (!excludeNorms || !excludeNorms.has(entry.norm)) &&
+      entry.norm.length >= minLen &&
+      entry.norm.length <= maxLen &&
+      (!multiOnly || entry.isMultiWord)
+    );
+  }
+
+  function matchDictWord(raw, blockedSet, multiOnly = false) {
+    const clean = norm(raw);
+    if (clean.length < 2) return null;
+    let candidates = filterPool(clean.length, blockedSet, null, multiOnly);
+    // Fallback to single-word pool if multi-word gap was a false alarm
+    if (!candidates.length && multiOnly) {
+      candidates = filterPool(clean.length, blockedSet, null, false);
+    }
+    let best = { norm: '', display: null, sim: 0 };
+    for (let i = 0; i < candidates.length; i++) {
+      const entry = candidates[i];
+      const s = similarity(clean, entry.norm);
+      if (s > best.sim) best = { norm: entry.norm, display: entry.display, sim: s };
+    }
+    return best.sim >= 0.72 ? best : null;
+  }
+
+  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3, multiOnly = false) {
+    const clean = norm(raw);
+    if (clean.length < 2) return [];
+    let candidates = filterPool(clean.length, blockedSet, excludeNorms, multiOnly);
+    if (!candidates.length && multiOnly) {
+      candidates = filterPool(clean.length, blockedSet, excludeNorms, false);
+    }
+    const scored = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const entry = candidates[i];
+      const s = similarity(clean, entry.norm);
+      if (s >= 0.35) scored.push({ norm: entry.norm, display: entry.display, sim: s });
+    }
+    scored.sort((a, b) => b.sim - a.sim);
+    return scored.slice(0, limit);
+  }
 
   function similarity(a, b) {
     if (!a.length || !b.length) return 0;
@@ -14524,38 +14613,31 @@ async function scanWordsLive() {
     return 1 - dp[a.length][b.length] / Math.max(a.length, b.length);
   }
 
-  function matchDictWord(raw, blockedSet) {
-    const clean = norm(raw);
-    if (clean.length < 2) return null;
-    let best = { norm: '', display: null, sim: 0 };
-    for (let i = 0; i < dictList.length; i++) {
-      const entry = dictList[i];
-      if (blockedSet.has(entry.norm)) continue;
-      const s = similarity(clean, entry.norm);
-      if (s > best.sim) best = { norm: entry.norm, display: entry.display, sim: s };
-    }
-    return best.sim >= 0.72 ? best : null;
-  }
-
-  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3) {
-    const clean = norm(raw);
-    if (clean.length < 2) return [];
-    const scored = [];
-    for (let i = 0; i < dictList.length; i++) {
-      const entry = dictList[i];
-      if (blockedSet.has(entry.norm) || excludeNorms.has(entry.norm)) continue;
-      const s = similarity(clean, entry.norm);
-      if (s >= 0.35) scored.push({ norm: entry.norm, display: entry.display, sim: s });
-    }
-    scored.sort((a, b) => b.sim - a.sim);
-    return scored.slice(0, limit);
-  }
-
   const boardCells = Array.from(document.querySelectorAll('#board .cell'));
-  const scannedWords = boardCells.map((c, i) => {
+  let scannedWords = boardCells.map((c, i) => {
     const t = (c.querySelector('.cell-text')?.textContent || '').trim();
     return (!t || /^Card\s+\d+$/i.test(t)) ? null : t;
   });
+
+  if (scannedWords.some(Boolean)) {
+    const shouldReset = await askChoice(
+      'Existing Cards Found',
+      'Reset cards?',
+      [
+        { label: 'Keep Existing', value: false },
+        { label: 'Reset Cards', value: true, primary: true }
+      ]
+    );
+    if (shouldReset === null) return;
+    if (shouldReset === true) {
+      scannedWords = new Array(25).fill(null);
+      boardCells.forEach((c, i) => {
+        c.querySelector('.cell-text').textContent = `Card ${i + 1}`;
+      });
+      if (typeof updateStats === 'function') updateStats();
+      if (typeof saveCurrentState === 'function') saveCurrentState();
+    }
+  }
 
   // Start at first empty slot (or 0 if all filled)
   let currentIdx = scannedWords.findIndex(w => !w);
@@ -14613,10 +14695,18 @@ async function scanWordsLive() {
     mc.type = 'button';
     mc.style.cssText = 'padding:4px 2px; font-size:9px; font-weight:700; border-radius:5px; border:1px solid #888; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
     mc.addEventListener('click', () => {
+      const hadWord = !!scannedWords[i];
+      if (hadWord) {
+        scannedWords[i] = null;
+        if (boardCells[i]) {
+          boardCells[i].querySelector('.cell-text').textContent = `Card ${i + 1}`;
+        }
+        if (typeof updateStats === 'function') updateStats();
+        if (typeof saveCurrentState === 'function') saveCurrentState();
+      }
       currentIdx = i;
-      lastSoloCand = '';
-      soloStreak = 0;
-      refreshMiniMap(`Aim at Card ${i + 1}`);
+      resetCardAttempt();
+      refreshMiniMap(hadWord ? `Cleared Card ${i + 1} — Rescan word` : `Aim at Card ${i + 1}`);
     });
     miniGrid.appendChild(mc);
     miniCells.push(mc);
@@ -14813,18 +14903,20 @@ async function scanWordsLive() {
     const prevIdx = currentIdx;
     resetCardAttempt();
 
-    const nextEmpty = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
-    if (nextEmpty !== -1) {
-      currentIdx = nextEmpty;
-    } else if (scannedWords.every(Boolean)) {
+    const nextEmptyAfter = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
+    const firstEmptyAny = scannedWords.findIndex(w => !w);
+    if (nextEmptyAfter !== -1) {
+      currentIdx = nextEmptyAfter;
+    } else if (firstEmptyAny !== -1) {
+      currentIdx = firstEmptyAny;
+    } else {
       refreshMiniMap(`✅ Locked "${displayWord.toUpperCase()}" — All 25 cards scanned!`);
       await new Promise(r => setTimeout(r, 850));
       await cleanup();
       settleModal(true);
       return true;
-    } else {
-      currentIdx = (prevIdx + 1) % 25;
     }
+
 
     const panHint = (currentIdx === prevIdx + 1 && (prevIdx % 5) < 4)
       ? 'Pan RIGHT ➔'
@@ -14835,11 +14927,10 @@ async function scanWordsLive() {
     refreshMiniMap(`✅ ${displayWord.toUpperCase()}! ${panHint}`);
     return false;
   }
-
   function refreshSuggestions(blocked) {
     const merged = new Map();
-    for (const rawRead of recentLowReads) {
-      for (const cand of getTopCandidates(rawRead, blocked, shownSuggestNorms, 5)) {
+    for (const item of recentLowReads) {
+      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi)) {
         const prev = merged.get(cand.norm);
         if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
       }
@@ -14848,11 +14939,10 @@ async function scanWordsLive() {
       .sort((a, b) => b.sim - a.sim)
       .slice(0, 3);
 
-    // If all close matches were already cycled through, reset cycle and show top 3 again
     if (!top3.length && shownSuggestNorms.size > 0) {
       shownSuggestNorms.clear();
-      for (const rawRead of recentLowReads) {
-        for (const cand of getTopCandidates(rawRead, blocked, shownSuggestNorms, 5)) {
+      for (const item of recentLowReads) {
+        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi)) {
           const prev = merged.get(cand.norm);
           if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
         }
@@ -14907,7 +14997,8 @@ async function scanWordsLive() {
       if (stopped) break;
 
       const rawText = resUp?.data?.text || '';
-      const match = matchDictWord(rawText, blocked);
+      const multiOnly = hasTextGap(rawText, upCtx, cropW, cropH);
+      const match = matchDictWord(rawText, blocked, multiOnly);
       let lockedMatch = null;
 
       if (match) {
@@ -14933,7 +15024,7 @@ async function scanWordsLive() {
         await new Promise(r => setTimeout(r, 750));
       } else {
         if (norm(rawText).length >= 2) {
-          recentLowReads.push(rawText);
+          recentLowReads.push({ text: rawText, multi: multiOnly });
           if (recentLowReads.length > 8) recentLowReads.shift();
         }
         const now = Date.now();
