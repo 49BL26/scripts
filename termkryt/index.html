@@ -14770,7 +14770,7 @@ async function scanWordsLive() {
         continue;
       }
 
-      const vw = video.videoWidth;      const vw = video.videoWidth;
+      const vw = video.videoWidth;
       const vh = video.videoHeight;
 
       // Match reticle inset (38% top/bottom, 18% left/right)
@@ -14805,7 +14805,6 @@ async function scanWordsLive() {
         lastSoloCand = '';
         soloStreak = 0;
       }
-	}
 if (lockedMatch) {
 // Commit word to board
 scannedWords[currentIdx] = lockedMatch.display;
