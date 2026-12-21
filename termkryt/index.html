@@ -4749,11 +4749,12 @@ function applyLiveRoomState(state) {
 
   // Update permissions/role before rendering the board.
   const me = state.players?.[livePlayerId];
-  if (me && me.spyCurtainPin === null && typeof spyCurtainLocked !== 'undefined' && spyCurtainLocked) {
+
+	if (me && me.spyCurtainPin === null && typeof spyCurtainLocked !== 'undefined' && spyCurtainLocked) {
   spyCurtainLocked = false;
-  spyCurtainPin = null;
   if (typeof updateSpyCurtainUI === 'function') updateSpyCurtainUI();
-}
+	}
+
   liveRole = me?.role ?? null;
   liveTeam = me?.team ?? null;
 
@@ -12369,17 +12370,19 @@ function addRandomWord() {
     saveCurrentState();
 }
 
+
+
 /* ============================================================
-   SPYMASTER PRIVACY CURTAIN (4-Digit PIN Lock)
+   SPYMASTER PRIVACY CURTAIN (Session-Saved 4-Digit PIN)
    ============================================================ */
-let spyCurtainPin = null;
+const SPY_CURTAIN_PIN_KEY = 'termkryt-spy-curtain-pin';
+let spyCurtainPin = sessionStorage.getItem(SPY_CURTAIN_PIN_KEY) || null;
 let spyCurtainLocked = false;
 
 function updateSpyCurtainUI() {
   const boardEl = document.getElementById('board');
   const btn = document.getElementById('btn-spy-curtain');
 
-  // Preserve solitaire-blind if Solitaire mode is active; otherwise follow curtain lock
   const isSolitaire = typeof solitaireSession !== 'undefined' && !!solitaireSession.role;
   const isLiveNonSpy = !!window.liveRoomId && window.liveRole !== 'spymaster';
 
@@ -12398,7 +12401,7 @@ async function toggleSpymasterCurtain() {
   // --- UNLOCKING ---
   if (spyCurtainLocked) {
     const entered = await uiPrompt(
-      'Enter the 4-digit numeric PIN to reveal unrevealed card colors:',
+      'Enter your 4-digit numeric PIN to reveal unrevealed card colors:',
       '',
       { title: 'Unlock Spymaster View', okLabel: 'Unlock' }
     );
@@ -12410,10 +12413,9 @@ async function toggleSpymasterCurtain() {
     }
 
     spyCurtainLocked = false;
-    spyCurtainPin = null;
+    // Keep spyCurtainPin in sessionStorage so future locks don't ask again
     updateSpyCurtainUI();
 
-    // Sync unlocked state if in a live room
     if (window.liveRoomId && window.livePlayerId && typeof window.sb !== 'undefined') {
       await syncSpyCurtainToRoom(null);
     }
@@ -12421,26 +12423,32 @@ async function toggleSpymasterCurtain() {
   }
 
   // --- LOCKING ---
-  const rawPin = await uiPrompt(
-    'Set a 4-digit numeric PIN (0000–9999) to hide unrevealed card colors:',
-    '',
-    { title: 'Hide Unrevealed Cards', okLabel: 'Lock' }
-  );
-  if (rawPin === null) return;
+  // Only ask for a PIN if one hasn't been set yet this session
+  if (!spyCurtainPin || !/^\d{4}$/.test(spyCurtainPin)) {
+    const rawPin = await uiPrompt(
+      'Set a 4-digit numeric PIN (0000–9999) for this session:',
+      '',
+      { title: 'Hide Unrevealed Cards', okLabel: 'Set & Lock' }
+    );
+    if (rawPin === null) return;
 
-  const cleanPin = String(rawPin).trim();
-  if (!/^\d{4}$/.test(cleanPin)) {
-    await uiAlert('Please enter an exact 4-digit numeric PIN (e.g., 1234).', 'Invalid PIN');
-    return;
+    const cleanPin = String(rawPin).trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      await uiAlert('Please enter an exact 4-digit numeric PIN (e.g., 1234).', 'Invalid PIN');
+      return;
+    }
+
+    spyCurtainPin = cleanPin;
+    try {
+      sessionStorage.setItem(SPY_CURTAIN_PIN_KEY, cleanPin);
+    } catch (e) { /* ignore private-mode storage errors */ }
   }
 
-  spyCurtainPin = cleanPin;
   spyCurtainLocked = true;
   updateSpyCurtainUI();
 
-  // Sync PIN to room so the Host can inspect or manually unlock it
   if (window.liveRoomId && window.livePlayerId && typeof window.sb !== 'undefined') {
-    await syncSpyCurtainToRoom(cleanPin);
+    await syncSpyCurtainToRoom(spyCurtainPin);
   }
 }
 
@@ -12471,10 +12479,8 @@ async function syncSpyCurtainToRoom(pinOrNull) {
 async function hostUnlockSpyCurtain(targetPlayerId) {
   if (!window.liveIsHost || !window.liveRoomId || !targetPlayerId) return;
 
-  // If the host is unlocking themselves
   if (targetPlayerId === window.livePlayerId) {
     spyCurtainLocked = false;
-    spyCurtainPin = null;
     updateSpyCurtainUI();
   }
 
@@ -12540,7 +12546,13 @@ function executeCommand(raw) {
 		'ghost':           () => ghostifySelf(),
 		'end':             () => endLiveGameAsHost(),
 		'exit':            () => exitLiveGame(),
-		'code': 		   () => { if (spyCurtainLocked && spyCurtainPin) { uiAlert(`Current Spymaster PIN: ${spyCurtainPin}`, 'Passcode');} else { uiAlert('No Spymaster passcode is currently active.', 'Passcode');}},
+    'code': () => {
+        if (spyCurtainPin) {
+            uiAlert(`Session Spymaster PIN: ${spyCurtainPin} (${spyCurtainLocked ? 'Locked' : 'Unlocked'})`, 'Passcode');
+        } else {
+            uiAlert('No Spymaster passcode set for this session yet.', 'Passcode');
+        }
+    },
 		'kick':            async () => { const id = await uiPrompt('Kick who?', ''); if (id) kickLivePlayer(id); },
 		'j':               () => joinGame(prompt('What is the room code?')),
 		'jubilee':         () => clearSessionBanlist(),
