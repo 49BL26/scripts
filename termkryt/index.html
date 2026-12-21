@@ -1492,7 +1492,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 		<button onclick="randomizeBoard()">Generate New Game 🎲</button>
 		<button id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
 		<label for="key-majority">Majority:</label>
-        <select id="key-majority" onchange="keyUpdate()">
+        <select id="key-majority" onchange="keyAskedMajority = true; keyUpdate()">
             <option value="r">Red</option>
             <option value="b">Blue</option>
         </select>
@@ -12808,7 +12808,7 @@ function keyInit() {
             if (n('d') !== 1 || n(maj) !== 9 || n(min) !== 8 || n('w') !== 7)
                 console.warn('Bad key card', tag, '#' + (p / 25 + 1), g);
             for (let rot = 0; rot < 4; rot++) {
-                if (!seen.has(g)) { seen.add(g); KEY_POOL.push({ tag, maj, rot, g }); }
+                KEY_POOL.push({ tag, maj, rot, g });
                 g = keyRot90(g);
             }
         }
@@ -12830,9 +12830,13 @@ function keyRevealedConstraints() {
 }
 
 function keyCands() {
-    const maj = document.getElementById('key-majority').value;
+    const majEl = document.getElementById('key-majority');
+    const maj = majEl ? majEl.value : '';
     const constraints = keyRevealedConstraints();
-    return KEY_POOL.filter(k => k.maj === maj && constraints.every(([i, c]) => k.g[i] === c));
+    return KEY_POOL.filter(k =>
+        (!keyAskedMajority || !maj || k.maj === maj) &&
+        constraints.every(([i, c]) => k.g[i] === c)
+    );
 }
 
 async function keyCellClick(cell) {
