@@ -6433,6 +6433,20 @@ function renderLiveClueUI() {
   const passBtn = document.getElementById('btn-pass-turn');
   if (!bar || !banner || !btn) return;
 
+  const clue = window.liveClueState || {};
+  const chatState = (typeof window.LiveChat?.getState === 'function')
+    ? window.LiveChat.getState()
+    : null;
+  const uiKey = [
+    liveRoomId, liveHasExitedRoom, liveRole, liveTeam,
+    clue.word, clue.number, clue.byTeam, clue.turnTeam,
+    chatState?.turnLocked, chatState?.guessesRemaining,
+    Object.keys(chatState?.passedPlayers || {}).sort().join(','),
+    (typeof window.isLiveGameOver === 'function') && window.isLiveGameOver()
+  ].join('|');
+  if (bar.dataset.lastUiKey === uiKey) return;
+  bar.dataset.lastUiKey = uiKey;
+
   if (!liveRoomId || liveHasExitedRoom) {
     bar.style.display = 'none';
     return;
@@ -9366,12 +9380,9 @@ async function persist() {
     await window.publishLivePatch({
       settingsPatch: (currentSettings) => {
         const base = currentSettings || window.liveRoomSettings || {};
-        const liveClue = window.liveClueState;
-        const hasLiveClue = !!(liveClue && liveClue.word && liveClue.byTeam);
         return {
           ...base,
-          chat: snapshot(),
-          clue: hasLiveClue ? liveClue : (base.clue ?? liveClue ?? null)
+          chat: snapshot()
         };
       }
     });
@@ -10040,7 +10051,12 @@ async function onCardRevealed(cellIndex, color, opts) {
         }
       }
       state.passedPlayers = Object.assign(Object.create(null), c.passedPlayers || {});
-      state.turnLocked = !!c.turnLocked;
+      // Never let a stale server snapshot unlock a round we already locked locally
+      if (c.lastRoundKey && c.lastRoundKey === state.lastRoundKey && state.turnLocked) {
+        state.turnLocked = true;
+      } else {
+        state.turnLocked = !!c.turnLocked;
+      }
       // Restore round identity from persisted chat when present
       if (c.lastRoundKey != null) state.lastRoundKey = c.lastRoundKey;
 
