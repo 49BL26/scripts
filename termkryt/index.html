@@ -14549,6 +14549,34 @@ async function scanWordsLive() {
     return maxZeroRun >= 14;
   }
 
+  function estimateWordLength(raw, ctx, w, h) {
+    const ocrLen = norm(raw).length;
+    if (!ctx) return ocrLen;
+
+    // Measure horizontal ink span on the sharpened canvas to estimate character count
+    const img = ctx.getImageData(0, 0, w, h).data;
+    let minX = w, maxX = 0, inkRows = 0;
+    const rowHasInk = new Uint8Array(h);
+
+    for (let y = 4; y < h - 4; y++) {
+      for (let x = 4; x < w - 4; x++) {
+        if (img[(y * w + x) * 4] < 135) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          rowHasInk[y] = 1;
+        }
+      }
+      if (rowHasInk[y]) inkRows++;
+    }
+
+    if (maxX <= minX || inkRows < 8) return ocrLen;
+    // Bold Codenames card glyphs have an average aspect ratio ~0.68 width-to-height
+    const visualEst = Math.round((maxX - minX) / (inkRows * 0.68));
+    if (ocrLen >= 2) return Math.round((ocrLen * 2 + visualEst) / 3);
+    return Math.max(2, Math.min(12, visualEst));
+  }
+
+
   function filterPool(cleanLen, blockedSet, excludeNorms, multiOnly) {
     const minLen = Math.max(2, cleanLen - 1);
     const maxLen = cleanLen + 1;
@@ -14578,18 +14606,35 @@ async function scanWordsLive() {
     return best.sim >= 0.72 ? best : null;
   }
 
-  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3, multiOnly = false) {
+  function getTopCandidates(raw, blockedSet, excludeNorms, limit = 3, multiOnly = false, estLen = 0) {
     const clean = norm(raw);
-    if (clean.length < 2) return [];
-    let candidates = filterPool(clean.length, blockedSet, excludeNorms, multiOnly);
-    if (!candidates.length && multiOnly) {
-      candidates = filterPool(clean.length, blockedSet, excludeNorms, false);
+    const targetLen = estLen >= 2 ? estLen : clean.length;
+    if (clean.length < 1 && targetLen < 2) return [];
+
+    // Try strict ±1 length window first, widen to ±2 if fewer than 3 matches exist
+    let candidates = filterPool(targetLen, blockedSet, excludeNorms, multiOnly);
+    if (candidates.length < limit) {
+      candidates = dictList.filter(entry =>
+        !blockedSet.has(entry.norm) &&
+        (!excludeNorms || !excludeNorms.has(entry.norm)) &&
+        Math.abs(entry.norm.length - targetLen) <= 2 &&
+        (!multiOnly || entry.isMultiWord)
+      );
     }
+    if (!candidates.length && multiOnly) {
+      candidates = filterPool(targetLen, blockedSet, excludeNorms, false);
+    }
+
     const scored = [];
     for (let i = 0; i < candidates.length; i++) {
       const entry = candidates[i];
-      const s = similarity(clean, entry.norm);
-      if (s >= 0.35) scored.push({ norm: entry.norm, display: entry.display, sim: s });
+      const charSim = clean.length >= 2 ? similarity(clean, entry.norm) : 0.4;
+      const lenDiff = Math.abs(entry.norm.length - targetLen);
+      const lenScore = Math.max(0, 1 - lenDiff * 0.25); // 1.0 = exact length, 0.75 = ±1, 0.5 = ±2
+      const combined = charSim * 0.7 + lenScore * 0.3;
+      if (combined >= 0.38) {
+        scored.push({ norm: entry.norm, display: entry.display, sim: combined });
+      }
     }
     scored.sort((a, b) => b.sim - a.sim);
     return scored.slice(0, limit);
@@ -14928,10 +14973,11 @@ async function scanWordsLive() {
     refreshMiniMap(`✅ ${displayWord.toUpperCase()}! ${panHint}`);
     return false;
   }
+
   function refreshSuggestions(blocked) {
     const merged = new Map();
     for (const item of recentLowReads) {
-      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi)) {
+      for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi, item.len)) {
         const prev = merged.get(cand.norm);
         if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
       }
@@ -14943,7 +14989,7 @@ async function scanWordsLive() {
     if (!top3.length && shownSuggestNorms.size > 0) {
       shownSuggestNorms.clear();
       for (const item of recentLowReads) {
-        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi)) {
+        for (const cand of getTopCandidates(item.text, blocked, shownSuggestNorms, 5, item.multi, item.len)) {
           const prev = merged.get(cand.norm);
           if (!prev || cand.sim > prev.sim) merged.set(cand.norm, cand);
         }
@@ -14999,6 +15045,7 @@ async function scanWordsLive() {
 
       const rawText = resUp?.data?.text || '';
       const multiOnly = hasTextGap(rawText, upCtx, cropW, cropH);
+      const estLen = estimateWordLength(rawText, upCtx, cropW, cropH);
       const match = matchDictWord(rawText, blocked, multiOnly);
       let lockedMatch = null;
 
@@ -15024,8 +15071,8 @@ async function scanWordsLive() {
         if (finished) return;
         await new Promise(r => setTimeout(r, 750));
       } else {
-        if (norm(rawText).length >= 2) {
-          recentLowReads.push({ text: rawText, multi: multiOnly });
+        if (norm(rawText).length >= 1 || estLen >= 2) {
+          recentLowReads.push({ text: rawText, multi: multiOnly, len: estLen });
           if (recentLowReads.length > 8) recentLowReads.shift();
         }
         const now = Date.now();
