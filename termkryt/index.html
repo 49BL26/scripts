@@ -6426,28 +6426,15 @@ async function startNewLiveGame() {
   return true;
 }
 
-function renderLiveClueUI() {
+function renderLiveClueUI() {function renderLiveClueUI() {
   const bar = document.getElementById('live-clue-bar');
   const banner = document.getElementById('live-clue-banner');
   const btn = document.getElementById('btn-give-clue');
   const passBtn = document.getElementById('btn-pass-turn');
   if (!bar || !banner || !btn) return;
 
-  const clue = window.liveClueState || {};
-  const chatState = (typeof window.LiveChat?.getState === 'function')
-    ? window.LiveChat.getState()
-    : null;
-  const uiKey = [
-    liveRoomId, liveHasExitedRoom, liveRole, liveTeam,
-    clue.word, clue.number, clue.byTeam, clue.turnTeam,
-    chatState?.turnLocked, chatState?.guessesRemaining,
-    Object.keys(chatState?.passedPlayers || {}).sort().join(','),
-    (typeof window.isLiveGameOver === 'function') && window.isLiveGameOver()
-  ].join('|');
-  if (bar.dataset.lastUiKey === uiKey) return;
-  bar.dataset.lastUiKey = uiKey;
-
   if (!liveRoomId || liveHasExitedRoom) {
+    bar.dataset.lastUiKey = '';
     bar.style.display = 'none';
     return;
   }
@@ -6459,8 +6446,21 @@ function renderLiveClueUI() {
 
   bar.style.display = 'block';
 
+  const clue = window.liveClueState || {};
+  const chatState = (typeof window.LiveChat?.getState === 'function')
     ? window.LiveChat.getState()
     : null;
+
+  const uiKey = [
+    liveRoomId, liveHasExitedRoom, liveRole, liveTeam,
+    clue.word, clue.number, clue.byTeam, clue.turnTeam,
+    chatState?.turnLocked, chatState?.guessesRemaining,
+    Object.keys(chatState?.passedPlayers || {}).sort().join(','),
+    (typeof window.isLiveGameOver === 'function') && window.isLiveGameOver()
+  ].join('|');
+  if (bar.dataset.lastUiKey === uiKey) return;
+  bar.dataset.lastUiKey = uiKey;
+
   const hasClue =
     clue.word != null &&
     String(clue.word).trim() !== '' &&
@@ -6495,6 +6495,7 @@ function renderLiveClueUI() {
     });
     bar.appendChild(summaryToggleBtn);
   }
+
 
   const isOverlayHidden = !gameOverOverlay || gameOverOverlay.style.display === 'none';
   summaryToggleBtn.style.display = (gameOver && isOverlayHidden) ? 'inline-block' : 'none';
