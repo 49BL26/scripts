@@ -1207,6 +1207,101 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 #stat-red { color: var(--t1-solid) !important; }
 #stat-blue { color: var(--t2-solid) !important; }
 
+.keycard-frame {
+  position: relative;
+  width: 220px;
+  aspect-ratio: 1 / 1;
+  padding: 24px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #8b7b6b, #6f6154);
+  border: 2px solid #594d42;
+  box-shadow: inset 0 2px 3px rgba(255,255,255,0.22), inset 0 -3px 5px rgba(0,0,0,0.35), 0 6px 16px rgba(0,0,0,0.3);
+}
+.keycard-frame::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: 12px;
+  border: 2px solid rgba(40,32,26,0.55);
+  pointer-events: none;
+}
+.keycard-light {
+  position: absolute;
+  border-radius: 3px;
+  background: var(--kc-maj, #e53935);
+  box-shadow: 0 0 8px 2px var(--kc-maj, #e53935), inset 0 0 3px rgba(255,255,255,0.75);
+}
+.keycard-light.top,
+.keycard-light.bottom { width: 28px; height: 7px; left: 50%; transform: translateX(-50%); }
+.keycard-light.top    { top: 9px; }
+.keycard-light.bottom { bottom: 9px; }
+.keycard-light.left,
+.keycard-light.right  { width: 7px; height: 28px; top: 50%; transform: translateY(-50%); }
+.keycard-light.left   { left: 9px; }
+.keycard-light.right  { right: 9px; }
+
+.keycard-tray {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 7px;
+  border-radius: 10px;
+  background: #07080a;
+  box-shadow: inset 0 2px 6px rgba(0,0,0,0.85);
+}
+.kc-tile {
+  position: relative;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.kc-tile.r {
+  background: radial-gradient(circle, #ff5f56 0%, var(--t1-solid, #d32f2f) 68%, #8e1111 100%);
+}
+.kc-tile.r::after {
+  content: '';
+  width: 44%;
+  height: 44%;
+  transform: rotate(45deg);
+  border: 2px solid rgba(90, 8, 8, 0.72);
+  background: rgba(255, 255, 255, 0.14);
+}
+.kc-tile.b {
+  background: radial-gradient(circle, #38a3f1 0%, var(--t2-solid, #1976d2) 68%, #093b75 100%);
+}
+.kc-tile.b::after {
+  content: '';
+  width: 48%;
+  height: 48%;
+  border-radius: 50%;
+  border: 2px solid rgba(6, 38, 79, 0.75);
+  background: rgba(255, 255, 255, 0.14);
+}
+.kc-tile.w {
+  background: linear-gradient(145deg, #e8dbb5, #cfc093);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.45);
+}
+.kc-tile.d {
+  background: linear-gradient(145deg, #5d5d5d, #353535);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,0.2);
+}
+.kc-tile.d::before,
+.kc-tile.d::after {
+  content: '';
+  position: absolute;
+  width: 62%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: #111;
+}
+.kc-tile.d::before { transform: rotate(45deg); }
+.kc-tile.d::after  { transform: rotate(-45deg); }
+
+
 #key-gallery {
   display: flex;
   flex-wrap: wrap;
@@ -12761,6 +12856,32 @@ async function keyCellClick(cell) {
 
 function keyReset() { keyFixed.clear(); keyPrompted = ''; keyAskedMajority = false; keyAskedAssassin = false; keyUpdate(); }
 
+function renderKeycardHTML(card) {
+    const frame = document.createElement('div');
+    frame.className = 'keycard-frame';
+    frame.title = `${card.tag} (${(card.rot || 0) * 90}°)`;
+    frame.style.setProperty(
+        '--kc-maj',
+        card.maj === 'b' ? 'var(--t2-solid, #1976d2)' : 'var(--t1-solid, #e53935)'
+    );
+
+    ['top', 'right', 'bottom', 'left'].forEach(side => {
+        const light = document.createElement('span');
+        light.className = `keycard-light ${side}`;
+        frame.appendChild(light);
+    });
+
+    const tray = document.createElement('div');
+    tray.className = 'keycard-tray';
+    for (let i = 0; i < 25; i++) {
+        const tile = document.createElement('span');
+        tile.className = `kc-tile ${card.g[i] || 'w'}`;
+        tray.appendChild(tile);
+    }
+    frame.appendChild(tray);
+    return frame;
+}
+
 function renderKeyGallery(cands) {
     const gallery = document.getElementById('key-gallery');
     if (!gallery) return;
@@ -12824,9 +12945,10 @@ function keyUpdate() {
             if (keyFixed.has(i) && keyFixed.size < 25) cell.classList.add('key-fixed');
         });
 
-        renderKeyGallery(cands);
-        if (keyAskedAssassin === false) keyAskAssassin();
     	renderKeyGallery(cands);
+    	localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
+    	updateStats();
+    	saveCurrentState();
     	localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
         updateStats();
         saveCurrentState();
