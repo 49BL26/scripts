@@ -3263,11 +3263,25 @@ async function processBotTurns(state) {
     ? chat.guessesRemaining
     : (clueNum === 0 ? 99 : clueNum + 1);
 
+  const liveChat = window.LiveChat?.getState?.() || {};
+  const effectiveChat = {
+    ...liveChat,
+    ...chat,
+    turnLocked: !!(chat.turnLocked || liveChat.turnLocked),
+    guessesRemaining: typeof chat.guessesRemaining === 'number'
+      ? chat.guessesRemaining
+      : liveChat.guessesRemaining
+  };
+
+  const effGuessesLeft = typeof effectiveChat.guessesRemaining === 'number'
+    ? effectiveChat.guessesRemaining
+    : (clueNum === 0 ? 99 : clueNum + 1);
+
   const hasActiveClue = !!(
     clue.word &&
     clue.byTeam &&
-    !chat.turnLocked &&
-    guessesLeft > 0
+    !effectiveChat.turnLocked &&
+    effGuessesLeft > 0
   );
   const expectedTurnTeam = clue.turnTeam || (state.board.redHasMore ? 'red' : 'blue');
 
@@ -3307,10 +3321,15 @@ async function processBotTurns(state) {
       const fGuessesLeft = typeof fChat.guessesRemaining === 'number'
         ? fChat.guessesRemaining
         : (fClueNum === 0 ? 99 : fClueNum + 1);
-      const fHasActiveClue = !!(fClue.word && fClue.byTeam && !fChat.turnLocked && fGuessesLeft > 0);
+      const liveChatNow = window.LiveChat?.getState?.() || {};
+      const fTurnLocked = !!(fChat.turnLocked || liveChatNow.turnLocked);
+      const fHasActiveClue = !!(fClue.word && fClue.byTeam && !fTurnLocked && fGuessesLeft > 0);
       const fExpectedTeam = fClue.turnTeam || (freshRoom.board?.redHasMore ? 'red' : 'blue');
 
+      // Strict bot rule: spymaster may ONLY act when no guessing round is open AND it is strictly their team's turn
       if (fHasActiveClue || fExpectedTeam !== bot.team) return;
+      if (fClue.word && fClue.byTeam === bot.team && !fTurnLocked) return;
+
 
       const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
       if (!cfg) return;
@@ -9660,6 +9679,14 @@ async function performAutoFlipNow(cellIndex) {
     const clue = window.liveClueState;
     if (!window.liveRoomId || !clue || !clue.word || !clue.byTeam) return;
     if (state.turnLocked) return;
+    if (typeof state.guessesRemaining === 'number' && state.guessesRemaining <= 0) return;
+
+    // Strict bot turn enforcement: bot must belong to the active clue's team and be a guesser
+    const liveBot = (window.lastKnownPlayers || {})[botId] || bot;
+    if (!liveBot || liveBot.role !== 'player' || liveBot.team !== clue.byTeam) {
+      console.warn(`[AI Bot ${liveBot?.name || botId}] blocked out-of-turn vote.`);
+      return;
+    }
 
     const idx = Number(cellIndex);
     if (!Number.isFinite(idx)) return;
