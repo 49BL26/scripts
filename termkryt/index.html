@@ -14739,14 +14739,33 @@ async function scanWordsLive() {
   const downCtx = downCanvas.getContext('2d', { willReadFrequently: true });
 
   function enhanceContrast(ctx, w, h) {
-    const img = ctx.getImageData(0, 0, w, h);
-    const d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const v = Math.max(0, Math.min(255, (g - 128) * 1.65 + 128));
-      d[i] = d[i + 1] = d[i + 2] = v;
+    const srcImg = ctx.getImageData(0, 0, w, h);
+    const s = srcImg.data;
+    const gray = new Float32Array(w * h);
+
+    // 1. Grayscale + contrast boost
+    for (let p = 0, i = 0; p < gray.length; p++, i += 4) {
+      const g = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
+      gray[p] = (g - 128) * 1.6 + 128;
     }
-    ctx.putImageData(img, 0, 0);
+
+    // 2. 3x3 Unsharp kernel to crisp soft camera edges
+    const out = ctx.createImageData(w, h);
+    const d = out.data;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = y * w + x;
+        let v = gray[p];
+        if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+          v = 5 * gray[p] - gray[p - 1] - gray[p + 1] - gray[p - w] - gray[p + w];
+        }
+        v = Math.max(0, Math.min(255, v));
+        const i = p * 4;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(out, 0, 0);
   }
 
   let lastSoloCand = '';
