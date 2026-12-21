@@ -3092,7 +3092,14 @@ function getExpectedBotActors(state) {
   if (!state?.players || !state?.board) return [];
   const players = state.players;
   const clue = state.settings?.clue || window.liveClueState || {};
-  const chat = state.settings?.chat || {};
+  const liveChat = window.LiveChat?.getState?.() || {};
+  const chat = {
+    ...liveChat,
+    ...(state.settings?.chat || {}),
+    autoFlipEnabled: !!(state.settings?.chat?.autoFlipEnabled ?? liveChat.autoFlipEnabled),
+    autoFlipPercent: state.settings?.chat?.autoFlipPercent ?? liveChat.autoFlipPercent ?? 100
+  };
+
   const clueNum = Number(clue.number) || 0;
   const guessesLeft = typeof chat.guessesRemaining === 'number'
     ? chat.guessesRemaining
@@ -3125,19 +3132,19 @@ function getExpectedBotActors(state) {
 
   if (unacted.length) return unacted;
 
-  // Also detect consensus deadlock when all bots voted/passed but auto-flip hasn't fired
+  // Detect stalled post-vote state (either deadlock or dropped auto-flip write)
   const allTeamGuessers = Object.entries(players).filter(
     ([, p]) => p && p.team === activeTeam && p.role === 'player'
   );
-  if (allTeamGuessers.length > 1 && chat.autoFlipEnabled) {
+  const teamBots = allTeamGuessers
+    .filter(([, p]) => controlsBot(p))
+    .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
+
+  if (teamBots.length > 0 && chat.autoFlipEnabled) {
     const everyoneActed = allTeamGuessers.every(
       ([id]) => chat.playerReactionCell?.[id] != null || !!chat.passedPlayers?.[id]
     );
-    if (everyoneActed && checkTeamConsensus(players, chat, activeTeam).winningCellIdx == null) {
-      return Object.entries(players)
-        .filter(([, b]) => controlsBot(b) && b.role === 'player' && b.team === activeTeam)
-        .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
-    }
+    if (everyoneActed) return teamBots;
   }
 
   return [];
@@ -3196,6 +3203,7 @@ function startBotWatchdog() {
     );
     const waitedMs = now - botTurnWaitingSince;
 
+
     if (waitedMs >= maxAllowedWait) {
       console.warn(
         `[Bot Watchdog] Stalled ${Math.round(waitedMs / 1000)}s ` +
@@ -3205,6 +3213,36 @@ function startBotWatchdog() {
       botBusyStartedAt = 0;
       pendingBots.forEach(a => botProviderCooldowns.delete(a.bot.provider || 'groq'));
       botTurnWaitingSince = now;
+      await processBotTurns(latest);
+    }
+    if (waitedMs >= maxAllowedWait) {
+      console.warn(
+        `[Bot Watchdog] Stalled ${Math.round(waitedMs / 1000)}s ` +
+        `(dynamic limit ${Math.round(maxAllowedWait / 1000)}s). Reinitiating...`
+      );
+      botEngineBusy = false;
+      botBusyStartedAt = 0;
+      pendingBots.forEach(a => botProviderCooldowns.delete(a.bot.provider || 'groq'));
+      botTurnWaitingSince = now;
+
+      const clue = latest.settings?.clue || {};
+      const liveChat = window.LiveChat?.getState?.() || {};
+      const chat = {
+        ...liveChat,
+        ...(latest.settings?.chat || {}),
+        autoFlipEnabled: !!(latest.settings?.chat?.autoFlipEnabled ?? liveChat.autoFlipEnabled),
+        autoFlipPercent: latest.settings?.chat?.autoFlipPercent ?? liveChat.autoFlipPercent ?? 100
+      };
+
+      if (clue.byTeam && chat.autoFlipEnabled && liveIsHost) {
+        const consensus = checkTeamConsensus(latest.players, chat, clue.byTeam);
+        if (consensus.winningCellIdx != null && typeof window.LiveChat?.triggerAutoFlip === 'function') {
+          await window.LiveChat.triggerAutoFlip(consensus.winningCellIdx);
+          return;
+        }
+      }
+
+
       await processBotTurns(latest);
     }
   }, 3000); // Poll every 3s so 5–6s dynamic limits trigger promptly
@@ -3294,10 +3332,47 @@ async function processBotTurns(state) {
 
       let word = '';
       let num = 1;
-      let chatLine = null;
       const rejectedReasons = [];
+      let attempt = 0;
 
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      while (!word) {
+        attempt++;
+        const urgencyLevels = [
+          'URGENCY LEVEL 1 — Give me an answer! A legal answer!',
+          'URGENCY LEVEL 2 — STOP FAILING! Give me an answer! A legal answer! Single real word + number ONLY.',
+          'URGENCY LEVEL 3 — CRITICAL VIOLATION! You keep breaking the rules. Give me an answer! A legal answer RIGHT NOW!',
+          `URGENCY LEVEL ${attempt} — FINAL WARNING (Attempt #${attempt})! Do NOT touch any board word, substring, or root. Give me an answer! A legal answer!`
+        ];
+        const urgencyBanner = urgencyLevels[Math.min(attempt - 1, urgencyLevels.length - 1)];
+
+        const retryNote = rejectedReasons.length
+          ? `\n\n[ATTEMPT #${attempt}] ${urgencyBanner}\nYOUR PREVIOUS ATTEMPTS WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nOutput a valid legal "CLUE, NUMBER" now:`
+          : '';
+
+        const raw = await callBotLLM(cfg, system, user + retryNote, bot.name, assistantPrefill);
+        const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+        const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
+
+        if (!match) {
+          rejectedReasons.push(`Attempt #${attempt}: Invalid format ("${lines[0] || ''}") — must be "CLUE, NUMBER"`);
+          if (attempt >= 8) throw new Error(`Bot ${bot.name} failed ${attempt} clue attempts.`);
+          continue;
+        }
+
+        const candidate = match[1].toUpperCase();
+        const check = isLegalClueWord(candidate, fCells);
+        if (!check.ok) {
+          console.warn(`[AI Bot ${bot.name}] attempt #${attempt} illegal clue rejected (${check.reason}), escalating...`);
+          rejectedReasons.push(`Attempt #${attempt}: "${candidate}" is illegal because ${check.reason}`);
+          if (attempt >= 8) throw new Error(`Bot ${bot.name} failed ${attempt} clue attempts.`);
+          continue;
+        }
+
+        word = candidate;
+        const maxN = remainingCardsForTeam(bot.team);
+        num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
+      }
+
         const retryNote = rejectedReasons.length
           ? `\n\nYOUR PREVIOUS ATTEMPT(S) WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nDo NOT use illegal clues (no words on the board, their inflections or words obviously sharing their roots). Output a valid legal "CLUE, NUMBER" now:`
           : '';
@@ -3354,6 +3429,8 @@ async function processBotTurns(state) {
       console.error(`[AI Bot ${bot.name}] spymaster turn failed:`, err);
     } finally {
       botEngineBusy = false;
+      botBusyStartedAt = 0;
+      scheduleBotFollowUp(400);
     }
     return;
   }
@@ -3608,9 +3685,11 @@ const { system, user, assistantPrefill } = await buildBotTurnPrompt({ ...bot, id
 
   } catch (err) {
     console.error(`[AI Bot ${bot.name}] guesser turn failed:`, err);
-  } finally {
-    botEngineBusy = false;
-  }
+    } finally {
+      botEngineBusy = false;
+      botBusyStartedAt = 0;
+      scheduleBotFollowUp(400);
+    }
 }
 
 async function addBotPlayer(forcedProvider = null) {
@@ -3802,7 +3881,10 @@ async function leaveLiveRoomLocal() {
   }
 
   if (typeof stopLivePoll === 'function') stopLivePoll();
-
+  if (botWatchdogTimer) {
+    clearInterval(botWatchdogTimer);
+    botWatchdogTimer = null;
+  }
   liveRoomId = null;
   if (endingRoomId) {
     try { sessionStorage.removeItem('termkryt_live_' + endingRoomId); } catch (e) { /* ignore */ }
@@ -7057,14 +7139,7 @@ async function subscribeToRoom(code) {
     liveChannel = null;
   }
 
-  liveChannel = sb.channel('room:' + code, {
-    config: {
-      broadcast: {
-        self: false,
-        ack: true
-      }
-    }
-  });
+  startBotWatchdog();
   liveChannel.on(
     'broadcast',
     { event: 'room-ended' },
@@ -7112,7 +7187,7 @@ async function subscribeToRoom(code) {
       applyLiveRoomState(payload.new);
     }
   );
-
+  startBotWatchdog();
   return new Promise(resolve => {
     let finished = false;
 
@@ -9571,35 +9646,30 @@ async function performAutoFlipNow(cellIndex) {
       if (state.passedPlayers[pid]) {
         delete state.passedPlayers[pid];
       }
-      if (!state.reactions[key]) state.reactions[key] = {};
-      state.reactions[key][pid] = {
-        emoji: emoji,
-        name: me.name || 'Player'
-      };
-      state.playerReactionCell[pid] = idx;
-    }
-
     renderReactions();
     await broadcast('chat-reaction', {
       reactions: state.reactions,
       playerReactionCell: state.playerReactionCell
     });
-    await persist();
-    if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
 
-    // Threshold reached: host flips (voters only request)
-    if (state.autoFlipEnabled && !isRemoving) {
-      const need = votesNeeded();
-      if (voteCountOnCell(idx) >= need) {
-        await broadcast('auto-flip-request', {
-          cellIndex: idx,
-          reactions: state.reactions,
-          playerReactionCell: state.playerReactionCell
-        });
-        if (window.liveIsHost) {
-          await performAutoFlip(idx);
-        }
+    const reachedThreshold = state.autoFlipEnabled && voteCountOnCell(idx) >= votesNeeded();
+
+    if (reachedThreshold) {
+      if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
+      window.__pendingLocalReveals.add(idx);
+      await broadcast('auto-flip-request', {
+        cellIndex: idx,
+        reactions: state.reactions,
+        playerReactionCell: state.playerReactionCell
+      });
+      if (window.liveIsHost) {
+        await performAutoFlip(idx);
+      } else {
+        await persist();
       }
+    } else {
+      await persist();
+      if (typeof window.renderLiveClueUI === 'function') window.renderLiveClueUI();
     }
   }
 
