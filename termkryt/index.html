@@ -14620,14 +14620,15 @@ async function scanWordsLive() {
   });
 
   if (scannedWords.some(Boolean)) {
-    const shouldReset = await askChoice(
-      'Existing Cards Found',
-      'Reset cards?',
-      [
+    const shouldReset = await showModal({
+      title: 'Existing Cards Found',
+      message: 'Reset cards?',
+      dismiss: null,
+      buttons: [
         { label: 'Keep Existing', value: false },
         { label: 'Reset Cards', value: true, primary: true }
       ]
-    );
+    });
     if (shouldReset === null) return;
     if (shouldReset === true) {
       scannedWords = new Array(25).fill(null);
