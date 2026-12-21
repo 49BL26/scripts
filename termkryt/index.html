@@ -3361,36 +3361,6 @@ async function processBotTurns(state) {
         num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
       }
 
-        const retryNote = rejectedReasons.length
-          ? `\n\nYOUR PREVIOUS ATTEMPT(S) WERE ILLEGAL AND REJECTED:\n- ${rejectedReasons.join('\n- ')}\nDo NOT use illegal clues (no words on the board, their inflections or words obviously sharing their roots). Output a valid legal "CLUE, NUMBER" now:`
-          : '';
-
-        // <-- REPLACE THE OLD callBotLLM LINE HERE:
-        const raw = await callBotLLM(cfg, system, user + retryNote, bot.name, assistantPrefill);
-        const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
-        const match = (lines[0] || '').match(/([A-Za-z]{2,})\s*[,:-\s*"]+\s*(\d+)/);
-
-        if (!match) {
-          rejectedReasons.push(`Invalid format ("${lines[0] || ''}") — must be "CLUE, NUMBER"`);
-          continue;
-        }
-
-        const candidate = match[1].toUpperCase();
-        const check = isLegalClueWord(candidate, fCells);
-        if (!check.ok) {
-          console.warn(`[AI Bot ${bot.name}] illegal clue rejected (${check.reason}), re-prompting...`);
-          rejectedReasons.push(`"${candidate}" is illegal because ${check.reason}`);
-          continue;
-        }
-
-        word = candidate;
-        const maxN = remainingCardsForTeam(bot.team);
-        num = Math.min(maxN, Math.max(0, parseInt(match[2], 10)));
-        break;
-      }
-
-      if (!word) return;
-
       const nextState = {
         word,
         number: num,
