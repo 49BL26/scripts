@@ -12822,9 +12822,14 @@ function keyRevealedConstraints() {
     const known = new Map(keyFixed);
     const cells = board.getElementsByClassName('cell');
     for (let i = 0; i < cells.length; i++) {
-        if (!cells[i].classList.contains('play-active') || known.has(i)) continue;
-        const code = KEY_CODE_FOR_CLS[getColor(cells[i])];
-        if (code) known.set(i, code);
+        if (known.has(i)) continue;
+        const col = getColor(cells[i]);
+        const isRevealed = cells[i].classList.contains('play-active');
+        // Treat any revealed card (including white bystanders) OR any colored card (red/blue/black) as fixed
+        if (isRevealed || col === 'red' || col === 'blue' || col === 'black') {
+            const code = KEY_CODE_FOR_CLS[col];
+            if (code) known.set(i, code);
+        }
     }
     return [...known];
 }
@@ -12833,10 +12838,14 @@ function keyCands() {
     const majEl = document.getElementById('key-majority');
     const maj = majEl ? majEl.value : '';
     const constraints = keyRevealedConstraints();
-    return KEY_POOL.filter(k =>
-        (!keyAskedMajority || !maj || k.maj === maj) &&
-        constraints.every(([i, c]) => k.g[i] === c)
-    );
+    return KEY_POOL.filter(k => {
+        if (keyAskedMajority && maj && k.maj !== maj) return false;
+        for (let idx = 0; idx < constraints.length; idx++) {
+            const [cellIdx, code] = constraints[idx];
+            if (k.g[cellIdx] !== code) return false;
+        }
+        return true;
+    });
 }
 
 async function keyCellClick(cell) {
@@ -13956,7 +13965,11 @@ if (tcBlue) tcBlue.textContent = teamLabel('blue') + (team === 'blue' ? ' (yours
     if (banner) banner.classList.toggle('open', !spyCurtainLocked && groups.black.length > 0);
     const aw = document.getElementById('assassin-word');
     if (aw) aw.textContent = groups.black.join('  ·  ');
+    if (typeof renderKeyGallery === 'function' && document.getElementById('key-panel')?.classList.contains('open')) {
+        renderKeyGallery(keyCands());
+    }
 }
+
 
 /* ============================================================
    SECRET UNLOCK / LOCK  (stable version)
