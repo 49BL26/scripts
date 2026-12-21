@@ -2399,6 +2399,14 @@ const { error } = await sb.from('rooms').insert({
 // ============================================================
 const BOT_KEYS_STORAGE = 'termkryt_bot_api_keys';
 const BOT_STEP_DELAY_MS = 2200;
+const MANUAL_FLIP_DELAY_MULTIPLIER = 4;
+
+function getBotStepDelayMs(chat = {}, isFollowUpOrReassess = false) {
+  if (!chat.autoFlipEnabled && isFollowUpOrReassess) {
+    return BOT_STEP_DELAY_MS * MANUAL_FLIP_DELAY_MULTIPLIER; // ~8.8s pause for human review/flip
+  }
+  return BOT_STEP_DELAY_MS;
+}
 
 // Model complexity tiers: caveman (1) < basic (2) < intermediate (3) < advanced (4)
 const BOT_TIER_RANK = {
@@ -3113,7 +3121,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     gamepointRule = `Already found ${clueNum} for "${clueWordUpper}". Pick 1 word ONLY for an unresolved prior clue, else PASS.`;
   } else if (isReconsideration) {
     gamepointTag = 'DEADLOCK_RECON';
-    gamepointRule = `Consensus stalled. Align with the most common #1 word in TEAM_CHAT / TEAM_VOTES, keep pick if certain, or PASS.`;
+    gamepointRule = `Votes are split! You may ONLY choose from words already in TEAM_VOTES / TEAM_CHAT (or PASS). Either stick to your guns and repeat your vote if you think it's strongest, or switch to the best teammate nomination—do NOT invent a new word.`;
   } else if (isBehind) {
     gamepointTag = 'BEHIND_AGGRESSIVE';
     gamepointRule = `Trailing (${myLeft} vs ${enemyLeft}). Push for all ${clueNum} cards and lean into +1 bonus guess.`;
@@ -3334,9 +3342,12 @@ function getDynamicStallLimitMs(actor, state) {
   const unrevealed = (state.board?.cellsData || []).filter(c => !c.isPlayFlipped).length || 25;
   const boardFactor = 0.75 + 0.25 * (unrevealed / 25);
 
-  const dynamicLimit = Math.round((expectedMs * boardFactor * 2.5) + 5000);
-  const maxCap = provider === 'nvidia' ? 58000 : 30000;
-  return Math.max(12000, Math.min(maxCap, dynamicLimit));
+  const chat = state.settings?.chat || window.LiveChat?.getState?.() || {};
+  const autoFlipOffMultiplier = !chat.autoFlipEnabled ? MANUAL_FLIP_DELAY_MULTIPLIER : 1;
+
+  const dynamicLimit = Math.round(((expectedMs * boardFactor * 2.5) + 5000) * autoFlipOffMultiplier);
+  const maxCap = provider === 'nvidia' ? 58000 : 30000 * autoFlipOffMultiplier;
+  return Math.max(12000 * autoFlipOffMultiplier, Math.min(maxCap, dynamicLimit));
 }
 
 let botTurnFingerprint = '';
@@ -3704,7 +3715,7 @@ async function processBotTurns(state) {
     ([, p]) => p && p.team === activeTeam && p.role === 'player'
   );
 
-  if (!nextBotEntry && allTeamGuessers.length > 1 && chat.autoFlipEnabled) {
+  if (!nextBotEntry && allTeamGuessers.length > 1) {
     const everyoneActed = allTeamGuessers.every(([id]) =>
       chat.playerReactionCell?.[id] != null || !!chat.passedPlayers?.[id]
     );
@@ -3713,11 +3724,12 @@ async function processBotTurns(state) {
       const consensus = checkTeamConsensus(players, chat, activeTeam);
       if (consensus.winningCellIdx == null) {
         const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
-        const maxReconSteps = teamBots.length * 2;
-        nextBotEntry = teamBots[reconCount % teamBots.length];
-        isReconsideration = true;
-        forceFinalConsensus = reconCount >= maxReconSteps;
-        botRoundConsensusRounds.set(roundKey, reconCount + 1);
+        const maxReconSteps = teamBots.length;
+        if (reconCount < maxReconSteps) {
+          nextBotEntry = teamBots[reconCount % teamBots.length];
+          isReconsideration = true;
+          botRoundConsensusRounds.set(roundKey, reconCount + 1);
+        }
       }
     }
   }
@@ -3728,7 +3740,8 @@ async function processBotTurns(state) {
   botEngineBusy = true;
 
   try {
-    await sleepBot(BOT_STEP_DELAY_MS);
+    const isAfterInitialVote = isReconsideration || currentTurnGuesses > 0 || Object.keys(chat.reactions || {}).length > 0;
+    await sleepBot(getBotStepDelayMs(chat, isAfterInitialVote));
 
     // Re-fetch authoritative room state after delay to prevent voting after turn ends
     const { data: freshRoom } = await sb
@@ -3838,32 +3851,9 @@ async function processBotTurns(state) {
 
     let pickLine = '';
     let chatMsg = null;
-
-    // During reconsideration (or final tie-break), converge on the team's #1 consensus word
-    if (isReconsideration) {
-      const consensusList = extractTeamConsensusPicks(freshRoom, activeTeam, String(fClue.word || '').toUpperCase());
-      const topPick = consensusList[0]?.word;
-      const myCurrentCell = fChat.playerReactionCell?.[botId];
-      const myCurrentWord = myCurrentCell != null ? (fCells[Number(myCurrentCell)]?.text || '').trim().toUpperCase() : '';
-
-      if (topPick && (topPick !== myCurrentWord || forceFinalConsensus)) {
-        const targetIdx = fCells.findIndex(
-          c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === topPick
-        );
-        if (targetIdx >= 0) {
-          const agreeMsg = `Good call team—switching my vote to ${topPick} to lock it in.`;
-          await sendBotChatMessage(botId, bot, agreeMsg, freshRoom.settings);
-          if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
-          window.__botFlippedWords.add(topPick);
-          await window.LiveChat.castBotVote(botId, bot, targetIdx);
-          scheduleBotFollowUp(1200);
-          return;
-        }
-      } else if (forceFinalConsensus) {
-        await castBotPass(`We're split on ${fClue.word}—passing to stay safe.`);
-        return;
-      }
-    }
+    // Gather words already nominated on the board or in team chat
+    const consensusList = extractTeamConsensusPicks(freshRoom, activeTeam, String(fClue.word || '').toUpperCase());
+    const nominatedWords = new Set(consensusList.map(c => c.word));
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
@@ -3872,7 +3862,7 @@ async function processBotTurns(state) {
     if (useCachedQueue) {
       pickLine = queuedWords.shift();
       botGuessQueue.set(queueKey, queuedWords);
-      console.log(`[AI Bot ${bot.name}] applying queued guess #${currentTurnGuesses + 1}: ${pickLine} (remaining in queue: ${queuedWords.join(', ') || 'none'})`);
+      console.log(`[AI Bot ${bot.name}] applying queued guess #${currentTurnGuesses + 1}: ${pickLine}`);
     } else {
       const cfg = await promptBotServiceAndKey(bot.provider || 'groq');
       if (!cfg) return;
@@ -3898,7 +3888,6 @@ async function processBotTurns(state) {
       const chatLine = lines.find(l => /^CHAT:/i.test(l));
       chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
 
-      // Parse ALL numbered/listed guesses in order (up to clueNum)
       const parsedWords = lines
         .filter(l => !/^CHAT:/i.test(l) && !/^\[/.test(l))
         .map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase())
@@ -3910,10 +3899,23 @@ async function processBotTurns(state) {
         return;
       }
 
-      // Keep only valid unrevealed board words (in exact ranked order)
-      const validOrdered = parsedWords.filter(w =>
+      // Keep only valid unrevealed board words
+      let validOrdered = parsedWords.filter(w =>
         fCells.some(c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === w)
       );
+
+      // During reconsideration, allow repeating own vote (sticking to guns) or switching to a teammate's nominated word,
+      // but prevent inventing brand-new unnominated words
+      if (isReconsideration && nominatedWords.size > 0) {
+        const fromNominated = validOrdered.filter(w => nominatedWords.has(w));
+        if (fromNominated.length > 0) {
+          validOrdered = fromNominated;
+        } else {
+          const myCell = fChat.playerReactionCell?.[botId];
+          const myWord = myCell != null ? (fCells[Number(myCell)]?.text || '').trim().toUpperCase() : '';
+          validOrdered = [myWord && nominatedWords.has(myWord) ? myWord : consensusList[0].word];
+        }
+      }
 
       if (!validOrdered.length) {
         botGuessQueue.delete(queueKey);
@@ -3929,12 +3931,11 @@ async function processBotTurns(state) {
         } else if (tier === 'basic') {
           chatMsg = `${fClue.word} means ${listed}, voting ${validOrdered[0]}.`;
         } else {
-          chatMsg = `Linking ${fClue.word} to ${listed} — starting with ${validOrdered[0]}.`;
+          chatMsg = `Linking ${fClue.word} to ${listed} — voting ${validOrdered[0]}.`;
         }
       }
 
       pickLine = validOrdered.shift();
-      // Cache remaining ranked picks (capped to remaining guesses for this clue)
       if (!isBonusGuess && clueNum > 0) {
         const maxLeftAfterThis = Math.max(0, clueNum - (currentTurnGuesses + 1));
         botGuessQueue.set(queueKey, validOrdered.slice(0, maxLeftAfterThis));
