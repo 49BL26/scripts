@@ -1808,7 +1808,7 @@ function isBystanderRole(role) {
 }
 	
 function getPlayerColor(player) {
-  if (!player || player.role === 'bystander') return 'beige';
+  if (!player || player.role === 'bystander' || player.isGhost || player.team === 'beige') return 'beige';
   return player.team === 'blue' ? 'blue' : 'red';
 }
 
@@ -2103,6 +2103,131 @@ async function hostifySelf() {
 
 
 window.hostifySelf = hostifySelf;
+
+async function antiClankerism() {
+  if (!liveIsHost || !liveRoomId) return;
+
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('players, board, settings')
+    .eq('id', liveRoomId)
+    .single();
+
+  if (error || !room) {
+    console.error('Could not load room to kick bots:', error);
+    return;
+  }
+
+  const players = { ...(room.players || {}) };
+  const botIds = Object.keys(players).filter(id => players[id]?.isBot);
+
+  if (!botIds.length) {
+    await uiAlert('There are no AI bots in this room.');
+    return;
+  }
+
+  const confirmed = await askChoice(
+    'Kick All Bots',
+    `Remove all ${botIds.length} AI bot(s) from the game?`,
+    [
+      { label: 'Cancel', value: false },
+      { label: 'Kick All Bots', value: true, primary: true }
+    ]
+  );
+  if (confirmed !== true) return;
+
+  botIds.forEach(id => {
+    delete players[id];
+  });
+
+  if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
+  if (typeof botRoundConsensusRounds !== 'undefined') botRoundConsensusRounds.clear();
+
+  const { data: updated, error: updateError } = await sb
+    .from('rooms')
+    .update({
+      players,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', liveRoomId)
+    .select('players, board, settings')
+    .single();
+
+  if (updateError || !updated) {
+    console.error('Could not kick bots:', updateError);
+    await uiAlert('Could not remove the bots. Try again.');
+    return;
+  }
+
+  applyLiveRoomState(updated);
+  if (liveChannel) {
+    liveChannel.send({
+      type: 'broadcast',
+      event: 'room-state',
+      payload: { state: updated, sender: livePlayerId }
+    });
+  }
+}
+
+window.antiClankerism = antiClankerism;
+
+async function ghostifySelf() {
+  if (!liveRoomId || !livePlayerId || !liveIsHost) {
+    await uiAlert('You must be the room host to enter Ghost mode.');
+    return;
+  }
+
+  const { data: room, error } = await sb
+    .from('rooms')
+    .select('players, board, settings')
+    .eq('id', liveRoomId)
+    .single();
+
+  if (error || !room) {
+    console.error('Could not load room for Ghost mode:', error);
+    return;
+  }
+
+  const players = { ...(room.players || {}) };
+  const me = players[livePlayerId] || {};
+
+  // Neutral bystander ('beige') with full spymaster color visibility
+  players[livePlayerId] = {
+    ...me,
+    team: 'beige',
+    role: 'spymaster',
+    isGhost: true,
+    isHost: true
+  };
+
+  const { data: updated, error: updateError } = await sb
+    .from('rooms')
+    .update({
+      players,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', liveRoomId)
+    .select('players, board, settings')
+    .single();
+
+  if (updateError || !updated) {
+    console.error('Could not enable Ghost mode:', updateError);
+    await uiAlert('Could not activate Ghost mode. Try again.');
+    return;
+  }
+
+  applyLiveRoomState(updated);
+  if (liveChannel) {
+    liveChannel.send({
+      type: 'broadcast',
+      event: 'room-state',
+      payload: { state: updated, sender: livePlayerId }
+    });
+  }
+}
+
+window.ghostifySelf = ghostifySelf;
+
 
 async function makePlayerHost(playerId) {
   if (!liveIsHost || !liveRoomId || !playerId || playerId === livePlayerId) return false;
@@ -2443,7 +2568,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     ? '\nKeep internal reasoning concise (under 200 words) and rapidly output the final answer.'
     : '';
 
-  const supportsPrefill = ['nvidia', 'openrouter', 'cloudflare'].includes(cfg.provider);
+  const supportsPrefill = ['nvidia', 'openrouter'].includes(cfg.provider);
   const messages = [
     { role: 'system', content: systemPrompt + fastThinkNote },
     {
@@ -7912,10 +8037,16 @@ function renderPlayersPanel(players = {}) {
     }
     const pairSpyBtn = document.createElement('button');
     pairSpyBtn.type = 'button';
-    pairSpyBtn.textContent = 'Pair Spymasters 🎭';
+    pairSpyBtn.textContent = 'Pair Spymasters 🔗';
     pairSpyBtn.addEventListener('click', () => openPairSpymastersModal(players));
     advBody.appendChild(pairSpyBtn);
 
+    const kickBotsBtn = document.createElement('button');
+    kickBotsBtn.type = 'button';
+    kickBotsBtn.textContent = 'Kick All Bots';
+    kickBotsBtn.addEventListener('click', () => antiClankerism());
+    advBody.appendChild(kickBotsBtn);
+	
     advanced.appendChild(advBody);
   }
 
@@ -8335,7 +8466,7 @@ if (!player.isHost) {
   );
 
   const bystanders = sortPlayers(
-    entries.filter(([, p]) => isBystanderRole(p.role))
+    entries.filter(([, p]) => isBystanderRole(p.role) || p.isGhost)
   );
 
   addPlayers(spyRed.list, redSpies);
@@ -11818,6 +11949,7 @@ function executeCommand(raw) {
         'add-word':        () => addWordPrompt(),
         'import-words':    () => importWordsPrompt(),
 		'host':            () => hostifySelf(),
+		'ghost':           () => ghostifySelf(),
 		'end':             () => endLiveGameAsHost(),
 		'exit':            () => exitLiveGame(),
 		'kick':            async () => { const id = await uiPrompt('Kick who?', ''); if (id) kickLivePlayer(id); },
