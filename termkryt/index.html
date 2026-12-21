@@ -2431,6 +2431,12 @@ function getBotTier(bot) {
   return BOT_MODEL_TIERS[bot?.provider] || 'basic';
 }
 
+// Lower base-36 value = higher seniority (e.g., CLOUDBOT < CLOUDBOT1 < CLOUDBOT9)
+function getBotSeniorityScore(bot) {
+  const clean = String(bot?.name || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  const val = parseInt(clean, 36);
+  return Number.isFinite(val) ? val : Number.MAX_SAFE_INTEGER;
+}
 
 let botEngineBusy = false;
 const botProviderCooldowns = new Map();
@@ -3156,10 +3162,18 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     ].join('\n')
   };
 
+  const teammateRanks = Object.entries(state.players || {})
+    .filter(([id, p]) => p && p.team === bot.team && p.role === 'player' && id !== bot.id)
+    .map(([, p]) => p.isBot
+      ? `${p.name} (Tier: ${getBotTier(p)}, Seniority #${getBotSeniorityScore(p)})`
+      : `${p.name} (Human)`)
+    .join(', ');
+
   const consensusRule = [
     `CONSENSUS & RANKING RULE: Read all messages in TEAM_CHAT and TEAM_VOTES (ignore enemy chat).`,
     `1) Put your own best guesses up to ${maxChatPicks} word(s) in ranked order (#1 first) with your reasoning in CHAT.`,
-    `2) Strongly favor voting for the word nominated most frequently and closest to #1 across teammates' lists (especially higher-tier teammates).`
+    `2) Strongly favor voting for the word nominated most frequently and closest to #1 across teammates' lists (especially higher-tier teammates).`,
+    `3) If tied with an equal-tier bot, the higher-numbered/junior bot (larger base-36 name) defers to the senior bot (e.g., Cloudbot beats Cloudbot1, Cloudbot1 beats Cloudbot9) and cites seniority in CHAT.`
   ].join('\n');
 
   const numberedBoard = unrevealed.map((w, i) => `${i + 1}.${w}`).join(' ');
@@ -3168,7 +3182,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     : `No CHAT line.`;
 
   const system = [
-    `Codenames ${teamUpper} Guesser (${bot.name} | Tier: ${tier.toUpperCase()}). Output 1 to ${isBonusGuess ? 1 : targetPickCount} exact word(s) from UNREVEALED (one per line, best first) or PASS.`,
+    `Codenames ${teamUpper} Guesser (${bot.name} | Tier: ${tier.toUpperCase()} | Seniority #${getBotSeniorityScore(bot)}). Output 1 to ${isBonusGuess ? 1 : targetPickCount} exact word(s) from UNREVEALED (one per line, best first) or PASS.`,
     chatRule,
     tierPersonas[tier] || tierPersonas.basic,
     consensusRule,
@@ -3185,6 +3199,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     unresolvedPriorClues.length
       ? `UNRESOLVED_PRIOR: ${unresolvedPriorClues.map(u => `"${u.clue}"(${u.missing} left)`).join(', ')}`
       : `UNRESOLVED_PRIOR: none`,
+    teammateRanks ? `TEAMMATES: ${teammateRanks}` : '',
     teammateVotesSummary ? `TEAM_VOTES: ${teammateVotesSummary}` : '',
     teamChatLines.length ? `TEAM_CHAT (same team only):\n${teamChatLines.join('\n')}` : `TEAM_CHAT: (no messages yet)`
   ].filter(Boolean).join('\n');
@@ -3407,12 +3422,22 @@ function getExpectedBotActors(state) {
     .filter(([, p]) => controlsBot(p))
     .map(([id, b]) => ({ id, bot: b, phase: 'guesser', team: activeTeam }));
 
-  if (teamBots.length > 0 && chat.autoFlipEnabled) {
+  if (teamBots.length > 0) {
     const everyoneActed = allTeamGuessers.every(
       ([id]) => chat.playerReactionCell?.[id] != null || !!chat.passedPlayers?.[id]
     );
-    if (everyoneActed) return teamBots;
+    if (everyoneActed) {
+      const consensus = checkTeamConsensus(players, chat, activeTeam);
+      if (consensus.winningCellIdx == null) {
+        const clueNum = Number(clue.number) || 0;
+        const { currentTurnGuesses } = getTeamClueHistory(state.settings, activeTeam, clue);
+        const rKey = `${activeTeam}|${clue.word}|${clueNum}|g${currentTurnGuesses}`;
+        const reconCount = botRoundConsensusRounds.get(rKey) || 0;
+        if (reconCount <= teamBots.length) return teamBots;
+      }
+    }
   }
+
 
   return [];
 }
@@ -3696,10 +3721,13 @@ async function processBotTurns(state) {
   const isBonusGuess = clueNum > 0 && currentTurnGuesses >= clueNum;
   const roundKey = `${activeTeam}|${clue.word}|${clue.number}|g${currentTurnGuesses}`;
 
-  // Sort bots from highest tier to lowest so stronger models speak first in chat
-  teamBots.sort(([, a], [, b]) =>
-    (BOT_TIER_RANK[getBotTier(b)] || 2) - (BOT_TIER_RANK[getBotTier(a)] || 2)
-  );
+  // Sort bots: highest tier first, then highest seniority (lowest base-36 name value)
+  teamBots.sort(([, a], [, b]) => {
+    const tierDiff = (BOT_TIER_RANK[getBotTier(b)] || 2) - (BOT_TIER_RANK[getBotTier(a)] || 2);
+    if (tierDiff !== 0) return tierDiff;
+    return getBotSeniorityScore(a) - getBotSeniorityScore(b);
+  });
+
 
   // 1. Pick any bot on the team that hasn't voted or passed yet
   let nextBotEntry = teamBots.find(([id]) => {
@@ -3725,8 +3753,11 @@ async function processBotTurns(state) {
       if (consensus.winningCellIdx == null) {
         const reconCount = botRoundConsensusRounds.get(roundKey) || 0;
         const maxReconSteps = teamBots.length;
-        if (reconCount < maxReconSteps) {
-          nextBotEntry = teamBots[reconCount % teamBots.length];
+        if (reconCount <= maxReconSteps) {
+          forceTieBreak = (reconCount === maxReconSteps);
+          nextBotEntry = forceTieBreak
+            ? teamBots[teamBots.length - 1] // Most junior bot (highest base-36) concedes
+            : teamBots[reconCount % teamBots.length];
           isReconsideration = true;
           botRoundConsensusRounds.set(roundKey, reconCount + 1);
         }
@@ -3854,6 +3885,38 @@ async function processBotTurns(state) {
     // Gather words already nominated on the board or in team chat
     const consensusList = extractTeamConsensusPicks(freshRoom, activeTeam, String(fClue.word || '').toUpperCase());
     const nominatedWords = new Set(consensusList.map(c => c.word));
+
+    // Final tie-breaker: equal-tier tie resolved by base-36 seniority (junior concedes to senior)
+    if (forceTieBreak && consensusList.length > 0) {
+      const seniorEntry = teamBots[0]; // Lowest base-36 name = highest seniority
+      const seniorId = seniorEntry?.[0];
+      const seniorName = seniorEntry?.[1]?.name || 'senior teammate';
+      const seniorCell = seniorId != null ? fChat.playerReactionCell?.[seniorId] : null;
+      const seniorWord = seniorCell != null
+        ? (fCells[Number(seniorCell)]?.text || '').trim().toUpperCase()
+        : '';
+
+      const tieWinner = (seniorWord && nominatedWords.has(seniorWord))
+        ? seniorWord
+        : consensusList[0].word;
+
+      const targetIdx = fCells.findIndex(
+        c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === tieWinner
+      );
+      if (targetIdx >= 0) {
+        const concedeMsg = (seniorId && seniorId !== botId)
+          ? `We're tied—deferring to ${seniorName}'s seniority and voting ${tieWinner}!`
+          : `Breaking the tie on our top consensus pick: ${tieWinner}!`;
+        await sendBotChatMessage(botId, bot, concedeMsg, freshRoom.settings);
+        if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
+        window.__botFlippedWords.add(tieWinner);
+        await window.LiveChat.castBotVote(botId, bot, targetIdx);
+        scheduleBotFollowUp(getBotStepDelayMs(fChat, true));
+        return;
+      }
+    }
+
+    const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
