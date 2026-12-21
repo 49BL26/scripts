@@ -12568,7 +12568,36 @@ function executeCommand(raw) {
 		'jubilee':         () => clearSessionBanlist(),
 		'wban':            () => banCurrentBoardWordsForSession(),
 		'roominglist':     () => getRoomingList(arg.toLowerCase() === 'true' || arg.toLowerCase() === 'all'),
-        'help':            () => uiAlert('Commands: invert, flip-h, flip-v, flip-ur, flip-ul, shift-up, shift-down, shift-left, shift-right, rotate, rot-words, flip-cards, clear, randomize, add-word, import-words, host, end, exit'),
+        'help': () => uiAlert(
+    [
+        'BOARD & COLORS:',
+        '• invert — Swap Red and Blue card colors',
+        '• flip-h / flip-v — Mirror board horizontally or vertically',
+        '• flip-ur / flip-ul — Mirror board diagonally (up-right / up-left)',
+        '• shift-up / shift-down / shift-left / shift-right — Shift grid by 1 row/column',
+        '• rotate — Rotate outer and inner rings clockwise',
+        '• rot-words — Rotate card text 90° clockwise',
+        '• flip-cards — Toggle card orientation (wide/tall) & rotate text',
+        '• randomize — Generate a new random board and key',
+        '• clear / clear. — Reset board (clear. skips confirmation)',
+        '',
+        'WORDS & BANLIST:',
+        '• add-word — Fill empty cells one by one',
+        '• import-words — Bulk-import a comma/newline list of words',
+        '• wban — Ban current board words for this session',
+        '• jubilee — Clear the session word banlist',
+        '',
+        'ONLINE ROOM & HOST:',
+        '• j — Join a room by code or @host',
+        '• host — Claim host status in the current room',
+        '• ghost — Enter Ghost mode (host spectator with spymaster vision)',
+        '• code — View your current Spymaster curtain PIN',
+        '• kick — Kick a player by player ID',
+        '• roominglist [all] — View active rooms (add "all" to include stale)',
+        '• exit / end — Leave room (guest) or delete room for all (host)'
+    ].join('\n'),
+    'Command Palette Help'
+),
     };
 
     const fn = commands[name];
@@ -12590,10 +12619,7 @@ document.addEventListener('keydown', e => {
         .then(cmd => {
             if (cmd !== null && cmd.trim() !== '') executeCommand(cmd);
         });
-});
-
-
-	
+});	
 
 /* ============================================================
    KEY CARD ASSISTANT — deduce the whole grid from a few cells
