@@ -4036,20 +4036,17 @@ async function processBotTurns(state) {
         const targetIdx = fCells.findIndex(
           c => !isAlreadyRevealed(c) && (c.text || '').trim().toUpperCase() === tieWinner
         );
-        if (targetIdx >= 0) {
-          const concedeMsg = (leaderId && leaderId !== botId)
-            ? `We're tied—deferring to ${leaderName}'s seniority and voting ${tieWinner}!`
-            : `Breaking the tie on our top consensus pick: ${tieWinner}!`;
-          await sendBotChatMessage(botId, bot, concedeMsg, freshRoom.settings);
-          if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
-          window.__botFlippedWords.add(tieWinner);
-          await window.LiveChat.castBotVote(botId, bot, targetIdx);
-          scheduleBotFollowUp(getBotStepDelayMs(fChat, true));
-          return;
-        }
+      if (targetIdx >= 0) {
+        const concedeMsg = (leaderId && leaderId !== botId)
+          ? `We're tied—deferring to ${leaderName}'s seniority and voting ${tieWinner}!`
+          : `Breaking the tie on our top consensus pick: ${tieWinner}!`;
+        await sendBotChatMessage(botId, bot, concedeMsg, freshRoom.settings);
+        await window.LiveChat.castBotVote(botId, bot, targetIdx);
+        scheduleBotFollowUp(getBotStepDelayMs(fChat, true));
+        return;
+      	}
       }
     }
-
 
     const hasTeamChat = getTeamChatHistory(freshRoom.settings, freshRoom.players, activeTeam, 6).length > 0;
     const useCachedQueue = !isReconsideration && !isBonusGuess && !hasTeamChat &&
@@ -4158,8 +4155,6 @@ async function processBotTurns(state) {
     }
     if (chatMsg) await sendBotChatMessage(botId, bot, chatMsg, freshRoom.settings);
 
-    if (!window.__botFlippedWords) window.__botFlippedWords = new Set();
-    window.__botFlippedWords.add(pickLine);
     await window.LiveChat.castBotVote(botId, bot, pickedIdx);
     scheduleBotFollowUp(550);
 
