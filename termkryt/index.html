@@ -2708,7 +2708,7 @@ async function callBotLLM(cfg, systemPrompt, userPrompt, botLabel = 'Unassigned'
     {
       role: 'user',
       content: (!supportsPrefill && assistantPrefill)
-        ? `${userPrompt}\n\n${assistantPrefill}`
+        ? `${userPrompt}\n\nFollow these rules and reply with your plain-text picks and CHAT line only:\n${assistantPrefill.replace(/\n1\.$/, '')}`
         : userPrompt
     }
   ];
@@ -3045,9 +3045,11 @@ function buildStageSpymasterSystemPrompt(teamUpper, metrics, totalLeftover) {
 
 function getTeamChatHistory(settings, players, team, limit = 12) {
   const msgs = Array.isArray(settings?.chat?.messages) ? settings.chat.messages : [];
+  const clueStartedAt = Number(settings?.clue?.createdAt) || 0;
   return msgs
     .filter(m => {
       if (!m || !m.text) return false;
+      if (clueStartedAt > 0 && Number(m.ts) < clueStartedAt) return false; // Ignore chats from earlier clues
       const senderTeam = m.team || players?.[m.playerId]?.team;
       return senderTeam === team; // Same team only (humans + bots); ignore enemy chat
     })
@@ -3278,10 +3280,11 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     .join(', ');
 
   const consensusRule = [
-    `CONSENSUS & RANKING RULE: Read all messages in TEAM_CHAT and TEAM_VOTES (ignore enemy chat).`,
-    `1) Put your own best guesses up to ${maxChatPicks} word(s) in ranked order (#1 first) with your reasoning in CHAT.`,
-    `2) Strongly favor voting for the word nominated most frequently and closest to #1 across teammates' lists (especially higher-tier teammates).`,
-    `3) If tied with an equal-tier bot, the higher-numbered/junior bot (larger base-36 name) defers to the senior bot (e.g., Cloudbot beats Cloudbot1, Cloudbot1 beats Cloudbot9) and cites seniority in CHAT.`
+    `CONSENSUS & VOTING RULE: Read TEAM_CHAT and TEAM_VOTES (ignore enemy chat).`,
+    `1) Cards in TEAM_VOTES are NOT taken—stacking your vote on the SAME unrevealed word a teammate voted for is a HUGE PLUS and is how your team locks in and flips that card!`,
+    `2) List your own best guesses up to ${maxChatPicks} word(s) in ranked order (#1 first) with your reasoning in CHAT.`,
+    `3) Strongly favor voting for the word nominated most frequently and closest to #1 across teammates' lists (especially higher-tier teammates or words already in TEAM_VOTES).`,
+    `4) If tied with an equal-tier bot, the junior bot (larger base-36 name) defers to the senior bot (e.g., Cloudbot beats Cloudbot1, Cloudbot1 beats Cloudbot9) and cites seniority in CHAT.`
   ].join('\n');
 
   const numberedBoard = unrevealed.join(', ');
@@ -3294,6 +3297,7 @@ async function buildBotTurnPrompt(bot, state, clue, progressInfo = null) {
     chatRule,
     tierPersonas[tier] || tierPersonas.basic,
     consensusRule,
+    `PLAIN TEXT ONLY: Do NOT use Markdown bold (**), headers, or repeat TEAM_VOTES/TEAM_CHAT lines in your reply.`,
     `NEVER invent words outside UNREVEALED or output "${clueWordUpper}".`,
     (!isMatchPoint && currentTurnGuesses === 0 && clueNum > 0 && !isBonusGuess)
       ? `0 guesses made so far—do NOT output PASS on turn 1.`
@@ -3784,9 +3788,12 @@ async function processBotTurns(state) {
         word,
         number: num,
         byTeam: bot.team,
-        turnTeam: oppositeTeam(bot.team)
+        turnTeam: oppositeTeam(bot.team),
+        createdAt: Date.now()
       };
       window.liveClueState = nextState;
+      if (typeof botRoundConsensusRounds !== 'undefined') botRoundConsensusRounds.clear();
+      if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
 
       // 1. Clear old reactions & unlock turnLocked FIRST
       if (typeof window.LiveChat?.clearAllReactions === 'function') {
@@ -4073,12 +4080,19 @@ async function processBotTurns(state) {
       });
 
       const raw = await callBotLLM(cfg, system, user, bot.name, assistantPrefill);
-      const lines = String(raw || '').split('\n').map(l => l.trim()).filter(Boolean);
+      const lines = String(raw || '')
+        .split('\n')
+        .map(l => l.replace(/\*\*/g, '').trim()) // Strip Markdown bold asterisks
+        .filter(Boolean);
+
       const chatLine = lines.find(l => /^CHAT:/i.test(l));
-      chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '') : null;
+      chatMsg = chatLine ? chatLine.replace(/^CHAT:\s*/i, '').replace(/^["']|["']$/g, '') : null;
 
       const parsedWords = lines
-        .filter(l => !/^CHAT:/i.test(l) && !/^\[/.test(l))
+        .filter(l =>
+          !/^(CHAT|VOTES|TEAM_VOTES|TEAM_CHAT|UNREVEALED|REVEALED|CLUE|TEAMMATES|UNRESOLVED_PRIOR):/i.test(l) &&
+          !/^\[/.test(l)
+        )
         .map(l => l.replace(/^\d+[.)]\s*/, '').replace(/[*"]/g, '').trim().toUpperCase())
         .filter(Boolean);
 
@@ -7171,12 +7185,14 @@ async function giveLiveClue() {
     word,
     number,
     byTeam: liveTeam,
-    turnTeam: nextTeam
+    turnTeam: nextTeam,
+    createdAt: Date.now()
   };
 
   window.liveClueState = nextState;
+  if (typeof botRoundConsensusRounds !== 'undefined') botRoundConsensusRounds.clear();
+  if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
   if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
-
   if (typeof window.LiveChat?.clearAllReactions === 'function') {
     await window.LiveChat.clearAllReactions();
   }
@@ -7347,9 +7363,12 @@ async function hostGrantTurn(kind, team) {
       word,
       number,
       byTeam: team,
-      turnTeam: nextTeam
+      turnTeam: nextTeam,
+      createdAt: Date.now()
     };
     window.liveClueState = nextState;
+    if (typeof botRoundConsensusRounds !== 'undefined') botRoundConsensusRounds.clear();
+    if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
     if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
     await publishLiveClueState(nextState);
 
