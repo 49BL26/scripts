@@ -9510,6 +9510,18 @@ async function performAutoFlipNow(cellIndex) {
   const sourceCell = sourceCells[idx];
   if (sourceCell.isPlayFlipped) return;
 
+  // Guard: abort if the turn already ended (e.g. a prior wrong guess locked the turn)
+  const activeClue = window.liveClueState || {};
+  if (
+    state.turnLocked ||
+    !activeClue.word ||
+    !activeClue.byTeam ||
+    (typeof state.guessesRemaining === 'number' && state.guessesRemaining <= 0)
+  ) {
+    console.warn('Auto-flip aborted: guessing turn already ended.');
+    return;
+  }
+	
   if (!window.__pendingLocalReveals) window.__pendingLocalReveals = new Set();
   window.__pendingLocalReveals.add(idx);
 
@@ -9679,6 +9691,11 @@ async function performAutoFlipNow(cellIndex) {
       reactions: state.reactions,
       playerReactionCell: state.playerReactionCell
     });
+
+    // Re-check turnLocked after async broadcast in case another card just flipped & ended the turn
+    if (state.turnLocked || (typeof state.guessesRemaining === 'number' && state.guessesRemaining <= 0)) {
+      return;
+    }
 
     const reachedThreshold = state.autoFlipEnabled && voteCountOnCell(idx) >= votesNeeded();
 
