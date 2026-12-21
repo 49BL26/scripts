@@ -1318,7 +1318,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
     <div class="control-group" id="g-setup">
 		
 		<button onclick="document.getElementById('scan-camera').click()">Scan Board ⛶</button>
-		<button type="button" onclick="scanKeycardLive()">Scan Keycard 🗝️</button>
+		<button type="button" onclick="scanWordsLive()">Live Scan Words 📖</button>
 		<button onclick="rotateBoardOuterRing()">Rotate Board 🔃</button>
 		<button onclick="switchPairs()">Flip Cards 🙃</button>
 		<button onclick="clearBoard(false)">New Board 🗑️</button>
@@ -14459,239 +14459,376 @@ document.getElementById('scan-file').addEventListener('change', handleScanFile);
 document.getElementById('scan-camera').addEventListener('change', handleScanFile);
 
 /* ============================================================
-   LIVE KEYCARD QR-STYLE SCANNER
-   Streams rear camera into a 5x5 reticle and auto-locks via KEY_POOL
+   LIVE CARD-BY-CARD WORD SCANNER (Dual Upright + 180° OCR)
    ============================================================ */
-/* ============================================================
-   LIVE KEYCARD QR-STYLE SCANNER (Full-Board Consensus + Live Preview)
-   ============================================================ */
-async function scanKeycardLive() {
-  if (!Array.isArray(KEY_POOL) || !KEY_POOL.length) {
-    await uiAlert('keycards.js not loaded — check script order.');
-    return;
-  }
+async function scanWordsLive() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     await uiAlert('Camera access is not supported in this browser.');
     return;
   }
 
-  let stream = null;
-  let rafId = null;
-  let stopped = false;
+  // Lazy-load Tesseract if not already loaded
+  if (typeof Tesseract === 'undefined') {
+    showModal({ title: 'Loading Scanner…', message: 'Preparing OCR engine…', buttons: [], dismiss: null });
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.id = 'tesseract-lazy';
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('Failed to load Tesseract'));
+      document.head.appendChild(s);
+    });
+    settleModal(true);
+  }
 
+  // Build dictionary from WORD_PAIRS
+  const dictMap = new Map();
+  const partnerMap = new Map();
+  const norm = s => (s || '').toUpperCase().replace(/[^A-Z]/g, '');
+
+  if (typeof WORD_PAIRS !== 'undefined' && Array.isArray(WORD_PAIRS)) {
+    WORD_PAIRS.forEach(pair => {
+      const items = Array.isArray(pair) ? pair : [pair];
+      items.forEach(w => {
+        if (typeof w !== 'string') return;
+        const n = norm(w);
+        if (n.length >= 2 && !dictMap.has(n)) dictMap.set(n, w.trim());
+      });
+      if (items.length === 2) {
+        const a = norm(items[0]), b = norm(items[1]);
+        if (a && b) {
+          partnerMap.set(a, b);
+          partnerMap.set(b, a);
+        }
+      }
+    });
+  }
+  const dictList = Array.from(dictMap, ([n, display]) => ({ norm: n, display }));
+
+  function similarity(a, b) {
+    if (!a.length || !b.length) return 0;
+    if (a === b) return 1;
+    const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+    for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        dp[i][j] = Math.min(
+          dp[i - 1][j] + 1,
+          dp[i][j - 1] + 1,
+          dp[i - 1][j - 1] + (a[i - 1] !== b[j - 1] ? 1 : 0)
+        );
+      }
+    }
+    return 1 - dp[a.length][b.length] / Math.max(a.length, b.length);
+  }
+
+  function matchDictWord(raw, blockedSet) {
+    const clean = norm(raw);
+    if (clean.length < 2) return null;
+    let best = { norm: '', display: null, sim: 0 };
+    for (let i = 0; i < dictList.length; i++) {
+      const entry = dictList[i];
+      if (blockedSet.has(entry.norm)) continue;
+      const s = similarity(clean, entry.norm);
+      if (s > best.sim) best = { norm: entry.norm, display: entry.display, sim: s };
+    }
+    return best.sim >= 0.72 ? best : null;
+  }
+
+  const boardCells = Array.from(document.querySelectorAll('#board .cell'));
+  const scannedWords = boardCells.map((c, i) => {
+    const t = (c.querySelector('.cell-text')?.textContent || '').trim();
+    return (!t || /^Card\s+\d+$/i.test(t)) ? null : t;
+  });
+
+  // Start at first empty slot (or 0 if all filled)
+  let currentIdx = scannedWords.findIndex(w => !w);
+  if (currentIdx < 0) currentIdx = 0;
+
+  function getBlockedWords(ignoreIdx) {
+    const blocked = new Set();
+    scannedWords.forEach((w, i) => {
+      if (i === ignoreIdx || !w) return;
+      const n = norm(w);
+      if (!n) return;
+      blocked.add(n);
+      if (partnerMap.has(n)) blocked.add(partnerMap.get(n));
+    });
+    return blocked;
+  }
+
+  // ---------- Build Live Viewfinder & 5x5 Mini-Map UI ----------
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:relative; width:100%; max-width:340px; aspect-ratio:1/1; margin:0 auto 10px; border-radius:12px; overflow:hidden; background:#000;';
+  wrap.style.cssText = 'position:relative; width:100%; max-width:340px; aspect-ratio:4/3; margin:0 auto 8px; border-radius:12px; overflow:hidden; background:#000;';
 
   const video = document.createElement('video');
   video.setAttribute('playsinline', '');
   video.muted = true;
   video.style.cssText = 'width:100%; height:100%; object-fit:cover; display:block;';
 
-  // Reticle with live color-dot feedback so you can see what the camera sees in each cell
+  // Single-card reticle with center divider (top = upside-down word, bottom = upright word)
   const reticle = document.createElement('div');
   reticle.style.cssText = [
-    'position:absolute; inset:14%; border:3px solid #00ff88; border-radius:8px;',
-    'box-shadow:0 0 0 9999px rgba(0,0,0,0.48); pointer-events:none;',
-    'display:grid; grid-template-columns:repeat(5,1fr); grid-template-rows:repeat(5,1fr);'
+    'position:absolute; inset:16% 10%; border:3px solid #00ff88; border-radius:10px;',
+    'box-shadow:0 0 0 9999px rgba(0,0,0,0.52); pointer-events:none; transition:border-color 0.15s, transform 0.15s;',
+    'display:flex; flex-direction:column; justify-content:space-between;'
   ].join('');
 
-  const previewDots = [];
-  for (let i = 0; i < 25; i++) {
-    const cellBox = document.createElement('div');
-    cellBox.style.cssText = 'border:1px solid rgba(0,255,136,0.35); display:flex; align-items:center; justify-content:center;';
-    const dot = document.createElement('span');
-    dot.style.cssText = 'width:10px; height:10px; border-radius:50%; background:transparent; border:1px solid rgba(255,255,255,0.6);';
-    cellBox.appendChild(dot);
-    reticle.appendChild(cellBox);
-    previewDots.push(dot);
-  }
+  const topGuide = document.createElement('div');
+  topGuide.style.cssText = 'height:45%; border-bottom:1px dashed rgba(0,255,136,0.45); display:flex; align-items:center; justify-content:center; font-size:10px; color:rgba(255,255,255,0.65); letter-spacing:1px;';
+  topGuide.textContent = 'UPSIDE-DOWN WORD';
 
-  const statusLine = document.createElement('div');
-  statusLine.style.cssText = 'font-size:12px; font-weight:600; text-align:center; margin-top:4px; opacity:0.85;';
-  statusLine.textContent = 'Center the 5×5 grid inside the green box…';
+  const botGuide = document.createElement('div');
+  botGuide.style.cssText = 'height:55%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:rgba(0,255,136,0.9); letter-spacing:1px;';
+  botGuide.textContent = 'UPRIGHT WORD';
 
+  reticle.append(topGuide, botGuide);
   wrap.append(video, reticle);
 
-  const cleanup = () => {
+  const cueBanner = document.createElement('div');
+  cueBanner.style.cssText = 'font-size:14px; font-weight:800; text-align:center; padding:6px 10px; border-radius:8px; background:#1976d2; color:#fff; margin-bottom:8px;';
+
+  // 5x5 Mini-Map so user sees progress & can tap any slot to rescan
+  const miniGrid = document.createElement('div');
+  miniGrid.style.cssText = 'display:grid; grid-template-columns:repeat(5,1fr); gap:4px; margin-bottom:6px;';
+  const miniCells = [];
+
+  for (let i = 0; i < 25; i++) {
+    const mc = document.createElement('button');
+    mc.type = 'button';
+    mc.style.cssText = 'padding:4px 2px; font-size:9px; font-weight:700; border-radius:5px; border:1px solid #888; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+    mc.addEventListener('click', () => {
+      currentIdx = i;
+      lastSoloCand = '';
+      soloStreak = 0;
+      refreshMiniMap(`Aim at Card ${i + 1}`);
+    });
+    miniGrid.appendChild(mc);
+    miniCells.push(mc);
+  }
+
+  function refreshMiniMap(customCue = null) {
+    const r = Math.floor(currentIdx / 5) + 1;
+    const c = (currentIdx % 5) + 1;
+    cueBanner.textContent = customCue || `Card ${currentIdx + 1}/25 (Row ${r}, Col ${c}) — Center card in box`;
+    miniCells.forEach((mc, i) => {
+      const w = scannedWords[i];
+      mc.textContent = w ? w.toUpperCase() : `${i + 1}`;
+      if (i === currentIdx) {
+        mc.style.background = '#ff9800';
+        mc.style.color = '#000';
+        mc.style.borderColor = '#e65100';
+      } else if (w) {
+        mc.style.background = '#2e7d32';
+        mc.style.color = '#fff';
+        mc.style.borderColor = '#1b5e20';
+      } else {
+        mc.style.background = '#f0f2f5';
+        mc.style.color = '#333';
+        mc.style.borderColor = '#ccc';
+      }
+    });
+  }
+  refreshMiniMap();
+
+  let stream = null;
+  let worker = null;
+  let stopped = false;
+
+  const cleanup = async () => {
     stopped = true;
-    if (rafId) cancelAnimationFrame(rafId);
     if (stream) stream.getTracks().forEach(t => t.stop());
+    if (worker) {
+      try { await worker.terminate(); } catch (e) {}
+      worker = null;
+    }
   };
 
   const modalPromise = showModal({
-    title: 'Scan Keycard 🗝️',
-    message: 'Match the 25 dots to your keycard:',
+    title: 'Live Word Scanner 📷',
+    message: ' ',
     dismiss: null,
     buttons: [
-      { label: 'Cancel', value: null, action: cleanup }
+      {
+        label: 'Skip Card ⏭️',
+        keepOpen: true,
+        action: () => {
+          currentIdx = (currentIdx + 1) % 25;
+          lastSoloCand = '';
+          soloStreak = 0;
+          refreshMiniMap();
+        }
+      },
+      {
+        label: 'Done',
+        value: true,
+        primary: true,
+        action: cleanup
+      }
     ]
   });
 
   const msgEl = document.getElementById('modal-message');
   if (msgEl) {
     msgEl.style.display = 'block';
-    msgEl.append(wrap, statusLine);
+    msgEl.replaceChildren(wrap, cueBanner, miniGrid);
   }
 
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 720 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false
     });
     video.srcObject = stream;
     await video.play();
+
+    worker = await Tesseract.createWorker('eng', 1, {
+	  workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
+	  corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6',
+      langPath:   'https://tessdata.projectnaptha.com/4.0.0'
+    });
+    await worker.setParameters({
+      tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ ',
+      tessedit_pageseg_mode: '7' // Single text line
+    });
   } catch (err) {
-    cleanup();
+    await cleanup();
     settleModal(null);
-    await uiAlert('Could not open camera: ' + err.message);
+    await uiAlert('Scanner failed to start: ' + err.message);
     return;
   }
 
-  const canvas = document.createElement('canvas');
-  const SIZE = 300;
-  canvas.width = SIZE;
-  canvas.height = SIZE;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  // Offscreen canvases for upright (bottom) & 180°-rotated (top) word strips
+  const cropW = 420;
+  const cropH = 140;
+  const upCanvas = document.createElement('canvas');
+  upCanvas.width = cropW;
+  upCanvas.height = cropH;
+  const upCtx = upCanvas.getContext('2d', { willReadFrequently: true });
 
-  let lastCandidateTag = '';
-  let streak = 0;
+  const downCanvas = document.createElement('canvas');
+  downCanvas.width = cropW;
+  downCanvas.height = cropH;
+  const downCtx = downCanvas.getContext('2d', { willReadFrequently: true });
 
-  function sampleBox(cx, cy, radius) {
-    const x0 = Math.max(0, Math.round(cx - radius));
-    const y0 = Math.max(0, Math.round(cy - radius));
-    const x1 = Math.min(SIZE, Math.round(cx + radius));
-    const y1 = Math.min(SIZE, Math.round(cy + radius));
-    const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
+  function enhanceContrast(ctx, w, h) {
+    const img = ctx.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      const v = Math.max(0, Math.min(255, (g - 128) * 1.65 + 128));
+      d[i] = d[i + 1] = d[i + 2] = v;
     }
-    r /= (n || 1); g /= (n || 1); b /= (n || 1);
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    // Normalized chroma scores (resistant to warm/cool indoor lighting)
-    const maxC = Math.max(r, g, b, 1);
-    const redChroma = (r - Math.max(g, b)) / maxC;
-    const blueChroma = (b - Math.max(r, g)) / maxC;
-    return { lum, redChroma, blueChroma };
+    ctx.putImageData(img, 0, 0);
   }
 
-  const DOT_COLORS = { r: '#ff3b30', b: '#007aff', d: '#111111', w: '#dfd1a5' };
+  let lastSoloCand = '';
+  let soloStreak = 0;
 
-  function scanFrame() {
-    if (stopped || !video.videoWidth) {
-      if (!stopped) rafId = requestAnimationFrame(scanFrame);
-      return;
-    }
-
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    const side = Math.min(vw, vh);
-    ctx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, SIZE, SIZE);
-
-    const gridStart = SIZE * 0.14;
-    const gridSpan = SIZE * 0.72;
-    const cellSpan = gridSpan / 5;
-
-    // 1. Sample all 25 squares (inner 36% of each cell to avoid black grid lines)
-    const samples = [];
-    for (let idx = 0; idx < 25; idx++) {
-      const row = Math.floor(idx / 5);
-      const col = idx % 5;
-      const cx = gridStart + (col + 0.5) * cellSpan;
-      const cy = gridStart + (row + 0.5) * cellSpan;
-      samples.push({ idx, ...sampleBox(cx, cy, cellSpan * 0.18) });
-    }
-
-    // 2. Classify the 25 cells by relative rank (1 darkest = 'd', top chroma = 'r'/'b', rest = 'w')
-    const detected = new Array(25).fill('w');
-    const byLum = samples.slice().sort((a, b) => a.lum - b.lum);
-    const assassinCell = byLum[0];
-    const secondDarkest = byLum[1];
-
-    // Assassin must be noticeably darker than every other square
-    if (secondDarkest.lum - assassinCell.lum > 14) {
-      detected[assassinCell.idx] = 'd';
-
-      const remaining = samples.filter(s => s.idx !== assassinCell.idx);
-      const reds = remaining
-        .filter(s => s.redChroma > 0.14 && s.redChroma > s.blueChroma)
-        .sort((a, b) => b.redChroma - a.redChroma)
-        .slice(0, 9);
-      const blues = remaining
-        .filter(s => s.blueChroma > 0.14 && s.blueChroma > s.redChroma)
-        .sort((a, b) => b.blueChroma - a.blueChroma)
-        .slice(0, 9);
-
-      reds.forEach(s => { detected[s.idx] = 'r'; });
-      blues.forEach(s => { detected[s.idx] = 'b'; });
-
-      // Update live dots inside the viewfinder so user sees exact alignment
-      for (let i = 0; i < 25; i++) {
-        previewDots[i].style.background = DOT_COLORS[detected[i]];
+  // Continuous async OCR loop
+  (async function scanLoop() {
+    while (!stopped) {
+      if (!video.videoWidth || !worker) {
+        await new Promise(r => setTimeout(r, 120));
+        continue;
       }
 
-      // 3. Score against ALL 160 layouts in KEY_POOL (require >= 22/25 exact matches + clear margin)
-      let best = null;
-      let bestMatches = -1;
-      let secondMatches = -1;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
 
-      for (const k of KEY_POOL) {
-        if (k.g[assassinCell.idx] !== 'd') continue;
-        let matches = 0;
-        for (let i = 0; i < 25; i++) {
-          if (k.g[i] === detected[i]) matches++;
-        }
-        if (matches > bestMatches) {
-          secondMatches = bestMatches;
-          bestMatches = matches;
-          best = k;
-        } else if (matches > secondMatches) {
-          secondMatches = matches;
-        }
-      }
-
-      statusLine.textContent = `Best match: ${Math.max(0, bestMatches)}/25 cells`;
-
-      if (best && bestMatches >= 22 && (bestMatches - secondMatches) >= 3) {
-        const sig = `${best.tag}:${best.rot}`;
-        if (sig === lastCandidateTag) {
-          streak++;
-        } else {
-          lastCandidateTag = sig;
-          streak = 1;
-        }
-
-        if (streak >= 4) {
-          cleanup();
-          const clsMap = { r: 'red', b: 'blue', w: 'white', d: 'black' };
-          const cells = Array.from(board.getElementsByClassName('cell'));
-          cells.forEach((cell, i) => {
-            const wasRevealed = cell.classList.contains('play-active');
-            cell.className = 'cell ' + clsMap[best.g[i]] + (wasRevealed ? ' play-active' : '');
-            delete cell.dataset.seq;
-          });
-          keyReset();
-          updateStats();
-          saveCurrentState();
-          settleModal(best);
-          return;
-        }
-      } else {
-        lastCandidateTag = '';
-        streak = 0;
-      }
-    } else {
-      statusLine.textContent = 'Align keycard so the black square is clearly visible…';
-      lastCandidateTag = '';
-      streak = 0;
-    }
-
-    rafId = requestAnimationFrame(scanFrame);
-  }
-
-  rafId = requestAnimationFrame(scanFrame);
-  await modalPromise;
-  cleanup();
+	// Match reticle inset (16% top/bottom, 10% left/right)
+const rx = vw * 0.10;
+const ry = vh * 0.16;
+const rw = vw * 0.80;
+const rh = vh * 0.68;
+// Bottom 55% of reticle = upright word
+upCtx.drawImage(video, rx, ry + rh * 0.45, rw, rh * 0.55, 0, 0, cropW, cropH);
+enhanceContrast(upCtx, cropW, cropH);
+// Top 45% of reticle rotated 180° = upside-down word
+downCtx.save();
+downCtx.translate(cropW / 2, cropH / 2);
+downCtx.rotate(Math.PI);
+downCtx.drawImage(video, rx, ry, rw, rh * 0.45, -cropW / 2, -cropH / 2, cropW, cropH);
+downCtx.restore();
+enhanceContrast(downCtx, cropW, cropH);
+const blocked = getBlockedWords(currentIdx);
+const [resUp, resDown] = await Promise.all([
+worker.recognize(upCanvas),
+worker.recognize(downCanvas)
+]);
+if (stopped) break;
+const matchUp = matchDictWord(resUp?.data?.text, blocked);
+const matchDown = matchDictWord(resDown?.data?.text, blocked);
+let lockedMatch = null;
+// Case 1: Both upright and upside-down reads agree on the exact same word!
+if (matchUp && matchDown && matchUp.norm === matchDown.norm) {
+lockedMatch = matchUp;
+} else {
+// Case 2: One orientation has a very high-confidence match twice in a row
+const bestSingle = (!matchUp || (matchDown && matchDown.sim > matchUp.sim)) ? matchDown : matchUp;
+if (bestSingle && bestSingle.sim >= 0.88) {
+if (bestSingle.norm === lastSoloCand) {
+soloStreak++;
+if (soloStreak >= 2) lockedMatch = bestSingle;
+} else {
+lastSoloCand = bestSingle.norm;
+soloStreak = 1;
+}
+} else {
+lastSoloCand = '';
+soloStreak = 0;
+}
+}
+if (lockedMatch) {
+// Commit word to board
+scannedWords[currentIdx] = lockedMatch.display;
+if (boardCells[currentIdx]) {
+boardCells[currentIdx].querySelector('.cell-text').textContent = lockedMatch.display;
+}
+if (typeof updateStats === 'function') updateStats();
+if (typeof saveCurrentState === 'function') saveCurrentState();
+// Haptic & visual lock feedback
+if (navigator.vibrate) navigator.vibrate(65);
+reticle.style.borderColor = '#ffeb3b';
+reticle.style.transform = 'scale(1.03)';
+setTimeout(() => {
+reticle.style.borderColor = '#00ff88';
+reticle.style.transform = 'scale(1)';
+}, 280);
+const prevIdx = currentIdx;
+lastSoloCand = '';
+soloStreak = 0;
+// Advance to next empty slot (or wrap to next index)
+const nextEmpty = scannedWords.findIndex((w, idx) => idx > prevIdx && !w);
+if (nextEmpty !== -1) {
+currentIdx = nextEmpty;
+} else if (scannedWords.every(Boolean)) {
+refreshMiniMap(`✅ Locked "${lockedMatch.display.toUpperCase()}" — All 25 cards scanned!`);
+await new Promise(r => setTimeout(r, 850));
+await cleanup();
+settleModal(true);
+return;
+} else {
+currentIdx = (prevIdx + 1) % 25;
+}
+// Directional pan cue based on grid movement
+const panHint = (currentIdx === prevIdx + 1 && (prevIdx % 5) < 4)
+? 'Pan RIGHT ➔'
+: (currentIdx === prevIdx + 1)
+? 'Next Row (Down & Left) ↙'
+: `Move to Card ${currentIdx + 1}`;
+refreshMiniMap(`✅ ${lockedMatch.display.toUpperCase()}! ${panHint}`);
+// Brief pause so it doesn't accidentally double-read the same card while panning
+await new Promise(r => setTimeout(r, 750));
+} else {
+await new Promise(r => setTimeout(r, 60));
+}
+}
+})();
+await modalPromise;
+await cleanup();
 }
 
 </script>
