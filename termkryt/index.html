@@ -4797,14 +4797,61 @@ if (state.settings) {
 	
   // ... after loading data ...
 
+function isDefaultGeneratedName(rawName) {
+  const clean = sanitizeLiveName(rawName);
+  if (!clean) return true;
+
+  // Strip trailing digits (e.g., "Peacock42" -> "peacock", "Droid01" -> "droid")
+  const base = clean.replace(/\d+$/, '').toLowerCase();
+  if (!base || base === 'player') return true;
+
+  const builtInBases = new Set([
+    ...Object.values(BROWSER_ANIMALS || {}).map(s => s.toLowerCase()),
+    ...Object.values(OS_ANIMALS || {}).map(s => s.toLowerCase())
+  ]);
+
+  return builtInBases.has(base);
+}
+
 async function joinGame(code) {
-  code = (code || '').trim().toUpperCase();
-  if (!code) return;
+  let rawInput = (code || '').trim();
+  if (!rawInput) return;
+
+  if (rawInput.startsWith('@')) {
+    const targetHost = sanitizeLiveName(rawInput.slice(1));
+    if (!targetHost || isDefaultGeneratedName(targetHost)) {
+      alert('Room not found');
+      return;
+    }
+
+    const { data: rooms, error: searchErr } = await sb
+      .from('rooms')
+      .select('id, host_id, players, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(100);
+
+    if (searchErr || !rooms) {
+      alert('Room not found');
+      return;
+    }
+
+    const targetLower = targetHost.toLowerCase();
+    const matchedRoom = rooms.find(r => {
+      const hostPlayer = r.players?.[r.host_id];
+      return hostPlayer && String(hostPlayer.name || '').toLowerCase() === targetLower;
+    });
+
+    if (!matchedRoom) {
+      alert('Room not found');
+      return;
+    }
+
+    code = matchedRoom.id;
+  } else {
+    code = rawInput.toUpperCase();
+  }
 
   const { data, error } = await sb.from('rooms').select('*').eq('id', code).single();
-  if (error || !data) {
-    alert('Room not found');
-    clearLiveSession();
     return;
   }
 
