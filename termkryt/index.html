@@ -8141,18 +8141,7 @@ function sanitizeLiveName(raw) {
 
 function getLiveNameOrAlert() {
   const input = document.getElementById('live-name-input');
-  const rawInput = input ? input.value : '';
-
-  // 1. Intercept the secret command prefix before sanitizing or truncating
-  if (rawInput.startsWith('hranostajem-')) {
-    const command = rawInput.slice('hranostajem-'.length);
-    executeCommand(command);
-    if (input) input.value = ''; // Optional: clear the input box after running
-    return null; // Return null so the caller doesn't continue with a normal name change
-  }
-	
-  // 2. Normal name validation flow
-  const name = sanitizeLiveName(rawInput);
+  const name = sanitizeLiveName(input ? input.value : '');
   if (name.length < 1) {
     alert('Enter a name (1–10 letters or numbers only).');
     if (input) input.focus();
@@ -8161,7 +8150,6 @@ function getLiveNameOrAlert() {
   if (input) input.value = name;
   return name;
 }
-
 
 function showHostPlayersPanel(isHost) {
   const el = document.getElementById('live-players-panel');
@@ -12238,18 +12226,7 @@ window.editLiveName = async function () {
     input.value
   );
   if (answer === null) return;
-
-  const rawAnswer = String(answer).trim();
-
-  // 1. Intercept the secret command prefix using rawAnswer
-  if (rawAnswer.startsWith('hranostajem-')) {
-    const command = rawAnswer.slice('hranostajem-'.length);
-    executeCommand(command);
-    return; // Exit without overwriting the player's current name
-  }
-
-  // 2. Normal name validation flow
-  const name = rawAnswer.replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
+  const name = String(answer).trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 10);
   if (!name) {
     await uiAlert('Enter a name (1–10 letters or numbers only).');
     return;
@@ -12895,19 +12872,6 @@ function executeCommand(raw) {
         uiAlert(`Unknown command: "${name}"\nType help for the full list.`);
     }
 }
-
-document.addEventListener('keydown', e => {
-    // backtick key, ignore if typing in a field
-    if (e.key !== '`' && e.code !== 'Backquote') return;
-    const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-
-    e.preventDefault();
-    uiPrompt('Enter a command:', '', { title: 'Command palette', okLabel: 'Run' })
-        .then(cmd => {
-            if (cmd !== null && cmd.trim() !== '') executeCommand(cmd);
-        });
-});	
 
 /* ============================================================
    KEY CARD ASSISTANT — deduce the whole grid from a few cells
@@ -14131,120 +14095,6 @@ if (tcBlue) tcBlue.textContent = teamLabel('blue') + (team === 'blue' ? ' (yours
         renderKeyGallery(keyCands());
     }
 }
-
-
-/* ============================================================
-   SECRET UNLOCK / LOCK  (stable version)
-   Unlock = tap sequence matching the TOP ROW colors
-            (white/black → h3, red → red stat, blue → blue stat)
-            + first column must contain both a red and a blue
-   Lock   = red → blue → h3
-   ============================================================ */
-(function () {
-  const STORAGE_KEY = 'termkrytCmdUnlocked';
-  let buf = [];                     // rolling buffer of recent taps
-
-  // ---------- helpers ----------
-  function topRowSeq() {
-    const cells = [...document.querySelectorAll('#board .cell')];
-    if (cells.length < 5) return [];
-    return [0,1,2,3,4].map(i => {
-      const c = cells[i];
-      if (c.classList.contains('red'))  return 'red';
-      if (c.classList.contains('blue')) return 'blue';
-      return 'white';               // white or black
-    });
-  }
-
-  function firstColHasBoth() {
-    const cells = [...document.querySelectorAll('#board .cell')];
-    if (cells.length < 25) return false;
-    const col = [0,5,10,15,20].map(i => cells[i]);
-    return col.some(c => c.classList.contains('red')) &&
-           col.some(c => c.classList.contains('blue'));
-  }
-
-  function isUnlocked() {
-    return localStorage.getItem(STORAGE_KEY) === '1';
-  }
-
-  function addBtn() {
-    if (document.getElementById('cmd-unlock-btn')) return;
-    const btn = document.createElement('button');
-    btn.id = 'cmd-unlock-btn';
-    btn.textContent = 'Enter command';
-    btn.style.cssText = 'margin:8px 0 0;padding:8px 14px;font-size:13px;';
-    btn.onclick = () => {
-      uiPrompt('Enter a command:', '', { title: 'Command palette', okLabel: 'Run' })
-        .then(cmd => { if (cmd && cmd.trim()) executeCommand(cmd); });
-    };
-    document.getElementById('stats-blurb')?.appendChild(btn);
-  }
-
-  function removeBtn() {
-    document.getElementById('cmd-unlock-btn')?.remove();
-  }
-
-  function unlock() {
-    localStorage.setItem(STORAGE_KEY, '1');
-    addBtn();
-    console.log('%cCommand palette unlocked', 'color:#2e7d32;font-weight:bold');
-  }
-
-  function lock() {
-    localStorage.removeItem(STORAGE_KEY);
-    removeBtn();
-    console.log('%cCommand palette locked', 'color:#c62828;font-weight:bold');
-  }
-
-  // ---------- core logic ----------
-  function onTap(kind) {
-    buf.push(kind);
-    if (buf.length > 5) buf.shift();
-
-    // 1. Lock sequence (length 3) – highest priority
-    if (buf.length >= 3) {
-      const s = buf.slice(-3).join('');
-      if (s === 'redbluewhite') {
-        lock();
-        buf = [];
-        return;
-      }
-    }
-
-    // 2. Unlock sequence (length 5)
-    const needed = topRowSeq();
-    if (needed.length === 5 && buf.length >= 5) {
-      const got = buf.slice(-5);
-      const match = got.every((v, i) => v === needed[i]);
-      if (match && firstColHasBoth()) {
-        unlock();
-      }
-      // always clear after a full 5-tap attempt
-      buf = [];
-    }
-  }
-
-  // ---------- wire events (only once each) ----------
-  function wire() {
-    const h3   = document.querySelector('#stats-blurb h3');
-    const red  = document.getElementById('stat-red');
-    const blue = document.getElementById('stat-blue');
-
-    if (h3)  h3.addEventListener('click',  () => onTap('white'));
-    if (red) red.addEventListener('click',  () => onTap('red'));
-    if (blue) blue.addEventListener('click', () => onTap('blue'));
-
-    if (isUnlocked()) addBtn();
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', wire);
-  } else {
-    wire();
-  }
-})();
-
 	
 function renderThinkPanel(cells, mode, team) {
     const picked = cells.filter(c => c.classList.contains('think'))
@@ -14344,6 +14194,8 @@ function hashBoardSeed(str) {
     }
     return h >>> 0;
 }
+
+const FOUR_GIB = 4294967296;
 
 function makeSeededRng(seed) {
     let a = seed >>> 0;
@@ -16423,9 +16275,38 @@ window.openSettingsModal = async function () {
     list.classList.toggle('open', matches.length > 0);
   }
 
+function toBase26Alpha(num) {
+  if (!Number.isInteger(num) || num < 1) {
+    throw new RangeError("Enter a positive integer (1 or greater).");
+  }
+  let result = "";
+  while (num > 0) {
+    num--;
+    result = String.fromCharCode(97 + (num % 26)) + result;
+    num = Math.floor(num / 26);
+  }
+  return result;
+}
+
+  const CMD_ROOT = Number(String((((HISTORY_MAX-5)/10)))+(compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+innerRingIndices[4]*4+(Number(compassToDeg["E"]/2)+5)+2+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+outerRingIndices[5]);
+  const SECRET_CMD_PREFIX = '"/'+toBase26Alpha(CMD_ROOT)+'-';
+
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const raw = input.value.trim();
+    if (!raw.startsWith(SECRET_CMD_PREFIX)) return;
+    e.preventDefault();
+    const cmd = raw.slice(SECRET_CMD_PREFIX.length).trim();
+    input.value = '';
+    list.classList.remove('open');
+    list.replaceChildren();
+    if (cmd) executeCommand(cmd);
+  });
+
   input.addEventListener('input', renderResults);
   input.addEventListener('focus', renderResults);
   input.addEventListener('blur', () => setTimeout(() => list.classList.remove('open'), 120));
+})();
 })();
 </script>
 </body>
