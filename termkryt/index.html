@@ -1497,11 +1497,58 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
 .kc-browser-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px;
   justify-content: center;
-  max-height: 52vh;
+  max-height: 58vh;
   overflow-y: auto;
-  padding: 4px 2px;
+  padding: 6px 4px;
+}
+.kc-browser-grid .kc-pick {
+  gap: 5px;
+  padding: 6px;
+}
+.kc-browser-grid .kc-pick .keycard-frame {
+  width: 124px;
+  padding: 13px;
+  border-radius: 12px;
+  border-width: 1.5px;
+}
+.kc-browser-grid .kc-pick .keycard-frame::before {
+  inset: 5px;
+  border-radius: 8px;
+  border-width: 1.5px;
+}
+.kc-browser-grid .kc-pick .keycard-light.top,
+.kc-browser-grid .kc-pick .keycard-light.bottom { width: 18px; height: 4px; }
+.kc-browser-grid .kc-pick .keycard-light.top    { top: 5px; }
+.kc-browser-grid .kc-pick .keycard-light.bottom { bottom: 5px; }
+.kc-browser-grid .kc-pick .keycard-light.left,
+.kc-browser-grid .kc-pick .keycard-light.right  { width: 4px; height: 18px; }
+.kc-browser-grid .kc-pick .keycard-light.left   { left: 5px; }
+.kc-browser-grid .kc-pick .keycard-light.right  { right: 5px; }
+.kc-browser-grid .kc-pick .keycard-tray {
+  gap: 3px;
+  padding: 4px;
+  border-radius: 7px;
+}
+.kc-browser-grid .kc-pick .kc-tile {
+  border-radius: 3px;
+}
+.kc-browser-grid .kc-pick .kc-tile.r::after,
+.kc-browser-grid .kc-pick .kc-tile.b::after {
+  border-width: 1.5px;
+}
+.kc-browser-grid .kc-pick .kc-tile.d::before,
+.kc-browser-grid .kc-pick .kc-tile.d::after {
+  height: 2px;
+}
+.kc-browser-grid .kc-pick-lbl {
+  font-size: 11px;
+}
+.kc-pick-name {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
 }
 /* end of css */
 </style>
@@ -1810,6 +1857,7 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
 <script src="wordpairs.js"></script>
 <script src="wordscanner.js"></script>
 <script src="shareboard.js"></script>
+<script src="kluim.js"></script>
 <script src="../shared/emoji-avatars.js"></script>
 <script src="../shared/CvetVyb.js"></script>
 <script>
@@ -13071,9 +13119,20 @@ async function openBrowseKeycardsModal() {
     const controls = document.createElement('div');
     controls.className = 'kc-browser-controls';
 
+    const rotNames = (typeof KEY_ROT_NAMES !== 'undefined' && KEY_ROT_NAMES) ? KEY_ROT_NAMES : {};
+    const tagSeen = new Map();
+    const entries = KEY_POOL.map(k => {
+        const baseKey = `${k.tag}|${k.rot}`;
+        const n = (tagSeen.get(baseKey) || 0) + 1;
+        tagSeen.set(baseKey, n);
+        const slotKey = String(k.tag || '').includes('#') ? k.tag : `${k.tag}#${n}`;
+        const name = rotNames[slotKey]?.[k.rot] || '';
+        return { k, name };
+    });
+
     const tagInput = document.createElement('input');
     tagInput.type = 'search';
-    tagInput.placeholder = 'Filter by tag…';
+    tagInput.placeholder = 'Search by name or tag…';
 
     const majSel = document.createElement('select');
     [
@@ -13112,14 +13171,18 @@ async function openBrowseKeycardsModal() {
         const maj = majSel.value;
         const rot = rotSel.value;
 
-        const filtered = KEY_POOL.filter(k => {
+        const filtered = entries.filter(({ k, name }) => {
             if (maj !== 'all' && k.maj !== maj) return false;
             if (rot !== 'all' && String(k.rot) !== rot) return false;
-            if (q && !String(k.tag || '').toLowerCase().includes(q)) return false;
+            if (q) {
+                const tagMatch = String(k.tag || '').toLowerCase().includes(q);
+                const nameMatch = name.toLowerCase().includes(q);
+                if (!tagMatch && !nameMatch) return false;
+            }
             return true;
         });
 
-        countEl.textContent = `Showing ${filtered.length} of ${KEY_POOL.length} layouts (click a card to apply)`;
+        countEl.textContent = `Showing ${filtered.length} of ${entries.length} layouts (click a card to apply)`;
         grid.replaceChildren();
 
         if (!filtered.length) {
@@ -13130,14 +13193,23 @@ async function openBrowseKeycardsModal() {
             return;
         }
 
-        filtered.forEach(k => {
+        filtered.forEach(({ k, name }) => {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'kc-pick';
-            btn.title = `Apply card ${k.tag} (${k.rot * 90}°)`;
+            btn.title = name
+                ? `Apply ${name} (${k.tag}, ${k.rot * 90}°)`
+                : `Apply card ${k.tag} (${k.rot * 90}°)`;
             btn.setAttribute('aria-label', btn.title);
 
             btn.appendChild(renderKeycardHTML(k));
+
+            if (name) {
+                const nameEl = document.createElement('span');
+                nameEl.className = 'kc-pick-name';
+                nameEl.textContent = name;
+                btn.appendChild(nameEl);
+            }
 
             const lbl = document.createElement('span');
             lbl.className = 'kc-pick-lbl';
