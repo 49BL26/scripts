@@ -16376,8 +16376,19 @@ window.openSettingsModal = async function () {
       { label: 'Display Mode', run: () => enterDisplayMode() },
       { label: 'Settings ⚙️', run: () => openSettingsModal() }
     ];
+    if (window.liveRoomId) {
+      items.push({ label: 'Copy Room Link', run: () => copyRoomLink() });
+      items.push({
+        label: window.liveIsHost ? 'End Game (Delete Room)' : 'Leave Room',
+        run: () => (window.liveIsHost ? endLiveGameAsHost() : exitLiveGame())
+      });
+    }
     items.forEach(it => seen.add(it.label));
-    document.querySelectorAll('#g-play button, #g-spy button, #g-setup button, #g-host button').forEach(btn => {
+
+    const skipClasses = ['host-kick-btn', 'host-panel-toggle', 'host-advanced-toggle', 'host-ban-toggle', 'host-turn-grant-btn'];
+    document.querySelectorAll('#g-play button, #g-spy button, #g-setup button, #g-host button, #live-clue-bar button').forEach(btn => {
+      if (btn.disabled || btn.style.display === 'none') return;
+      if (skipClasses.some(cls => btn.classList.contains(cls))) return;
       const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
       if (!label || label === 'Name: …' || seen.has(label)) return;
       seen.add(label);
