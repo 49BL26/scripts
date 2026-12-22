@@ -12,7 +12,7 @@
       r = red majority (9 red)  -> girl name
       b = blue majority (9 blue) -> boy name
    3. Rotation column (array index 0..3 -> 0°, 90°, 180°, 270°):
-      [0] 0°   -> stops / affricates (/p b t d k tʃ dʒ/)
+      [0] 0°   -> stops / affricates (/p b t d k g tʃ dʒ/)
       [1] 90°  -> fricatives (/f v θ s z ʃ/)
       [2] 180° -> sonorants (/m n l ɹ w/)
       [3] 270° -> vowels
@@ -24,7 +24,7 @@ const KEY_ROT_NAMES = {
     'p1r#2': ['Penelope',  'Sophia',    'Melissa',   'Athena'],
     'p1r#3': ['Cora',      'Zoe',       'Lydia',     'Iris'],
     'p1b#1': ['Peter',     'Theodore',  'Nicholas',  'Andrew'],
-    'p1b#2': ['George',    'Stephen',   'Luke',      'Alexander'],
+    'p1b#2': ['Gregory',   'Stephen',   'Luke',      'Alexander'],
     'p1b#3': ['Damon',     'Sebastian', 'Leon',      'Orion'],
 
     'p2r#1': ['Deborah',   'Shoshana',  'Miriam',    'Elizabeth'],
@@ -63,7 +63,7 @@ const KEY_ROT_NAMES = {
     'p6b#3': ['Charlie',   'Sid',       'Nick',      'Art'],
 
     'p7r#1': ['Carla',     'Frances',   'Martina',   'Andrea'],
-    'p7r#2': ['Paula',     'Simone',    'Nicola',    'Antonia'],
-    'p7b#1': ['Diego',     'Francis',   'Mario',     'Angelo'],
+    'p7r#2': ['Paula',     'Simone',    'Nicole',    'Antonia'],
+    'p7b#1': ['Diego',     'Francine',  'Mario',     'Angelo'],
     'p7b#2': ['Bruno',     'Simon',     'Nico',      'Eric']
 };
