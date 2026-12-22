@@ -62,8 +62,8 @@ const KEY_ROT_NAMES = {
     'p6b#2': ['Tom',       'Fred',      'Leo',       'Ed'],
     'p6b#3': ['Charlie',   'Sid',       'Nick',      'Art'],
 
-    'p7r#1': ['Carla',     'Frances',   'Martina',   'Andrea'],
+    'p7r#1': ['Carla',     'Francine',   'Martina',   'Andrea'],
     'p7r#2': ['Paula',     'Simone',    'Nicole',    'Antonia'],
-    'p7b#1': ['Diego',     'Francine',  'Mario',     'Angelo'],
+    'p7b#1': ['Diego',     'Francis',  'Mario',     'Angelo'],
     'p7b#2': ['Bruno',     'Simon',     'Nico',      'Eric']
 };
