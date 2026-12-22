@@ -8721,7 +8721,17 @@ function renderPlayersPanel(players = {}) {
     kickBotsBtn.textContent = 'Kick All Bots';
     kickBotsBtn.addEventListener('click', () => antiClankerism());
     advBody.appendChild(kickBotsBtn);
-	
+
+    grpLobby.append(swapButton, label, dragAssignLbl, pairSpyBtn);
+    grpBots.append(addBotBtn);
+    advBody.querySelectorAll(':scope > button').forEach(btn => {
+      if (btn.textContent.startsWith('Build ') || btn.textContent.startsWith('Clear API Keys')) {
+        grpBots.appendChild(btn);
+      }
+    });
+    grpBots.appendChild(kickBotsBtn);
+    grpRules.append(turnOrderLbl, autoFlipLbl, pctRow, guessRow, summaryModeLabel, summaryButton);
+
     advanced.appendChild(advBody);
   }
 
