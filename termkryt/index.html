@@ -1445,7 +1445,17 @@ body.display-mode #btn-settings {
 }
 
 
-
+.top-nav-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; width:100%; justify-content:center; }
+.nav-tabs { display:inline-flex; gap:4px; }
+.nav-tab.active { background:#1976d2; color:#fff; border-color:#0d47a1; }
+body.dark-mode .nav-tab.active { background:#1976d2 !important; color:#fff !important; }
+.sub-stack { display:none; flex-direction:column; gap:8px; width:100%; }
+.sub-stack.shown { display:flex; }
+.sub-card { border:1px solid #d8dce2; border-radius:8px; padding:8px; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; }
+.sub-card > summary { cursor:pointer; font-size:12px; font-weight:700; width:100%; text-align:left; }
+.sub-title { width:100%; font-size:11px; font-weight:700; text-transform:uppercase; opacity:.7; text-align:left; }
+.host-sub-group { width:100%; border:1px solid rgba(0,0,0,.14); border-radius:8px; padding:7px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.host-sub-group > .sub-title { margin-bottom:2px; }
 /* end of css */
 </style>
 </head>
@@ -1478,17 +1488,16 @@ body.display-mode #btn-settings {
     </select>
 
     <!-- ===== LEVEL 1 ===== -->
-    <div class="control-group">
-		<button id="btn-undo" onclick="undoBoard()" title="Undo (previous board state)">↶ Undo</button>
-		<button id="btn-redo" onclick="redoBoard()" title="Redo (next board state)">↷ Redo</button>
-        <label for="op1" id="op1lbl">Mode:</label>
-		
-		    <!-- ===== DISPLAYMODE UI ===== -->
-
-<button type="button" id="btn-display-mode" onclick="enterDisplayMode()">📺 Display mode</button>
-<button type="button" id="btn-settings" onclick="openSettingsModal()" title="Settings" aria-label="Settings">⚙️</button>
-
-        <select id="op1" onchange="uiSync()">
+    <div class="control-group top-nav-row">
+        <button id="btn-undo" onclick="undoBoard()" title="Undo (previous board state)">↶ Undo</button>
+        <button id="btn-redo" onclick="redoBoard()" title="Redo (next board state)">↷ Redo</button>
+        <span id="op1lbl" class="nav-tabs" role="tablist">
+            <button type="button" class="nav-tab active" data-tab="play" onclick="selectTopTab('play')">Play</button>
+            <button type="button" class="nav-tab" data-tab="board" onclick="selectTopTab('board')">Board</button>
+            <button type="button" class="nav-tab" data-tab="online" onclick="selectTopTab('online')">Online</button>
+        </span>
+        <button type="button" id="btn-settings" onclick="openSettingsModal()" title="Settings" aria-label="Settings">⚙️</button>
+        <select id="op1" onchange="uiSync()" style="display:none;">
             <option value="player">Player</option>
             <option value="spymaster">Spymaster</option>
             <option value="host">Online Play</option>
@@ -1496,6 +1505,18 @@ body.display-mode #btn-settings {
             <option value="advanced">Advanced Options</option>
         </select>
     </div>
+    <div id="g-play" class="sub-stack shown">
+        <div class="sub-card">
+            <button type="button" class="nav-tab" id="btn-role-guesser" onclick="setPlayRole('player')">Guesser</button>
+            <button type="button" class="nav-tab" id="btn-role-spy" onclick="setPlayRole('spymaster')">Spymaster</button>
+        </div>
+        <details class="sub-card">
+            <summary>Solo vs. AI</summary>
+            <button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
+            <button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
+        </details>
+    </div>
+
 	
     <!-- ===== HOST ===== -->
 	
@@ -1509,6 +1530,7 @@ body.display-mode #btn-settings {
   <button type="button" id="btn-join-game" onclick="joinGame(prompt('What is the room code?'))">Join Game</button>
   <button type="button" id="btn-share-room" onclick="shareRoomUrl()">Share Room Link</button>
   <button type="button" id="btn-scan-qr-join" onclick="scanShareQR()">Scan QR to Join</button>
+  <button type="button" id="btn-display-mode" onclick="enterDisplayMode()">📺 Display mode</button>
 
 	<span id="live-room-label" style="display:none; margin-left:8px; padding:6px 12px; border-radius:8px; background:#222; color:#fff; font:14px system-ui; vertical-align:middle; align-items:center; gap:8px;"></span>
 
@@ -1552,103 +1574,77 @@ body.display-mode #btn-settings {
         <button type="button" id="btn-spy-curtain" onclick="toggleSpymasterCurtain()">🙈 Hide Unrevealed Cards</button>
     </div>
 
-    <!-- ===== SETUP ===== -->
-    <div class="control-group" id="g-setup">
-		
-		<button onclick="document.getElementById('scan-camera').click()">Scan Board ⛶</button>
-		<button type="button" onclick="scanWordsLive()">Live Scan Words 📖</button>
-		<button onclick="rotateBoardOuterRing()">Rotate Board 🔃</button>
-		<button onclick="switchPairs()">Flip Cards 🙃</button>
-		<button onclick="clearBoard(false)">New Board 🗑️</button>
-		<button onclick="clearBoardColors()">Clear Colors ▢</button>
-		<button onclick="applyNewWordsOnly()">Draw New Words 📝</button>
-		<button onclick="applyNewKeyOnly()" alt="Assign colors to cards">Apply New Key 🗝️</button>
-		<button onclick="randomizeBoard()">Generate New Game 🎲</button>
-		<button id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
-		<label for="key-majority">Majority:</label>
-        <select id="key-majority" onchange="keyAskedMajority = true; keyUpdate()">
-            <option value="r">Red</option>
-            <option value="b">Blue</option>
-        </select>
-		
-		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
-        <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
-		<button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
-		<button type="button" onclick="copySolitairePrompt()">Copy AI Solitaire Prompt 🤖</button>
-		<button onclick="scanShareQR()">Scan QR 🀫</button>
-			<!-- New hidden input that forces the camera -->
-			<input type="file" id="scan-camera" accept="image/*" capture="environment" style="display:none;">
-        <button type="button" onclick="banCurrentBoardWordsForSession(); updateSetupBanRanges();">Ban Current Words 🚫</button>
-        <button type="button" onclick="clearSessionBanlist(); updateSetupBanRanges();">Clear Banlist 🧹</button>
-        <span id="setup-ban-ranges" style="font-size:12px; color:#555; width:100%; text-align:center;"></span>
+    <!-- ===== BOARD (MERGED SETUP + ADVANCED) ===== -->
+    <div id="g-setup" class="sub-stack">
+        <div class="sub-card">
+            <span class="sub-title">New Game &amp; Deck</span>
+            <button type="button" onclick="randomizeBoard()">Generate New Game 🎲</button>
+            <button type="button" onclick="applyNewWordsOnly()">Draw New Words 📝</button>
+            <button type="button" onclick="applyNewKeyOnly()">Apply New Key 🗝️</button>
+            <button type="button" onclick="openShareExportModal()">Share / Export ↪️</button>
+            <details style="width:100%; margin-top:4px;">
+                <summary style="cursor:pointer; font-size:12px;">Word Banlist</summary>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin-top:6px;">
+                    <button type="button" onclick="banCurrentBoardWordsForSession(); updateSetupBanRanges();">Ban Current Words 🚫</button>
+                    <button type="button" onclick="clearSessionBanlist(); updateSetupBanRanges();">Clear Banlist 🧹</button>
+                    <span id="setup-ban-ranges" style="font-size:12px; color:#555; width:100%; text-align:center;"></span>
+                </div>
+            </details>
+        </div>
+        <div class="sub-card">
+            <span class="sub-title">Scan &amp; Enter Words</span>
+            <button type="button" onclick="document.getElementById('scan-camera').click()">Scan Board ⛶</button>
+            <button type="button" onclick="document.getElementById('scan-file').click()">Upload Scan 🖼️</button>
+            <button type="button" onclick="scanWordsLive()">Live Scan Words 📖</button>
+            <button type="button" onclick="scanShareQR()">Scan QR 🀫</button>
+            <button type="button" onclick="importWordsPrompt()">Import Words</button>
+            <button type="button" onclick="addWordPrompt()">Add Words</button>
+            <input type="file" id="scan-camera" accept="image/*" capture="environment" style="display:none;">
+            <input type="file" id="scan-file" accept="image/*" style="display:none;">
+        </div>
+        <div class="sub-card">
+            <span class="sub-title">Key &amp; Colors</span>
+            <button type="button" id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
+            <span id="key-majority-wrap" style="display:none; align-items:center; gap:4px;">
+                <label for="key-majority">Majority:</label>
+                <select id="key-majority" onchange="keyAskedMajority = true; keyUpdate()">
+                    <option value="r">Red</option>
+                    <option value="b">Blue</option>
+                </select>
+            </span>
+            <label for="color-select">Color:</label>
+            <select id="color-select" onchange="setBoardPaintMode()">
+                <option value="red">Red</option>
+                <option value="blue">Blue</option>
+                <option value="white">White</option>
+                <option value="black">Black</option>
+            </select>
+        </div>
+        <div class="sub-card">
+            <span class="sub-title">Transform &amp; Reset</span>
+            <button type="button" onclick="rotateBoardOuterRing()">Rotate Board 🔃</button>
+            <button type="button" onclick="switchPairs()">Flip Cards 🙃</button>
+            <details style="width:100%; margin-top:4px;">
+                <summary style="cursor:pointer; font-size:12px;">More Grid Tools</summary>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin-top:6px;">
+                    <button type="button" onclick="toggleCellFlip()">Flip Card Aspect</button>
+                    <button type="button" onclick="rotateWordsClockwise()">Rotate Words</button>
+                    <button type="button" onclick="invertColors()">Invert Red/Blue</button>
+                    <button type="button" onclick="flipBoardH()">Flip Horizontally</button>
+                    <button type="button" onclick="flipBoardV()">Flip Vertically</button>
+                    <button type="button" onclick="flipBoardUR()">Flip Diag Up-Right</button>
+                    <button type="button" onclick="flipBoardUL()">Flip Diag Up-Left</button>
+                    <button type="button" onclick="shiftUp()">Shift Up</button>
+                    <button type="button" onclick="shiftDown()">Shift Down</button>
+                    <button type="button" onclick="shiftLeft()">Shift Left</button>
+                    <button type="button" onclick="shiftRight()">Shift Right</button>
+                    <button type="button" onclick="clearBoard(false)">Clear Board</button>
+                    <button type="button" onclick="clearBoardColors()">Clear Colors</button>
+                    <button type="button" onclick="clearBoardSelections()">Clear Selection</button>
+                </div>
+            </details>
+        </div>
     </div>
-
-    <div class="control-group" id="g-words">
-<!-- Old word input section -->
-    </div>
-
-    <div class="control-group" id="g-key">
-
-    </div>
-
-    <!-- ===== ADVANCED ===== -->
-    <div class="control-group" id="g-adv">
-        <label for="op2-adv">Section:</label>
-        <select id="op2-adv" onchange="uiSync()">
-            <option value="colors">Assign Colors</option>
-            <option value="reorient">Reorient</option>
-            <option value="clear">Clear</option>
-            <option value="data">Export/Import Data</option>
-        </select>
-    </div>
-
-    <div class="control-group" id="g-colors">
-        <label for="color-select">Color:</label>
-        <select id="color-select">
-            <option value="red">Red</option>
-            <option value="blue">Blue</option>
-            <option value="white">White</option>
-            <option value="black">Black</option>
-        </select>
-    </div>
-
-    <div class="control-group" id="g-reorient">
-        <button onclick="toggleCellFlip()">Flip Cards</button>
-        <button onclick="rotateWordsClockwise()">Rotate Words</button>
-        <button onclick="rotateBoardOuterRing()">Rotate Board</button>
-        <button onclick="switchPairs()">Switch Pairs</button>
-		<button onclick="invertColors()">Invert Red/Blue</button>
-		<button onclick="flipBoardH()">Flip Horizontally</button>
-		<button onclick="flipBoardV()">Flip Vertically</button>
-		<button onclick="flipBoardUR()">Flip Diag Up-Right</button>
-		<button onclick="flipBoardUL()">Flip Diag Up-Left</button>
-		<button onclick="shiftUp()">Shift Up</button>
-		<button onclick="shiftDown()">Shift Down</button>
-		<button onclick="shiftLeft()">Shift Left</button>
-		<button onclick="shiftRight()">Shift Right</button>
-		<button onclick="importWordsPrompt()">Import Words</button>
-        <button onclick="addWordPrompt()">Add Words</button>
-		<button onclick="document.getElementById('scan-file').click()">Select Scan</button>
-		
-		<!-- Keep your existing hidden input for gallery -->
-		<input type="file" id="scan-file" accept="image/*" style="display:none;">
-    </div>
-
-    <div class="control-group" id="g-clear">
-        <button onclick="clearBoard(false)">Clear Board</button>
-        <button onclick="clearBoardColors()">Clear Colors</button>
-        <button onclick="clearBoardSelections()">Clear Selection</button>
-    </div>
-
-    <div class="control-group" id="g-data">
-        <button onclick="exportDataString()">Export Board Setup</button>
-        <button onclick="shareBoardUrl()">Copy Share Link</button>
-        <button onclick="shareBoardUrl(true)">Copy Colorblind Share Link</button>
-        <button onclick="importDataString()">Import Board Setup</button>
-		<button onclick="cacheWebappForOffline()">Cache Webapp for Offline Play</button>
-        <button onclick="clearOfflineCache()">Un-Cache Webapp</button>
-    </div>
-</div>
 	
 <!-- ================= CLUE BANNER ================= -->
 <div id="live-clue-bar" style="display:none; width:100%; max-width:600px; margin:8px auto 0; text-align:center;">
@@ -1657,6 +1653,15 @@ body.display-mode #btn-settings {
     <button type="button" id="btn-pass-turn" class="live-pass-chip" style="display:none;">⏭️ Pass</button>
   </div>
   <button type="button" id="btn-give-clue" style="display:none; margin-top:6px; padding:8px 16px; font-size:14px; font-weight:600; border-radius:8px; border:1px solid #ccc; background:#fff; cursor:pointer;">🧶 Give Clue</button>
+</div>
+
+<!-- ================= STATS ================= -->
+<div class="panel" id="stats-blurb">
+    <h3>Tile Statistics</h3>
+    <div class="stat-row">
+        <span class="stat" id="stat-red"  style="color:#e53935;">Selected Red: <span id="red-count">0 / 0</span></span>
+        <span class="stat" id="stat-blue" style="color:#1e88e5;">Selected Blue: <span id="blue-count">0 / 0</span></span>
+    </div>
 </div>
 
 <!-- ================= BOARD ================= -->
@@ -1714,15 +1719,6 @@ body.display-mode #btn-settings {
 <div id="assassin-banner">
     <div class="lbl">&#9760; Assassin touched</div>
     <div class="wrd" id="assassin-word"></div>
-</div>
-
-<!-- ================= STATS ================= -->
-<div class="panel" id="stats-blurb">
-    <h3>Tile Statistics</h3>
-    <div class="stat-row">
-        <span class="stat" id="stat-red"  style="color:#e53935;">Selected Red: <span id="red-count">0 / 0</span></span>
-        <span class="stat" id="stat-blue" style="color:#1e88e5;">Selected Blue: <span id="blue-count">0 / 0</span></span>
-    </div>
 </div>
 
 <!-- ================= ROSTER ================= -->
@@ -8485,15 +8481,20 @@ function renderPlayersPanel(players = {}) {
     swapButton.addEventListener('click', swapLiveTeams);
     advBody.appendChild(swapButton);
 
-    ['red', 'blue'].forEach((slot, idx) => {
-      const lbl = document.createElement('label');
-      lbl.append(document.createTextNode(`Team ${idx + 1} color `));
-      const sel = document.createElement('select');
-      lbl.appendChild(sel);
-      advBody.appendChild(lbl);
-      refreshSlotDropdown(sel, slot);
-      sel.addEventListener('change', () => changeTeamTheme(slot, sel.value));
-    });
+    const makeHostGroup = titleText => {
+      const grp = document.createElement('div');
+      grp.className = 'host-sub-group';
+      const st = document.createElement('span');
+      st.className = 'sub-title';
+      st.textContent = titleText;
+      grp.appendChild(st);
+      return grp;
+    };
+    const grpLobby = makeHostGroup('Lobby & Teams');
+    const grpBots = makeHostGroup('Bots & API Keys');
+    const grpRules = makeHostGroup('Round Rules');
+    advBody.append(grpLobby, grpBots, grpRules);
+
 
 
     // Auto-assign
@@ -13822,15 +13823,50 @@ function clearThoughts() {
     updateStats(); saveCurrentState();
 }
 
+function selectTopTab(tab) {
+    const op1 = document.getElementById('op1');
+    if (!op1) return;
+    op1.value = tab === 'board' ? 'setup' : tab === 'online' ? 'host' : (window.lastPlayRole || 'player');
+    uiSync();
+}
+function setPlayRole(role) {
+    window.lastPlayRole = role === 'spymaster' ? 'spymaster' : 'player';
+    const op1 = document.getElementById('op1');
+    if (op1) op1.value = window.lastPlayRole;
+    uiSync();
+}
+function setBoardPaintMode() {
+    const sel = document.getElementById('mode-select');
+    if (sel) { sel.value = 'color'; handleModeChange(); }
+}
+async function openShareExportModal() {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    wrap.append(cb, document.createTextNode('Include colors (Spymaster)'));
+    const p = showModal({
+        title: 'Share / Export Board',
+        message: ' ',
+        buttons: [
+            { label: 'QR / Link', action: () => shareBoardUrl(!cb.checked) },
+            { label: 'Copy Text', action: () => uiShowText('Copy board setup:', buildDataString(!cb.checked), 'Export board setup') },
+            { label: 'Paste Text', action: () => importDataString() },
+            { label: 'Close', value: null, primary: true }
+        ]
+    });
+    document.getElementById('modal-message')?.replaceChildren(wrap);
+    await p;
+}
 function handleModeChange() {
     const sel = document.getElementById('mode-select');
     if (!sel) return;
     const mode = sel.value;
-
     const kp = document.getElementById('key-panel');
     if (kp) kp.classList.toggle('open', mode === 'keyassist');
-    if (mode === 'keyassist') keyEnter();      // initialises Key Assist
-
+    const majWrap = document.getElementById('key-majority-wrap');
+    if (majWrap) majWrap.style.display = mode === 'keyassist' ? 'inline-flex' : 'none';
+    if (mode === 'keyassist') keyEnter();
     updateStats();
 }
 
@@ -14645,15 +14681,19 @@ function uiSync() {
       })();
     }
 
-    show('g-spy',      l1 === 'spymaster');
-    show('g-host',     host);
-    show('g-setup',    setup);
-    if (setup) updateSetupBanRanges();
-    show('g-adv',      adv);
-    show('g-colors',   adv && sec === 'colors');
-    show('g-reorient', adv && sec === 'reorient');
-    show('g-clear',    adv && sec === 'clear');
-    show('g-data',     adv && sec === 'data');
+    const isPlay  = l1 === 'player' || l1 === 'spymaster';
+    const isBoard = setup || adv;
+    const activeTab = host ? 'online' : isBoard ? 'board' : 'play';
+    document.querySelectorAll('.nav-tab[data-tab]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === activeTab);
+    });
+    document.getElementById('btn-role-guesser')?.classList.toggle('active', l1 === 'player');
+    document.getElementById('btn-role-spy')?.classList.toggle('active', l1 === 'spymaster');
+    show('g-play',  isPlay);
+    show('g-spy',   l1 === 'spymaster');
+    show('g-host',  host);
+    show('g-setup', isBoard);
+    if (isBoard) updateSetupBanRanges();
 
     let mode = 'text';
 
@@ -16254,6 +16294,19 @@ window.openSettingsModal = async function () {
   });
   legalRow.append(legalLbl, legalSel);
   form.appendChild(legalRow);
+
+  const cacheRow = document.createElement('div');
+  cacheRow.className = 'settings-row-inline';
+  const cacheBtn = document.createElement('button');
+  cacheBtn.type = 'button';
+  cacheBtn.textContent = 'Cache Offline';
+  cacheBtn.addEventListener('click', () => cacheWebappForOffline());
+  const uncacheBtn = document.createElement('button');
+  uncacheBtn.type = 'button';
+  uncacheBtn.textContent = 'Un-Cache';
+  uncacheBtn.addEventListener('click', () => clearOfflineCache());
+  cacheRow.append(cacheBtn, uncacheBtn);
+  form.appendChild(cacheRow);
 
   const p = showModal({
     title: 'Settings',
