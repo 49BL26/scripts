@@ -1371,6 +1371,81 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
   opacity: 0.78;
   line-height: 1;
 }
+
+
+/* ---------- SETTINGS BUTTON (TOP RIGHT) ---------- */
+.controls-container {
+  position: relative;
+  padding-right: 48px;
+}
+#btn-settings {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 6px 10px;
+  font-size: 16px;
+  line-height: 1;
+  border-radius: 8px;
+}
+body.display-mode #btn-settings {
+  display: none !important;
+}
+
+/* ---------- SETTINGS MODAL FORM ---------- */
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  text-align: left;
+}
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.settings-row-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.settings-row label,
+.settings-row-inline label {
+  font-weight: 600;
+}
+.settings-row select {
+  width: 100%;
+}
+
+/* ---------- BOARD COORDINATE LABELS ---------- */
+.coord-tag {
+  display: none;
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.62;
+  pointer-events: none;
+  z-index: 2;
+}
+#board.coords-headers .coord-header,
+#board.coords-cells .coord-cell,
+#board.coords-both .coord-header,
+#board.coords-both .coord-cell {
+  display: block;
+}
+#board.coords-both .coord-header + .coord-cell {
+  left: auto;
+  right: 4px;
+}
+
+
+
 /* end of css */
 </style>
 </head>
@@ -1411,8 +1486,7 @@ body.team-bg-blue { background-color: var(--t2-page) !important; }
 		    <!-- ===== DISPLAYMODE UI ===== -->
 
 <button type="button" id="btn-display-mode" onclick="enterDisplayMode()">📺 Display mode</button>
-<button type="button" id="btn-exit-display" onclick="exitDisplayMode()">Exit display</button>
-<button type="button" id="btn-dark-mode" onclick="invertBrightness()">🌙 Dark</button>
+<button type="button" id="btn-settings" onclick="openSettingsModal()" title="Settings" aria-label="Settings">⚙️</button>
 
         <select id="op1" onchange="uiSync()">
             <option value="player">Player</option>
@@ -7383,6 +7457,35 @@ async function giveLiveClue() {
     await uiAlert('Clue cannot be empty.');
     return;
   }
+
+  const legalityMode =
+    liveRoomSettings?.clueLegality ||
+    window.getTermKrytSettings?.().clueLegality ||
+    'off';
+
+  if (legalityMode !== 'off' && typeof isLegalClueWord === 'function') {
+    const activeCells = Array.from(document.querySelectorAll('#board .cell')).map(c => ({
+      text: (c.querySelector('.cell-text')?.textContent || '').trim(),
+      isPlayFlipped: c.classList.contains('play-active')
+    }));
+    const check = isLegalClueWord(word, activeCells);
+    if (!check.ok) {
+      if (legalityMode === 'block') {
+        await uiAlert(`Clue blocked: ${check.reason}.`, 'Illegal Clue');
+        return;
+      }
+      const override = await askChoice(
+        'Possible Illegal Clue',
+        `Flagged because ${check.reason}.\nSubstring matches are not always shared morphemes—submit anyway?`,
+        [
+          { label: 'Edit Clue', value: false },
+          { label: 'Submit Anyway', value: true, primary: true }
+        ]
+      );
+      if (override !== true) return;
+    }
+  }
+
 
   const maxN = remainingCardsForTeam(liveTeam);
   let number = null;
@@ -15896,6 +15999,307 @@ window.addEventListener('load', () => {
         }
     }, 200);
 });
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  const SETTINGS_KEY = 'termkryt-settings';
+  const DEFAULT_SETTINGS = {
+    coordsMode: 'off',
+    displayClueDefault: 'on',
+    clueLegality: 'off'
+  };
+
+  function loadUserSettings() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      return { ...DEFAULT_SETTINGS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    } catch (e) {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  function saveUserSettings(patch) {
+    const next = { ...loadUserSettings(), ...patch };
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    } catch (e) { /* ignore quota errors */ }
+    return next;
+  }
+
+  window.getTermKrytSettings = loadUserSettings;
+  window.saveTermKrytSettings = saveUserSettings;
+
+  const COLS = ['A', 'B', 'C', 'D', 'E'];
+
+  function applyBoardCoords(mode) {
+    const boardEl = document.getElementById('board');
+    if (!boardEl) return;
+    const active = ['off', 'headers', 'both', 'cells'].includes(mode) ? mode : 'off';
+
+    boardEl.classList.remove('coords-headers', 'coords-cells', 'coords-both');
+    if (active !== 'off') boardEl.classList.add(`coords-${active}`);
+
+    boardEl.querySelectorAll('.cell').forEach((cell, i) => {
+      cell.querySelectorAll('.coord-tag').forEach(el => el.remove());
+      if (active === 'off') return;
+
+      const r = Math.floor(i / 5);
+      const c = i % 5;
+
+      const headerParts = [];
+      if (r === 0) headerParts.push(COLS[c]);
+      if (c === 0) headerParts.push(String(r + 1));
+      if (headerParts.length) {
+        const hdr = document.createElement('span');
+        hdr.className = 'coord-tag coord-header';
+        hdr.textContent = headerParts.join('·');
+        cell.appendChild(hdr);
+      }
+
+      const coord = document.createElement('span');
+      coord.className = 'coord-tag coord-cell';
+      coord.textContent = `${COLS[c]}${r + 1}`;
+      cell.appendChild(coord);
+    });
+  }
+
+  window.applyBoardCoords = applyBoardCoords;
+
+  if (typeof window.initBoard === 'function') {
+    const origInitBoard = window.initBoard;
+    window.initBoard = function (...args) {
+      const res = origInitBoard.apply(this, args);
+      applyBoardCoords(loadUserSettings().coordsMode);
+      return res;
+    };
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    applyBoardCoords(loadUserSettings().coordsMode);
+  });
+})();
+</script>
+
+<script>
+window.enterDisplayMode = async function (opts) {
+  const forced = !!(opts && (opts.forceClue || opts.forced));
+  if (!document.getElementById('board')) return;
+
+  const pref = window.getTermKrytSettings().displayClueDefault || 'on';
+  let showClue = true;
+
+  if (!forced) {
+    if (pref === 'ask') {
+      const choice = await askChoice(
+        'Display mode',
+        'Do you want to display the clues as well?',
+        [
+          { label: 'No', value: false },
+          { label: 'Yes', value: true, primary: true }
+        ]
+      );
+      if (choice === null || choice === undefined) return;
+      showClue = choice === true;
+    } else {
+      showClue = pref === 'on';
+    }
+  }
+
+  window.__displayMode = { active: true, showClue };
+  document.body.classList.add('display-mode');
+
+  const clueBar = document.getElementById('live-clue-bar');
+  const banner = document.getElementById('live-clue-banner');
+  if (clueBar) {
+    if (showClue) {
+      clueBar.classList.add('display-clue-on');
+      clueBar.style.display = 'block';
+      if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
+      const clue = window.liveClueState || {};
+      if (banner && clue.word) {
+        banner.style.display = 'block';
+        banner.style.background = clue.byTeam === 'blue' ? 'var(--t2-solid)' : 'var(--t1-solid)';
+        banner.textContent = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
+      }
+    } else {
+      clueBar.classList.remove('display-clue-on');
+    }
+  }
+
+  try {
+    const root = document.documentElement;
+    if (root.requestFullscreen) await root.requestFullscreen();
+    else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+  } catch (e) {
+    console.warn('Fullscreen not available', e);
+  }
+  document.getElementById('live-clue-bar')
+    ?.classList.toggle('flipped-board', document.getElementById('board')?.classList.contains('flipped'));
+};
+</script>
+
+<script>
+window.openSettingsModal = async function () {
+  const cur = window.getTermKrytSettings();
+  const form = document.createElement('div');
+  form.className = 'settings-form';
+
+  const darkRow = document.createElement('div');
+  darkRow.className = 'settings-row-inline';
+  const darkLbl = document.createElement('label');
+  darkLbl.htmlFor = 'set-dark-mode';
+  darkLbl.textContent = 'Dark Mode';
+  const darkCb = document.createElement('input');
+  darkCb.type = 'checkbox';
+  darkCb.id = 'set-dark-mode';
+  darkCb.checked = document.body.classList.contains('dark-mode');
+  darkCb.addEventListener('change', () => {
+    if (typeof invertBrightness === 'function') invertBrightness(darkCb.checked);
+  });
+  darkRow.append(darkLbl, darkCb);
+  form.appendChild(darkRow);
+
+  const coordCheckRow = document.createElement('div');
+  coordCheckRow.className = 'settings-row-inline';
+  const coordCheckLbl = document.createElement('label');
+  coordCheckLbl.htmlFor = 'set-coords-enabled';
+  coordCheckLbl.textContent = 'Coordinate Labels';
+  const coordCb = document.createElement('input');
+  coordCb.type = 'checkbox';
+  coordCb.id = 'set-coords-enabled';
+  coordCb.checked = cur.coordsMode !== 'off';
+  coordCheckRow.append(coordCheckLbl, coordCb);
+  form.appendChild(coordCheckRow);
+
+  const coordModeRow = document.createElement('div');
+  coordModeRow.className = 'settings-row';
+  const coordModeLbl = document.createElement('label');
+  coordModeLbl.htmlFor = 'set-coords-mode';
+  coordModeLbl.textContent = 'Board Coordinates';
+  const coordSel = document.createElement('select');
+  coordSel.id = 'set-coords-mode';
+  [
+    ['off', 'Off'],
+    ['headers', 'Show row and column labels'],
+    ['both', 'Show row and column labels and cell coordinates'],
+    ['cells', 'Show cell coordinates']
+  ].forEach(([val, text]) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    coordSel.appendChild(opt);
+  });
+  coordSel.value = cur.coordsMode;
+  coordCb.addEventListener('change', () => {
+    const nextMode = coordCb.checked
+      ? (coordSel.value === 'off' ? 'headers' : coordSel.value)
+      : 'off';
+    coordSel.value = nextMode;
+    window.saveTermKrytSettings({ coordsMode: nextMode });
+    window.applyBoardCoords(nextMode);
+  });
+  coordSel.addEventListener('change', () => {
+    coordCb.checked = coordSel.value !== 'off';
+    window.saveTermKrytSettings({ coordsMode: coordSel.value });
+    window.applyBoardCoords(coordSel.value);
+  });
+  coordModeRow.append(coordModeLbl, coordSel);
+  form.appendChild(coordModeRow);
+
+  const canEditTeams = !window.liveRoomId || window.liveIsHost;
+  [
+    ['red', 'Team 1', 'setup-color-1'],
+    ['blue', 'Team 2', 'setup-color-2']
+  ].forEach(([slot, labelText, id]) => {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const lbl = document.createElement('label');
+    lbl.htmlFor = id;
+    lbl.textContent = labelText;
+    const sel = document.createElement('select');
+    sel.id = id;
+    sel.disabled = !canEditTeams;
+    if (typeof refreshSlotDropdown === 'function') refreshSlotDropdown(sel, slot);
+    sel.addEventListener('change', () => {
+      if (typeof changeTeamTheme === 'function') changeTeamTheme(slot, sel.value);
+    });
+    row.append(lbl, sel);
+    form.appendChild(row);
+  });
+
+  const dispRow = document.createElement('div');
+  dispRow.className = 'settings-row';
+  const dispLbl = document.createElement('label');
+  dispLbl.htmlFor = 'set-display-clue';
+  dispLbl.textContent = 'Display Mode Clue Default';
+  const dispSel = document.createElement('select');
+  dispSel.id = 'set-display-clue';
+  [
+    ['on', 'Show clue (default)'],
+    ['off', 'Hide clue'],
+    ['ask', 'Always ask']
+  ].forEach(([val, text]) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    dispSel.appendChild(opt);
+  });
+  dispSel.value = cur.displayClueDefault || 'on';
+  dispSel.addEventListener('change', () => {
+    window.saveTermKrytSettings({ displayClueDefault: dispSel.value });
+  });
+  dispRow.append(dispLbl, dispSel);
+  form.appendChild(dispRow);
+
+  const legalRow = document.createElement('div');
+  legalRow.className = 'settings-row';
+  const legalLbl = document.createElement('label');
+  legalLbl.htmlFor = 'set-clue-legality';
+  legalLbl.textContent = 'Clue Legality Check';
+  const legalSel = document.createElement('select');
+  legalSel.id = 'set-clue-legality';
+  [
+    ['off', 'Off (default)'],
+    ['warn', 'Soft warning (allow override)'],
+    ['block', 'Strict block']
+  ].forEach(([val, text]) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    legalSel.appendChild(opt);
+  });
+  legalSel.value = (window.liveRoomId && window.liveRoomSettings?.clueLegality)
+    ? window.liveRoomSettings.clueLegality
+    : (cur.clueLegality || 'off');
+  legalSel.disabled = !!(window.liveRoomId && !window.liveIsHost);
+  legalSel.addEventListener('change', async () => {
+    const mode = legalSel.value;
+    window.saveTermKrytSettings({ clueLegality: mode });
+    if (window.liveRoomId && window.liveIsHost && typeof window.publishLivePatch === 'function') {
+      await window.publishLivePatch({
+        settingsPatch: existing => ({ ...(existing || {}), clueLegality: mode })
+      });
+    }
+  });
+  legalRow.append(legalLbl, legalSel);
+  form.appendChild(legalRow);
+
+  const p = showModal({
+    title: 'Settings',
+    message: ' ',
+    dismiss: null,
+    buttons: [{ label: 'Done', value: true, primary: true }]
+  });
+  const msgEl = document.getElementById('modal-message');
+  if (msgEl) {
+    msgEl.style.display = 'block';
+    msgEl.replaceChildren(form);
+  }
+  await p;
+};
 </script>
 
 </body>
