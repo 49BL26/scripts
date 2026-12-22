@@ -1530,7 +1530,6 @@ body.dark-mode .nav-tab.active { background:#1976d2 !important; color:#fff !impo
   <button type="button" id="btn-join-game" onclick="joinGame(prompt('What is the room code?'))">Join Game</button>
   <button type="button" id="btn-share-room" onclick="shareRoomUrl()">Share Room Link</button>
   <button type="button" id="btn-scan-qr-join" onclick="scanShareQR()">Scan QR to Join</button>
-  <button type="button" id="btn-display-mode" onclick="enterDisplayMode()">📺 Display mode</button>
 
 	<span id="live-room-label" style="display:none; margin-left:8px; padding:6px 12px; border-radius:8px; background:#222; color:#fff; font:14px system-ui; vertical-align:middle; align-items:center; gap:8px;"></span>
 
@@ -16261,6 +16260,19 @@ window.openSettingsModal = async function () {
   });
   dispRow.append(dispLbl, dispSel);
   form.appendChild(dispRow);
+
+  const dispLaunchRow = document.createElement('div');
+  dispLaunchRow.className = 'settings-row-inline';
+  const dispLaunchBtn = document.createElement('button');
+  dispLaunchBtn.type = 'button';
+  dispLaunchBtn.id = 'btn-display-mode';
+  dispLaunchBtn.textContent = '📺 Display mode';
+  dispLaunchBtn.addEventListener('click', () => {
+    settleModal(true);
+    enterDisplayMode();
+  });
+  dispLaunchRow.appendChild(dispLaunchBtn);
+  form.appendChild(dispLaunchRow);
 
   const legalRow = document.createElement('div');
   legalRow.className = 'settings-row';
