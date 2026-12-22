@@ -1832,8 +1832,10 @@ function applyTeamThemes(themes) {
     r.setProperty(`--t${n}-page`, t.page);
   });
 
-  refreshSlotDropdown(document.getElementById('setup-color-1'), 'red');
-  refreshSlotDropdown(document.getElementById('setup-color-2'), 'blue');
+  const c1 = document.getElementById('setup-color-1');
+  const c2 = document.getElementById('setup-color-2');
+  if (c1) refreshSlotDropdown(c1, 'red');
+  if (c2) refreshSlotDropdown(c2, 'blue');
 
   ['live-self-team', 'spy-team', 'key-majority', 'color-select'].forEach(id => {
     const sel = document.getElementById(id);
@@ -16150,29 +16152,17 @@ window.openSettingsModal = async function () {
   const darkRow = document.createElement('div');
   darkRow.className = 'settings-row-inline';
   const darkLbl = document.createElement('label');
-  darkLbl.htmlFor = 'set-dark-mode';
-  darkLbl.textContent = 'Dark Mode';
-  const darkCb = document.createElement('input');
-  darkCb.type = 'checkbox';
-  darkCb.id = 'set-dark-mode';
-  darkCb.checked = document.body.classList.contains('dark-mode');
-  darkCb.addEventListener('change', () => {
-    if (typeof invertBrightness === 'function') invertBrightness(darkCb.checked);
+  darkLbl.htmlFor = 'btn-dark-mode';
+  darkLbl.textContent = 'Appearance';
+  const darkBtn = document.createElement('button');
+  darkBtn.type = 'button';
+  darkBtn.id = 'btn-dark-mode';
+  darkBtn.textContent = document.body.classList.contains('dark-mode') ? '☀️ Light' : '🌙 Dark';
+  darkBtn.addEventListener('click', () => {
+    if (typeof invertBrightness === 'function') invertBrightness();
   });
-  darkRow.append(darkLbl, darkCb);
+  darkRow.append(darkLbl, darkBtn);
   form.appendChild(darkRow);
-
-  const coordCheckRow = document.createElement('div');
-  coordCheckRow.className = 'settings-row-inline';
-  const coordCheckLbl = document.createElement('label');
-  coordCheckLbl.htmlFor = 'set-coords-enabled';
-  coordCheckLbl.textContent = 'Coordinate Labels';
-  const coordCb = document.createElement('input');
-  coordCb.type = 'checkbox';
-  coordCb.id = 'set-coords-enabled';
-  coordCb.checked = cur.coordsMode !== 'off';
-  coordCheckRow.append(coordCheckLbl, coordCb);
-  form.appendChild(coordCheckRow);
 
   const coordModeRow = document.createElement('div');
   coordModeRow.className = 'settings-row';
@@ -16193,16 +16183,7 @@ window.openSettingsModal = async function () {
     coordSel.appendChild(opt);
   });
   coordSel.value = cur.coordsMode;
-  coordCb.addEventListener('change', () => {
-    const nextMode = coordCb.checked
-      ? (coordSel.value === 'off' ? 'headers' : coordSel.value)
-      : 'off';
-    coordSel.value = nextMode;
-    window.saveTermKrytSettings({ coordsMode: nextMode });
-    window.applyBoardCoords(nextMode);
-  });
   coordSel.addEventListener('change', () => {
-    coordCb.checked = coordSel.value !== 'off';
     window.saveTermKrytSettings({ coordsMode: coordSel.value });
     window.applyBoardCoords(coordSel.value);
   });
