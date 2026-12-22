@@ -9757,7 +9757,7 @@ function updateLiveAccessUI() {
   if (undo) undo.style.display = hideMainControls ? 'none' : '';
   if (redo) redo.style.display = hideMainControls ? 'none' : '';
   if (modelbl) modelbl.style.display = hideMainControls ? 'none' : '';
-  if (mode) mode.style.display = hideMainControls ? 'none' : '';
+  if (mode) mode.style.display = 'none';
 
   // Keep host setup controls available to host, but hide them for locked guest players
   if (gSetup) gSetup.style.display = (hideMainControls ? 'none' : '');
@@ -16378,13 +16378,18 @@ window.openSettingsModal = async function () {
 
   function collectMainPageFunctions() {
     const seen = new Set();
-    const items = [];
+    const items = [
+      { label: 'Dark / Light Mode', run: () => invertBrightness() },
+      { label: 'Display Mode', run: () => enterDisplayMode() },
+      { label: 'Settings ⚙️', run: () => openSettingsModal() }
+    ];
+    items.forEach(it => seen.add(it.label));
     document.querySelectorAll('#g-play button, #g-spy button, #g-setup button, #g-host button').forEach(btn => {
       if (btn.closest('#live-players-panel')) return;
       const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
       if (!label || label === 'Name: …' || seen.has(label)) return;
       seen.add(label);
-      items.push({ label, btn });
+      items.push({ label, run: () => btn.click() });
     });
     return items.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
   }
@@ -16408,7 +16413,7 @@ window.openSettingsModal = async function () {
         input.value = '';
         list.classList.remove('open');
         list.replaceChildren();
-        it.btn.click();
+        it.run();
       });
       list.appendChild(row);
     });
