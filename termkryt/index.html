@@ -1477,6 +1477,32 @@ body.dark-mode #top-ui-search-results { background:#1e2024 !important; border-co
 }
 .top-search-item:hover { background:#e3f2fd; }
 body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
+.kc-browser-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.kc-browser-controls input,
+.kc-browser-controls select {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+.kc-browser-count {
+  width: 100%;
+  font-size: 12px;
+  opacity: 0.78;
+}
+.kc-browser-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
 /* end of css */
 </style>
 </head>
@@ -1629,6 +1655,7 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
         <div class="sub-card">
             <span class="sub-title">Key &amp; Colors</span>
             <button type="button" id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
+            <button type="button" id="btn-browse-keycards" onclick="openBrowseKeycardsModal()">Browse Keycards 🗂️</button>
             <span id="key-majority-wrap" style="display:none; align-items:center; gap:4px;">
                 <label for="key-majority">Majority:</label>
                 <select id="key-majority" onchange="keyAskedMajority = true; keyUpdate()">
@@ -13031,6 +13058,132 @@ function renderKeyGallery(cands) {
 
         gallery.appendChild(btn);
     });
+}
+
+async function openBrowseKeycardsModal() {
+    if (!Array.isArray(KEY_POOL) || !KEY_POOL.length) {
+        await uiAlert('keycards.js not loaded — check script order.');
+        return;
+    }
+
+    const wrap = document.createElement('div');
+
+    const controls = document.createElement('div');
+    controls.className = 'kc-browser-controls';
+
+    const tagInput = document.createElement('input');
+    tagInput.type = 'search';
+    tagInput.placeholder = 'Filter by tag…';
+
+    const majSel = document.createElement('select');
+    [
+        ['all', 'All Majorities'],
+        ['r', `${teamLabel('red')} (9)`],
+        ['b', `${teamLabel('blue')} (9)`]
+    ].forEach(([val, text]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = text;
+        majSel.appendChild(opt);
+    });
+
+    const rotSel = document.createElement('select');
+    [
+        ['all', 'All Rotations'],
+        ['0', '0°'],
+        ['1', '90°'],
+        ['2', '180°'],
+        ['3', '270°']
+    ].forEach(([val, text]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = text;
+        rotSel.appendChild(opt);
+    });
+
+    const countEl = document.createElement('div');
+    countEl.className = 'kc-browser-count';
+
+    const grid = document.createElement('div');
+    grid.className = 'kc-browser-grid';
+
+    const renderList = () => {
+        const q = tagInput.value.trim().toLowerCase();
+        const maj = majSel.value;
+        const rot = rotSel.value;
+
+        const filtered = KEY_POOL.filter(k => {
+            if (maj !== 'all' && k.maj !== maj) return false;
+            if (rot !== 'all' && String(k.rot) !== rot) return false;
+            if (q && !String(k.tag || '').toLowerCase().includes(q)) return false;
+            return true;
+        });
+
+        countEl.textContent = `Showing ${filtered.length} of ${KEY_POOL.length} layouts (click a card to apply)`;
+        grid.replaceChildren();
+
+        if (!filtered.length) {
+            const empty = document.createElement('div');
+            empty.className = 'assist-empty';
+            empty.textContent = 'No keycards match these filters.';
+            grid.appendChild(empty);
+            return;
+        }
+
+        filtered.forEach(k => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'kc-pick';
+            btn.title = `Apply card ${k.tag} (${k.rot * 90}°)`;
+            btn.setAttribute('aria-label', btn.title);
+
+            btn.appendChild(renderKeycardHTML(k));
+
+            const lbl = document.createElement('span');
+            lbl.className = 'kc-pick-lbl';
+            lbl.textContent = `${k.tag} · ${k.rot * 90}°`;
+            btn.appendChild(lbl);
+
+            btn.addEventListener('click', () => {
+                const cells = [...board.getElementsByClassName('cell')];
+                cells.forEach((cell, i) => {
+                    const wasRevealed = cell.classList.contains('play-active');
+                    cell.className = 'cell ' + KEY_CLS[k.g[i]] + (wasRevealed ? ' play-active' : '');
+                    delete cell.dataset.seq;
+                });
+                keyAssistActive = false;
+                keyReset();
+                updateStats();
+                saveCurrentState();
+                settleModal(k);
+            });
+
+            grid.appendChild(btn);
+        });
+    };
+
+    tagInput.addEventListener('input', renderList);
+    majSel.addEventListener('change', renderList);
+    rotSel.addEventListener('change', renderList);
+
+    controls.append(tagInput, majSel, rotSel, countEl);
+    wrap.append(controls, grid);
+
+    const modalPromise = showModal({
+        title: 'Browse Keycards',
+        message: ' ',
+        dismiss: null,
+        buttons: [{ label: 'Close', value: null, primary: true }]
+    });
+
+    const msgEl = document.getElementById('modal-message');
+    if (msgEl) {
+        msgEl.style.display = 'block';
+        msgEl.replaceChildren(wrap);
+    }
+
+    renderList();
+    await modalPromise;
 }
 
 function keyUpdate() {
