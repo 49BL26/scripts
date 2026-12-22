@@ -7525,6 +7525,7 @@ async function giveLiveClue() {
   };
 
   window.liveClueState = nextState;
+  window.liveClueState = nextState;
   if (typeof botRoundConsensusRounds !== 'undefined') botRoundConsensusRounds.clear();
   if (typeof botGuessQueue !== 'undefined') botGuessQueue.clear();
   if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
@@ -7537,14 +7538,6 @@ async function giveLiveClue() {
   await publishLiveClueState(nextState);
   if (typeof scheduleBotFollowUp === 'function') {
     scheduleBotFollowUp(700);
-  }
-
-  // New clue: clear votes and open a fresh guess round (number + 1, or unlimited if 0)
-  if (typeof window.LiveChat?.clearAllReactions === 'function') {
-    await window.LiveChat.clearAllReactions();
-  }
-  if (typeof window.LiveChat?.startGuessRound === 'function') {
-    await window.LiveChat.startGuessRound(number);
   }
 }
 
@@ -16385,7 +16378,6 @@ window.openSettingsModal = async function () {
     ];
     items.forEach(it => seen.add(it.label));
     document.querySelectorAll('#g-play button, #g-spy button, #g-setup button, #g-host button').forEach(btn => {
-      if (btn.closest('#live-players-panel')) return;
       const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
       if (!label || label === 'Name: …' || seen.has(label)) return;
       seen.add(label);
