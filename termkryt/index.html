@@ -13605,6 +13605,11 @@ async function handleCellClick(cell) {
         const action = document.getElementById('spy-action').value;
         if (action === 'flip') {
             const nowRevealed = !cell.classList.contains('play-active');
+            if (nowRevealed) {
+              const cardWord = getText(cell).trim() || `Card ${Number(cell.dataset.index) + 1}`;
+              const confirmed = await uiConfirm(`Are you sure you want to guess ${cardWord}?`, 'Confirm guess');
+              if (!confirmed) return;
+            }
             let revealedIndex = Number(cell.dataset.index);
             let revealedColor = null;
             cell.classList.toggle('play-active', nowRevealed);
