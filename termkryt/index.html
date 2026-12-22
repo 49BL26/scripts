@@ -1571,11 +1571,6 @@ body.display-mode #btn-settings {
             <option value="b">Blue</option>
         </select>
 		
-        <label for="setup-color-1">Team 1:</label>
-        <select id="setup-color-1" onchange="changeTeamTheme('red', this.value)"></select>
-        <label for="setup-color-2">Team 2:</label>
-        <select id="setup-color-2" onchange="changeTeamTheme('blue', this.value)"></select>
-		
 		<button onclick="shareBoardUrl()">Share with Spymaster ↪️🥸</button>
         <button onclick="shareBoardUrl(true)">Share with Players ↪️👤</button>
 		<button type="button" onclick="startSolitaireGuesserGame()">New AI Spymaster Game 🙈</button>
@@ -1863,7 +1858,7 @@ function applyTeamThemes(themes) {
   }
 }
 
-async function changeTeamTheme(slot, selectedId) {
+function changeTeamTheme(slot, selectedId) {
   const entry = findCvetColor(selectedId, TERM_PROST_CVETA);
   if (!entry) return;
 
@@ -1873,15 +1868,9 @@ async function changeTeamTheme(slot, selectedId) {
   };
 
   applyTeamThemes(next);
-
-  if (window.liveRoomId && window.liveIsHost && typeof window.publishLivePatch === 'function') {
-    await window.publishLivePatch({
-      settingsPatch: (cur) => ({ ...(cur || {}), teamThemes: next })
-    });
-  } else {
-    localStorage.setItem('termkryt-team-themes', JSON.stringify(next));
-  }
+  localStorage.setItem('termkryt-team-themes', JSON.stringify(next));
 }
+
 
 function invertBrightness(forceState) {
   const isDark = typeof forceState === 'boolean'
@@ -5050,7 +5039,6 @@ if (state.settings) {
     // Keep the COMPLETE settings object so clue / chat are never lost
     liveRoomSettings = { ...(state.settings) };
   }
-	if (state.settings?.teamThemes) applyTeamThemes(state.settings.teamThemes);
 
   // Board first so lastTrueBoardCells is ready before any stats UI
   if (state.board) {
@@ -16190,10 +16178,9 @@ window.openSettingsModal = async function () {
   coordModeRow.append(coordModeLbl, coordSel);
   form.appendChild(coordModeRow);
 
-  const canEditTeams = !window.liveRoomId || window.liveIsHost;
   [
-    ['red', 'Team 1', 'setup-color-1'],
-    ['blue', 'Team 2', 'setup-color-2']
+    ['red', 'Team 1', 'settings-color-1'],
+    ['blue', 'Team 2', 'settings-color-2']
   ].forEach(([slot, labelText, id]) => {
     const row = document.createElement('div');
     row.className = 'settings-row';
@@ -16202,14 +16189,14 @@ window.openSettingsModal = async function () {
     lbl.textContent = labelText;
     const sel = document.createElement('select');
     sel.id = id;
-    sel.disabled = !canEditTeams;
+    row.append(lbl, sel);
+    form.appendChild(row);
     if (typeof refreshSlotDropdown === 'function') refreshSlotDropdown(sel, slot);
     sel.addEventListener('change', () => {
       if (typeof changeTeamTheme === 'function') changeTeamTheme(slot, sel.value);
     });
-    row.append(lbl, sel);
-    form.appendChild(row);
   });
+
 
   const dispRow = document.createElement('div');
   dispRow.className = 'settings-row';
