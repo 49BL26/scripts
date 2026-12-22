@@ -16289,7 +16289,7 @@ function toBase26Alpha(num) {
 }
 
   const CMD_ROOT = Number(String((((HISTORY_MAX-5)/10)))+(compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+innerRingIndices[4]*4+(Number(compassToDeg["E"]/2)+5)+2+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+outerRingIndices[5]);
-  const SECRET_CMD_PREFIX = '"/'+toBase26Alpha(CMD_ROOT)+'-';
+  const SECRET_CMD_PREFIX = '/'+toBase26Alpha(CMD_ROOT)+'-';
 
   input.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
