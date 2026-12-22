@@ -13607,7 +13607,7 @@ async function handleCellClick(cell) {
             const nowRevealed = !cell.classList.contains('play-active');
             if (nowRevealed) {
               const cardWord = getText(cell).trim() || `Card ${Number(cell.dataset.index) + 1}`;
-              const confirmed = await uiConfirm(`Are you sure you want to guess ${cardWord}?`, 'Confirm guess');
+              const confirmed = await uiConfirm(`Are you sure you want to guess ${cardWord}?`, 'Confirm guess'); //For using one device to play
               if (!confirmed) return;
             }
             let revealedIndex = Number(cell.dataset.index);
