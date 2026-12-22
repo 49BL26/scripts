@@ -8,7 +8,7 @@
       p5 = Surnames used as first names
       p6 = Diminutives
       p7 = Derivatives
-   2. Majority gender (last letter of tag):
+   2. Majority sex (last letter of tag):
       r = red majority (9 red)  -> girl name
       b = blue majority (9 blue) -> boy name
    3. Rotation column (array index 0..3 -> 0°, 90°, 180°, 270°):
