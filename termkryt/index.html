@@ -1457,6 +1457,26 @@ body.dark-mode .nav-tab.active { background:#1976d2 !important; color:#fff !impo
 .sub-title { width:100%; font-size:11px; font-weight:700; text-transform:uppercase; opacity:.7; text-align:left; }
 .host-sub-group { width:100%; border:1px solid rgba(0,0,0,.14); border-radius:8px; padding:7px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .host-sub-group > .sub-title { margin-bottom:2px; }
+.top-search-wrap { position:relative; display:inline-flex; align-items:center; }
+#top-ui-search {
+  width:118px; padding:6px 8px; font-size:12px; border-radius:8px;
+  border:1px solid #e3e6eb; background:#f0f2f5; color:#333;
+}
+#top-ui-search::placeholder { color:#7a808a; opacity:.85; }
+body.dark-mode #top-ui-search { background:#23262c !important; border-color:#343840 !important; color:#e4e6eb !important; }
+#top-ui-search-results {
+  display:none; position:absolute; top:calc(100% + 4px); right:0; z-index:900;
+  width:220px; max-height:240px; overflow-y:auto; padding:4px;
+  background:#fff; border:1px solid #ccd0d5; border-radius:8px; box-shadow:0 8px 22px rgba(0,0,0,.18);
+}
+#top-ui-search-results.open { display:block; }
+body.dark-mode #top-ui-search-results { background:#1e2024 !important; border-color:#3a3f47 !important; }
+.top-search-item {
+  display:block; width:100%; text-align:left; border:none; background:transparent;
+  padding:6px 8px; border-radius:6px; font-size:12px;
+}
+.top-search-item:hover { background:#e3f2fd; }
+body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
 /* end of css */
 </style>
 </head>
@@ -1496,6 +1516,10 @@ body.dark-mode .nav-tab.active { background:#1976d2 !important; color:#fff !impo
             <button type="button" class="nav-tab active" data-tab="play" onclick="selectTopTab('play')">Play</button>
             <button type="button" class="nav-tab" data-tab="board" onclick="selectTopTab('board')">Board</button>
             <button type="button" class="nav-tab" data-tab="online" onclick="selectTopTab('online')">Online</button>
+        </span>
+        <span class="top-search-wrap">
+            <input type="text" id="top-ui-search" autocomplete="off" spellcheck="false" aria-label="Search controls" placeholder="🔎                           ">
+            <div id="top-ui-search-results" role="listbox"></div>
         </span>
         <button type="button" id="btn-settings" onclick="openSettingsModal()" title="Settings" aria-label="Settings">⚙️</button>
         <select id="op1" onchange="uiSync()" style="display:none;">
@@ -16346,6 +16370,55 @@ window.openSettingsModal = async function () {
   await p;
 };
 </script>
+<script>
+(function () {
+  const input = document.getElementById('top-ui-search');
+  const list = document.getElementById('top-ui-search-results');
+  if (!input || !list) return;
 
+  function collectMainPageFunctions() {
+    const seen = new Set();
+    const items = [];
+    document.querySelectorAll('#g-play button, #g-spy button, #g-setup button, #g-host button').forEach(btn => {
+      if (btn.closest('#live-players-panel')) return;
+      const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!label || label === 'Name: …' || seen.has(label)) return;
+      seen.add(label);
+      items.push({ label, btn });
+    });
+    return items.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  }
+
+  function renderResults() {
+    const q = input.value.trim().toLowerCase();
+    if (!q) {
+      list.classList.remove('open');
+      list.replaceChildren();
+      return;
+    }
+    const matches = collectMainPageFunctions().filter(it => it.label.toLowerCase().includes(q));
+    list.replaceChildren();
+    matches.forEach(it => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'top-search-item';
+      row.textContent = it.label;
+      row.addEventListener('mousedown', e => {
+        e.preventDefault();
+        input.value = '';
+        list.classList.remove('open');
+        list.replaceChildren();
+        it.btn.click();
+      });
+      list.appendChild(row);
+    });
+    list.classList.toggle('open', matches.length > 0);
+  }
+
+  input.addEventListener('input', renderResults);
+  input.addEventListener('focus', renderResults);
+  input.addEventListener('blur', () => setTimeout(() => list.classList.remove('open'), 120));
+})();
+</script>
 </body>
 </html>
