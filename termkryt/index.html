@@ -454,11 +454,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   applyTeamThemes(window.activeTeamThemes);
 });
-
-
-document.addEventListener('DOMContentLoaded', () => {
-  applyTeamThemes(window.activeTeamThemes);
-});
 </script>
 <script>
 
@@ -3641,19 +3636,7 @@ if (state.settings) {
 
   window.lastKnownPlayers = state.players || {};
   if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
-    window.LiveChat.applyFromRoomSettings(state.settings || {});
-  }
-  showGameOverReview(state);
-  // Use local liveRoomId (same IIFE) — do not rely on window here
-  const chatPanel = document.getElementById('live-chat-panel');
-  if (chatPanel) {
-    chatPanel.style.display = liveRoomId ? 'block' : 'none';
-    if (liveRoomId) {
-      const input = document.getElementById('live-chat-input');
-      const send = document.getElementById('live-chat-send');
-      if (input) input.disabled = false;
-      if (send) send.disabled = false;
-    }
+    window.LiveChat.applyFromRoomSettings(liveRoomSettings || {});
   }
   if (typeof enforcePlayerBoardLock === 'function') enforcePlayerBoardLock();
   processBotTurns(state);
@@ -11756,11 +11739,8 @@ function keyUpdate() {
             if (keyFixed.has(i) && keyFixed.size < 25) cell.classList.add('key-fixed');
         });
 
-    	renderKeyGallery(cands);
-    	localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
-    	updateStats();
-    	saveCurrentState();
-    	localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
+        renderKeyGallery(cands);
+        localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
         updateStats();
         saveCurrentState();
         return;
