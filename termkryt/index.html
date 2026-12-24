@@ -16173,11 +16173,14 @@ document.addEventListener('DOMContentLoaded', render);
       return;
     }
 
-    if (first === 'board' && (words[1] || '').toLowerCase() === 'clear') {
-      askInlineConfirm('Clear every word, colour and selection on the board?', async () => {
+    if (first === 'board' && ((words[1] || '').toLowerCase() === 'clear' || (words[1] || '').toLowerCase() === 'clear.')) {
+      const skipConfirm = (words[1] || '').endsWith('.');
+      const doClear = async function () {
         await clearBoard(true);
         addLog('Board cleared.');
-      });
+      };
+      if (skipConfirm) await doClear();
+      else askInlineConfirm('Clear every word, colour and selection on the board?', doClear);
       return;
     }
 
@@ -16359,21 +16362,28 @@ document.addEventListener('DOMContentLoaded', render);
       return;
     }
 
-    if (first === 'swap' && (words[1] || '').toLowerCase() === 'teams') {
-      askInlineConfirm('Swap every Red and Blue player?', async () => {
+    if (first === 'swap' && ((words[1] || '').toLowerCase() === 'teams' || (words[1] || '').toLowerCase() === 'teams.')) {
+      const skipConfirm = (words[1] || '').endsWith('.');
+      const doSwap = async function () {
         await bridge.swapLiveTeams();
         addLog('Swapped teams.');
-      });
+      };
+      if (skipConfirm) await doSwap();
+      else askInlineConfirm('Swap every Red and Blue player?', doSwap);
       return;
     }
 
-    if (first === 'kick') {
-      const target = findPlayerByToken(words[1]);
-      if (!target) { addLog(`Player not found: ${words[1] || ''}`, 'err'); return; }
-      askInlineConfirm(`Kick ${target.name}?`, async () => {
+    if (first === 'kick' || first === 'kick.') {
+      const rawTarget = words[1] || '';
+      const skipConfirm = first.endsWith('.') || rawTarget.endsWith('.');
+      const target = findPlayerByToken(rawTarget.replace(/\.$/, ''));
+      if (!target) { addLog('Player not found: ' + rawTarget, 'err'); return; }
+      const doKick = async function () {
         await bridge.kickLivePlayer(target.id);
-        addLog(`Kicked ${target.name}.`);
-      });
+        addLog('Kicked ' + target.name + '.');
+      };
+      if (skipConfirm) await doKick();
+      else askInlineConfirm('Kick ' + target.name + '?', doKick);
       return;
     }
 
@@ -16453,29 +16463,37 @@ document.addEventListener('DOMContentLoaded', render);
       let roleChanged = false;
       let hostAction = null;
 
+      let skipHostConfirm = false;
       for (const tok of words.slice(1).map(w => w.toLowerCase())) {
         const t = resolveTeamSlot(tok);
         if (t) { nextTeam = t; roleChanged = true; continue; }
         if (tok === 'bs' || tok === 'bystander') { nextRole = 'bystander'; roleChanged = true; continue; }
         if (tok === 'sm' || tok === 'spymaster') { nextRole = 'spymaster'; roleChanged = true; continue; }
         if (tok === 'g' || tok === 'guesser') { nextRole = 'player'; roleChanged = true; continue; }
-        if (tok === 'host' || tok === 'nothost') { hostAction = tok; }
+        if (tok === 'host' || tok === 'host.' || tok === 'nothost' || tok === 'nothost.') {
+          skipHostConfirm = tok.endsWith('.');
+          hostAction = tok.replace(/\.$/, '');
+        }
       }
 
       if (roleChanged) {
         await bridge.setPlayerRole(target.id, nextRole === 'bystander' ? 'beige' : nextTeam, nextRole);
-        addLog(`Updated ${target.name} → ${nextTeam} ${nextRole}.`);
+        addLog('Updated ' + target.name + ' → ' + nextTeam + ' ' + nextRole + '.');
       }
       if (hostAction === 'host') {
-        askInlineConfirm(`Transfer host to ${target.name}?`, async () => {
+        const doTransfer = async function () {
           await bridge.transferHostDirect(target.id);
-          addLog(`Transferred host to ${target.name}.`);
-        });
+          addLog('Transferred host to ' + target.name + '.');
+        };
+        if (skipHostConfirm) await doTransfer();
+        else askInlineConfirm('Transfer host to ' + target.name + '?', doTransfer);
       } else if (hostAction === 'nothost') {
-        askInlineConfirm(`Remove host from ${target.name}?`, async () => {
+        const doRemove = async function () {
           await bridge.transferHostDirect(window.livePlayerId);
-          addLog(`Removed host from ${target.name}.`);
-        });
+          addLog('Removed host from ' + target.name + '.');
+        };
+        if (skipHostConfirm) await doRemove();
+        else askInlineConfirm('Remove host from ' + target.name + '?', doRemove);
       }
       return;
     }
@@ -16483,17 +16501,38 @@ document.addEventListener('DOMContentLoaded', render);
     addLog(`Unknown command: ${first}`, 'err');
   }
 
-  inputEl.addEventListener('input', renderAutocomplete);
-  inputEl.addEventListener('keydown', e => {
-    const acOpen = acEl.classList.contains('open') && acItems.length > 0;
-    if (e.key === 'Tab' && acOpen) {
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === '/') {
       e.preventDefault();
-      acIndex = (acIndex + (e.shiftKey ? acItems.length - 1 : 1)) % acItems.length;
+      toggleBtn.click();
+      return;
+    }
+    if (
+      e.key === 'Escape' &&
+      isOpen &&
+      !document.getElementById('modal-overlay')?.classList.contains('open')
+    ) {
+      e.preventDefault();
+      toggleBtn.click();
+    }
+  });
+
+  inputEl.addEventListener('input', renderAutocomplete);
+  inputEl.addEventListener('keydown', function (e) {
+    const acOpen = acEl.classList.contains('open') && acItems.length > 0;
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && acOpen) {
+      e.preventDefault();
+      acIndex = (acIndex + (e.key === 'ArrowUp' ? acItems.length - 1 : 1)) % acItems.length;
       renderAutocomplete();
       return;
     }
+    if (e.key === 'Tab' && acOpen) {
+      e.preventDefault();
+      applyAutocomplete(acItems[acIndex].insert);
+      return;
+    }
     if (e.key === 'Enter') {
-      if (acOpen && inputEl.value.split(/\s+/).pop()?.startsWith('@')) {
+      if (acOpen && (inputEl.value.split(/\s+/).pop() || '').startsWith('@')) {
         e.preventDefault();
         applyAutocomplete(acItems[acIndex].insert);
         return;
