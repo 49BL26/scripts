@@ -1750,4 +1750,29 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
   background: #1f6feb;
   color: #fff;
 }
+
+#board .cell.play-active.red,
+.game-over-cell.revealed.red {
+  background-image: var(--corner-t1), var(--corner-t1), var(--corner-t1), var(--corner-t1);
+  background-position: top 4px left 4px, top 4px right 4px, bottom 4px left 4px, bottom 4px right 4px;
+  background-size: 9px 9px;
+  background-repeat: no-repeat;
+}
+
+#board .cell.play-active.blue,
+.game-over-cell.revealed.blue {
+  background-image: var(--corner-t2), var(--corner-t2), var(--corner-t2), var(--corner-t2);
+  background-position: top 4px left 4px, top 4px right 4px, bottom 4px left 4px, bottom 4px right 4px;
+  background-size: 9px 9px;
+  background-repeat: no-repeat;
+}
+
+#board .cell.play-active.black,
+.game-over-cell.revealed.black {
+  background-image: var(--corner-assassin), var(--corner-assassin), var(--corner-assassin), var(--corner-assassin);
+  background-position: top 4px left 4px, top 4px right 4px, bottom 4px left 4px, bottom 4px right 4px;
+  background-size: 9px 9px;
+  background-repeat: no-repeat;
+}
+
 /* end of css */
