@@ -1108,6 +1108,113 @@ body.chat-view-mode .live-chat-messages {
   max-height: 28vh;
 }
 
+.cell-local-tags {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  font-size: 10px;
+  line-height: 1.15;
+  color: #777;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 2;
+}
+body.dark-mode .cell-local-tags {
+  color: #aaa;
+}
+.guesser-groups-tray {
+  display: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 600px;
+  margin: 8px auto 0;
+  padding: 6px;
+}
+.guesser-groups-tray.shown {
+  display: flex;
+}
+.guesser-group-col {
+  flex: 1 1 130px;
+  min-width: 120px;
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+}
+body.dark-mode .guesser-group-col {
+  background: rgba(30, 30, 30, 0.85);
+  border-color: #555;
+}
+.guesser-group-col.drop-hover,
+.guesser-new-group.drop-hover {
+  outline: 2px dashed #1976d2;
+  background: rgba(25, 118, 210, 0.08);
+}
+.guesser-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.guesser-group-title {
+  cursor: pointer;
+  color: #555;
+}
+body.dark-mode .guesser-group-title {
+  color: #ccc;
+}
+.guesser-group-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.guesser-group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+  background: #eee;
+  color: #222;
+}
+.guesser-group-chip.revealed {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.guesser-group-chip button,
+.guesser-group-del {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  color: inherit;
+}
+.guesser-new-group {
+  flex: 1 1 130px;
+  min-width: 120px;
+  min-height: 54px;
+  padding: 10px;
+  border: 2px dashed #999;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #777;
+}
+
 /* Cell reactions */
 .cell-reactions {
   position: absolute;
