@@ -1145,7 +1145,7 @@ body.dark-mode .cell-local-tags {
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.85);
 }
-.guesser-group-head[draggable="true"] {
+.guesser-group-head[data-drag-group-id] {
   cursor: grab;
 }
 .guesser-group-children {
