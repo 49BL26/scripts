@@ -1138,12 +1138,26 @@ body.dark-mode .cell-local-tags {
   display: flex;
 }
 .guesser-group-col {
-  flex: 1 1 130px;
-  min-width: 120px;
+  flex: var(--g-weight, 1) 1 calc(110px + var(--g-weight, 1) * 18px);
+  min-width: 115px;
   padding: 8px;
   border: 1px solid #ccc;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.85);
+}
+.guesser-group-head[draggable="true"] {
+  cursor: grab;
+}
+.guesser-group-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px dotted #bbb;
+}
+body.dark-mode .guesser-group-children {
+  border-left-color: #666;
 }
 body.dark-mode .guesser-group-col {
   background: rgba(30, 30, 30, 0.85);
