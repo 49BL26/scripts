@@ -15125,10 +15125,27 @@ window.openSettingsModal = async function () {
   if (!boardEl || !trayEl) return;
 
   const DRAG_THRESHOLD = 6;
-  let dragKind = null; // 'card' | 'group'
+  let dragKind = null; // 'card' | 'chip' | 'group'
   let srcRootIdx = null;
   let srcGroupId = null;
   let ghost = null;
+
+  if (!document.getElementById('guesser-chip-drag-style')) {
+    const st = document.createElement('style');
+    st.id = 'guesser-chip-drag-style';
+    st.textContent = `
+      .guesser-group-chip {
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: grab;
+        touch-action: none;
+      }
+      .guesser-group-chip:active {
+        cursor: grabbing;
+      }
+    `;
+    document.head.appendChild(st);
+  }
   let hoverTarget = null;
   let startX = 0;
   let startY = 0;
@@ -15411,6 +15428,8 @@ window.openSettingsModal = async function () {
       const word = (cell.querySelector('.cell-text')?.textContent || '').trim();
       const chip = document.createElement('span');
       chip.className = 'guesser-group-chip' + (cell.classList.contains('play-active') ? ' revealed' : '');
+      chip.dataset.rootIdx = String(rootIdx);
+      chip.dataset.fromGroupId = group.id;
       chip.textContent = word;
 
       const rm = document.createElement('button');
@@ -15570,7 +15589,7 @@ trayEl.appendChild(buildGroupNode(store, group, cells, 0));
 });
 }
 
-async function assignToNewGroup(rootIdx) {
+async function assignToNewGroup(rootIdx, removeFromGroupId = null) {
   const store = loadStore();
   const clueWord = String(window.liveClueState?.word || '').trim();
   const clueTaken = clueWord && store.groups.some(
@@ -15592,10 +15611,35 @@ async function assignToNewGroup(rootIdx) {
   const leaves = ensureGroupPaths(fresh, rawName, null);
   if (!leaves.length) return;
 
+  if (removeFromGroupId) {
+    const src = fresh.groups.find(g => g.id === removeFromGroupId);
+    if (src) src.cards = (src.cards || []).filter(idx => idx !== rootIdx);
+  }
   leaves.forEach(leaf => {
     if (!leaf.cards.includes(rootIdx)) leaf.cards.push(rootIdx);
   });
   saveStore(fresh);
+  render();
+}
+
+function removeFromGroup(groupId, rootIdx) {
+  const store = loadStore();
+  const group = store.groups.find(g => g.id === groupId);
+  if (!group) return;
+  group.cards = (group.cards || []).filter(idx => idx !== rootIdx);
+  saveStore(store);
+  render();
+}
+
+function moveChipToGroup(fromGroupId, toGroupId, rootIdx) {
+  if (!fromGroupId || !toGroupId || fromGroupId === toGroupId) return;
+  const store = loadStore();
+  const from = store.groups.find(g => g.id === fromGroupId);
+  const to = store.groups.find(g => g.id === toGroupId);
+  if (!to) return;
+  if (from) from.cards = (from.cards || []).filter(idx => idx !== rootIdx);
+  if (!to.cards.includes(rootIdx)) to.cards.push(rootIdx);
+  saveStore(store);
   render();
 }
 
@@ -15660,9 +15704,20 @@ armed = false;
 }
 function onTrayDown(e) {
 if (!isGuesserView() || e.target.closest('button')) return;
+const pt = e.touches ? e.touches[0] : e;
+const chip = e.target.closest('.guesser-group-chip[data-root-idx][data-from-group-id]');
+if (chip) {
+if (e.cancelable) e.preventDefault();
+dragKind = 'chip';
+srcRootIdx = Number(chip.dataset.rootIdx);
+srcGroupId = chip.dataset.fromGroupId;
+startX = pt.clientX;
+startY = pt.clientY;
+armed = false;
+return;
+}
 const head = e.target.closest('.guesser-group-head[data-drag-group-id]');
 if (!head) return;
-const pt = e.touches ? e.touches[0] : e;
 dragKind = 'group';
 srcGroupId = head.dataset.dragGroupId;
 startX = pt.clientX;
@@ -15677,7 +15732,7 @@ if (Math.hypot(pt.clientX - startX, pt.clientY - startY) < DRAG_THRESHOLD) retur
 armed = true;
 ghost = document.createElement('div');
 ghost.id = 'drag-ghost';
-if (dragKind === 'card') {
+if (dragKind === 'card' || dragKind === 'chip') {
 const cell = boardEl.querySelectorAll('.cell')[toScreenIndex(srcRootIdx)];
 ghost.textContent = (cell?.querySelector('.cell-text')?.textContent || '').trim();
 } else {
@@ -15714,6 +15769,16 @@ ev.preventDefault();
 };
 document.addEventListener('click', swallow, true);
 setTimeout(() => document.removeEventListener('click', swallow, true), 50);
+if (kind === 'chip') {
+if (!target) {
+removeFromGroup(droppedGroupId, droppedIdx);
+} else if (target.dataset.newGroup === '1') {
+assignToNewGroup(droppedIdx, droppedGroupId);
+} else if (target.dataset.groupId && target.dataset.groupId !== droppedGroupId) {
+moveChipToGroup(droppedGroupId, target.dataset.groupId, droppedIdx);
+}
+return;
+}
 if (!target) return;
 if (kind === 'card') {
 if (target.dataset.newGroup === '1') {
