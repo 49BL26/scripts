@@ -1770,21 +1770,18 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
 
 .reveal-orbit > i {
   position: absolute;
-  top: 0;
-  left: 0;
   width: 8px;
   height: 8px;
+  left: calc(6px + (100% - 12px) * var(--mx));
+  top: calc(6px + (100% - 12px) * var(--my));
+  transform: translate(-50%, -50%);
   background-color: currentColor;
-  offset-path: inset(6px round 6px);
-  offset-rotate: 0deg;
   -webkit-mask-position: center;
   mask-position: center;
   -webkit-mask-size: contain;
   mask-size: contain;
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
-  animation: reveal-orbit-march 8s linear infinite;
-  animation-delay: calc(-8s * var(--orbit-i) / var(--orbit-n));
 }
 
 .cell.red > .reveal-orbit > i,
@@ -1801,22 +1798,8 @@ body.dark-mode .top-search-item:hover { background:#2f3540 !important; }
 
 .cell.black > .reveal-orbit > i,
 .game-over-cell.black > .reveal-orbit > i {
+  background-color: #4a4a4a;
   -webkit-mask-image: var(--corner-assassin);
   mask-image: var(--corner-assassin);
-}
-
-@keyframes reveal-orbit-march {
-  from {
-    offset-distance: 0%;
-  }
-  to {
-    offset-distance: 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .reveal-orbit > i {
-    animation-play-state: paused;
-  }
 }
 /* end of css */
