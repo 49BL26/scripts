@@ -1120,8 +1120,22 @@ body.chat-view-mode .live-chat-messages {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: help;
   z-index: 2;
+}
+.cell-tags-popover {
+  position: fixed;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #222;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  z-index: 9999;
+  pointer-events: none;
 }
 body.dark-mode .cell-local-tags {
   color: #aaa;
