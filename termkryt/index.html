@@ -15934,7 +15934,7 @@ document.addEventListener('DOMContentLoaded', render);
 
   function getCuratedSuggestions() {
     const role = getActiveRole();
-    const base = ['vote', 'pass', 'classify', 'board rotate', 'chat:', 'lines', '<', '>'];
+    const base = ['help', 'vote', 'pass', 'classify', 'board rotate', 'chat:', 'lines', '<', '>'];
     if (role === 'spymaster' || role === 'host') {
       base.push(
         'clue', 'mark', 'mark clear', 'curtain on', 'curtain off',
@@ -16072,11 +16072,58 @@ document.addEventListener('DOMContentLoaded', render);
     const first = words[0].toLowerCase();
     const role = getActiveRole();
     const bridge = window.TermKrytConsoleBridge;
+    if (first === 'help') {
+      const lines = [
+        'Guesser / General:',
+        '  help — list commands for your current role',
+        '  vote <word|coord> | vote false|0|null (pass)',
+        '  pass — toggle pass vote',
+        '  classify <word|coord> <group[/subgroup] [& group]> | -<group> | -',
+        '  board rotate 0|90|180|270' + (role === 'host' ? ' [private]' : ''),
+        '  chat: <message>',
+        '  lines <1-20> — set visible log lines',
+        '  < / > — undo / redo'
+      ];
+      if (role === 'spymaster' || role === 'host') {
+        lines.push(
+          'Spymaster / Board:',
+          '  <word|coord> reveal',
+          '  clue <word> <number>',
+          '  mark <word|coord> | mark clear',
+          '  curtain on|off <4-digit-pin> (logged as ***)',
+          '  board new | board clear | board invert',
+          '  cards rotate (card aspect)',
+          '  flip h|v|ur|ul|cards',
+          '  shift up|u|down|d|left|l|right|r [1-4]',
+          '  words load <w1,w2,...>',
+          '  key apply <tag>[r0|r90|r180|r270]',
+          '  ban | ban wipe',
+          '  scan words'
+        );
+      }
+      if (role === 'host') {
+        lines.push(
+          'Host:',
+          '  @player [1|2] [bs|bystander|sm|spymaster|g|guesser] [host|nothost]',
+          '  kick @player | promote @player | demote @player',
+          '  rename @player "new_name" | mute @player',
+          '  pair @player & @player 1|2',
+          '  turn 1|2 sm|g | turn ++|--',
+          '  swap teams',
+          '  api <provider> "<key>" (logged as 40 asterisks)',
+          '  spawn grobot|gembot|cloudbot|dribbot|dotbot|rootbot|manbot [1-9]'
+        );
+      }
+      lines.forEach(function (line) {
+        addLog(line, 'info');
+      });
+      return;
+    }
 
     if (first === 'lines' && /^\d+$/.test(words[1] || '')) {
       visibleLines = Math.max(1, Math.min(20, Number(words[1])));
       syncLogHeight();
-      addLog(`Console lines set to ${visibleLines}.`);
+      addLog('Console lines set to ' + visibleLines + '.');
       return;
     }
 
