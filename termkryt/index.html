@@ -6687,7 +6687,7 @@ function showHostPlayersPanel(isHost) {
 }
 
 function enterLiveMode({ isHost }) {
-  liveHasExitedRoom = false;   // rejoin / host must clear exit state
+  liveHasExitedRoom = false;
   liveIsHost = !!isHost;
   const panel = document.getElementById('live-chat-panel');
   if (panel) {
@@ -6702,22 +6702,9 @@ function enterLiveMode({ isHost }) {
   if (typeof window.LiveChat?.applyFromRoomSettings === 'function') {
     window.LiveChat.applyFromRoomSettings(liveRoomSettings || {});
   }
-  //const panel = document.getElementById('live-chat-panel');
-  if (panel) {
-    panel.style.display = liveRoomId ? 'block' : 'none';
-    if (liveRoomId) {
-      const input = document.getElementById('live-chat-input');
-      const send = document.getElementById('live-chat-send');
-      if (input) input.disabled = false;
-      if (send) send.disabled = false;
-    }
-  }
-
-  const nameEl = document.getElementById('live-name-input');
-  // (keep any existing nameEl logic you already have below this)
-
   updateLiveAccessUI();
 }
+
 
 document.getElementById('btn-give-clue')?.addEventListener('click', () => giveLiveClue());
 
@@ -11881,10 +11868,26 @@ function keyUpdate() {
         `${cands.length} of ${KEY_POOL.length} layouts · ${keyFixed.size} marked`;
 
     if (!cands.length) {
-        st.innerHTML = '<span class="bad">No key matches.</span> A marked cell or the majority colour is wrong — click a cell again to unmark it, or press Reset.';
+        const bad = document.createElement('span');
+        bad.className = 'bad';
+        bad.textContent = 'No key matches.';
+        st.replaceChildren(
+            bad,
+            document.createTextNode(' A marked cell or the majority colour is wrong — click a cell again to unmark it, or press Reset.')
+        );
     } else if (cands.length === 1) {
         const k = cands[0];
-        st.innerHTML = `<span class="ok">Key identified — board filled.</span> Card <b>${k.tag}</b>, rotated ${k.rot * 90}&deg;.`;
+        const ok = document.createElement('span');
+        ok.className = 'ok';
+        ok.textContent = 'Key identified — board filled.';
+        const tagEl = document.createElement('b');
+        tagEl.textContent = k.tag;
+        st.replaceChildren(
+            ok,
+            document.createTextNode(' Card '),
+            tagEl,
+            document.createTextNode(', rotated ' + (k.rot * 90) + '°.')
+        );
         if (keyPrompted !== k.g) {
             keyPrompted = k.g;
             showModal({
@@ -12430,10 +12433,14 @@ cell.addEventListener('click', (e) => {
     if (window.LiveChat && typeof window.LiveChat.refreshReactions === 'function') {
       window.LiveChat.refreshReactions();
     }
+    if (typeof window.applyBoardCoords === 'function' && typeof window.getTermKrytSettings === 'function') {
+      window.applyBoardCoords(window.getTermKrytSettings().coordsMode);
+    }
     if (typeof window.GuesserGroups?.render === 'function') {
       window.GuesserGroups.render();
     }
 }
+
 
 /* ========== KEYBOARD SHORTCUTS FOR HISTORY ========== */
 document.addEventListener('keydown', e => {
@@ -14759,15 +14766,6 @@ window.addEventListener('load', () => {
   }
 
   window.applyBoardCoords = applyBoardCoords;
-
-  if (typeof window.initBoard === 'function') {
-    const origInitBoard = window.initBoard;
-    window.initBoard = function (...args) {
-      const res = origInitBoard.apply(this, args);
-      applyBoardCoords(loadUserSettings().coordsMode);
-      return res;
-    };
-  }
 
   document.addEventListener('DOMContentLoaded', () => {
     applyBoardCoords(loadUserSettings().coordsMode);
