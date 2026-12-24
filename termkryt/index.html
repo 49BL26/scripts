@@ -231,6 +231,7 @@
 
 <!-- ================= BOARD ================= -->
 <div id="board"></div>
+<div id="guesser-groups-tray" class="guesser-groups-tray" aria-label="Private guesser groups"></div>
 
 <!-- ================= LIVE CHAT ================= -->
 <div id="live-chat-panel" class="panel live-chat-panel" style="display:none;" aria-live="polite">
@@ -12328,6 +12329,9 @@ cell.addEventListener('click', (e) => {
     if (window.LiveChat && typeof window.LiveChat.refreshReactions === 'function') {
       window.LiveChat.refreshReactions();
     }
+    if (typeof window.GuesserGroups?.render === 'function') {
+      window.GuesserGroups.render();
+    }
 }
 
 /* ========== KEYBOARD SHORTCUTS FOR HISTORY ========== */
@@ -14983,6 +14987,346 @@ function toBase26Alpha(num) {
   input.addEventListener('input', renderResults);
   input.addEventListener('focus', renderResults);
   input.addEventListener('blur', () => setTimeout(() => list.classList.remove('open'), 120));
+})();
+</script>
+<script>
+(function () {
+  'use strict';
+
+  const boardEl = document.getElementById('board');
+  const trayEl = document.getElementById('guesser-groups-tray');
+  if (!boardEl || !trayEl) return;
+
+  const DRAG_THRESHOLD = 6;
+  let srcRootIdx = null;
+  let ghost = null;
+  let hoverTarget = null;
+  let startX = 0;
+  let startY = 0;
+  let armed = false;
+
+  function storageKey() {
+    return 'termkryt-guesser-groups:' + (window.liveRoomId || 'local');
+  }
+
+  function rotTurns() {
+    return (!window.liveIsHost && typeof window.getLocalBoardRotation === 'function')
+      ? window.getLocalBoardRotation()
+      : 0;
+  }
+
+  function toRootIndex(screenIdx) {
+    const t = (4 - (rotTurns() % 4)) % 4;
+    let r = Math.floor(screenIdx / 5);
+    let c = screenIdx % 5;
+    for (let k = 0; k < t; k++) {
+      const nr = c;
+      c = 4 - r;
+      r = nr;
+    }
+    return r * 5 + c;
+  }
+
+  function toScreenIndex(rootIdx) {
+    const t = rotTurns() % 4;
+    let r = Math.floor(rootIdx / 5);
+    let c = rootIdx % 5;
+    for (let k = 0; k < t; k++) {
+      const nr = c;
+      c = 4 - r;
+      r = nr;
+    }
+    return r * 5 + c;
+  }
+
+  function boardSignature() {
+    const cells = Array.from(boardEl.querySelectorAll('.cell'));
+    if (cells.length !== 25) return '';
+    const words = new Array(25);
+    cells.forEach((cell, screenIdx) => {
+      const span = cell.querySelector('.cell-text');
+      words[toRootIndex(screenIdx)] = (span ? span.textContent : '').trim().toUpperCase();
+    });
+    return words.join('|');
+  }
+
+  function loadStore() {
+    const sig = boardSignature();
+    try {
+      const raw = JSON.parse(localStorage.getItem(storageKey()) || 'null');
+      if (raw && raw.boardSig === sig && Array.isArray(raw.groups)) {
+        return raw;
+      }
+    } catch (e) {}
+    return { boardSig: sig, groups: [] };
+  }
+
+  function saveStore(store) {
+    store.boardSig = boardSignature();
+    try {
+      localStorage.setItem(storageKey(), JSON.stringify(store));
+    } catch (e) {}
+  }
+
+  function formatTag(name) {
+    const clean = String(name || '').trim().replace(/^#+/, '').replace(/\s+/g, '');
+    return clean ? '#' + clean.toLowerCase() : '';
+  }
+
+  function isGuesserView() {
+    if (boardEl.classList.contains('drag-mode')) return false;
+    if (window.liveRoomId) return window.liveRole === 'player';
+    const mode = document.getElementById('mode-select')?.value;
+    return mode === 'player';
+  }
+
+  function render() {
+    const active = isGuesserView();
+    trayEl.classList.toggle('shown', active);
+
+    const cells = Array.from(boardEl.querySelectorAll('.cell'));
+    cells.forEach(cell => {
+      cell.querySelector('.cell-local-tags')?.remove();
+    });
+
+    if (!active) return;
+
+    const store = loadStore();
+    const tagsByRoot = Array.from({ length: 25 }, () => []);
+
+    store.groups.forEach(group => {
+      const tag = formatTag(group.name);
+      if (!tag) return;
+      (group.cards || []).forEach(rootIdx => {
+        if (rootIdx >= 0 && rootIdx < 25 && !tagsByRoot[rootIdx].includes(tag)) {
+          tagsByRoot[rootIdx].push(tag);
+        }
+      });
+    });
+
+    cells.forEach((cell, screenIdx) => {
+      const tags = tagsByRoot[toRootIndex(screenIdx)];
+      if (!tags || !tags.length) return;
+      const el = document.createElement('div');
+      el.className = 'cell-local-tags';
+      el.textContent = tags.join(', ');
+      el.title = tags.join(', ');
+      cell.appendChild(el);
+    });
+
+    trayEl.replaceChildren();
+
+    store.groups.forEach(group => {
+      const col = document.createElement('div');
+      col.className = 'guesser-group-col';
+      col.dataset.groupId = group.id;
+
+      const head = document.createElement('div');
+      head.className = 'guesser-group-head';
+
+      const title = document.createElement('span');
+      title.className = 'guesser-group-title';
+      title.textContent = formatTag(group.name);
+      title.title = 'Click to rename group';
+      title.addEventListener('click', async () => {
+        const next = await uiPrompt('What do you want to name this group?', group.name, {
+          title: 'Rename Group',
+          okLabel: 'Save'
+        });
+        if (next === null || !next.trim()) return;
+        const fresh = loadStore();
+        const target = fresh.groups.find(g => g.id === group.id);
+        if (target) {
+          target.name = next.trim().replace(/^#+/, '');
+          saveStore(fresh);
+          render();
+        }
+      });
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'guesser-group-del';
+      del.textContent = '×';
+      del.title = 'Delete group';
+      del.addEventListener('click', () => {
+        const fresh = loadStore();
+        fresh.groups = fresh.groups.filter(g => g.id !== group.id);
+        saveStore(fresh);
+        render();
+      });
+
+      head.append(title, del);
+
+      const chips = document.createElement('div');
+      chips.className = 'guesser-group-chips';
+
+      (group.cards || []).forEach(rootIdx => {
+        const cell = cells[toScreenIndex(rootIdx)];
+        if (!cell) return;
+        const word = (cell.querySelector('.cell-text')?.textContent || '').trim();
+        const chip = document.createElement('span');
+        chip.className = 'guesser-group-chip' + (cell.classList.contains('play-active') ? ' revealed' : '');
+        chip.textContent = word;
+
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.textContent = '×';
+        rm.title = `Remove ${word} from ${formatTag(group.name)}`;
+        rm.addEventListener('click', () => {
+          const fresh = loadStore();
+          const target = fresh.groups.find(g => g.id === group.id);
+          if (target) {
+            target.cards = target.cards.filter(idx => idx !== rootIdx);
+            saveStore(fresh);
+            render();
+          }
+        });
+
+        chip.appendChild(rm);
+        chips.appendChild(chip);
+      });
+
+      col.append(head, chips);
+      trayEl.appendChild(col);
+    });
+
+    const newBox = document.createElement('div');
+    newBox.className = 'guesser-new-group';
+    newBox.dataset.newGroup = '1';
+    newBox.textContent = 'New Group';
+    trayEl.appendChild(newBox);
+  }
+
+  async function assignToNewGroup(rootIdx) {
+    const store = loadStore();
+    const clueWord = String(window.liveClueState?.word || '').trim();
+    const clueTaken = clueWord && store.groups.some(
+      g => formatTag(g.name) === formatTag(clueWord)
+    );
+    const defaultName = clueTaken ? '' : clueWord;
+
+    const rawName = await uiPrompt('What do you want to name this group?', defaultName, {
+      title: 'New Group',
+      okLabel: 'Add'
+    });
+    if (rawName === null) return;
+    const cleaned = rawName.trim().replace(/^#+/, '');
+    if (!cleaned) return;
+
+    const fresh = loadStore();
+    const existing = fresh.groups.find(g => formatTag(g.name) === formatTag(cleaned));
+    if (existing) {
+      if (!existing.cards.includes(rootIdx)) existing.cards.push(rootIdx);
+    } else {
+      fresh.groups.push({
+        id: 'g-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        name: cleaned,
+        cards: [rootIdx]
+      });
+    }
+    saveStore(fresh);
+    render();
+  }
+
+  function assignToGroup(groupId, rootIdx) {
+    const store = loadStore();
+    const group = store.groups.find(g => g.id === groupId);
+    if (!group) return;
+    if (!group.cards.includes(rootIdx)) {
+      group.cards.push(rootIdx);
+      saveStore(store);
+      render();
+    }
+  }
+
+  function cleanupDrag() {
+    if (ghost) {
+      ghost.remove();
+      ghost = null;
+    }
+    if (hoverTarget) {
+      hoverTarget.classList.remove('drop-hover');
+      hoverTarget = null;
+    }
+    srcRootIdx = null;
+    armed = false;
+  }
+
+  function onDown(e) {
+    if (!isGuesserView()) return;
+    const pt = e.touches ? e.touches[0] : e;
+    const cell = document.elementFromPoint(pt.clientX, pt.clientY)?.closest('#board .cell');
+    if (!cell) return;
+    const screenIdx = Number(cell.dataset.index);
+    if (!Number.isFinite(screenIdx)) return;
+    srcRootIdx = toRootIndex(screenIdx);
+    startX = pt.clientX;
+    startY = pt.clientY;
+    armed = false;
+  }
+
+  function onMove(e) {
+    if (srcRootIdx === null) return;
+    const pt = e.touches ? e.touches[0] : e;
+    if (!armed) {
+      if (Math.hypot(pt.clientX - startX, pt.clientY - startY) < DRAG_THRESHOLD) return;
+      armed = true;
+      const cell = boardEl.querySelectorAll('.cell')[toScreenIndex(srcRootIdx)];
+      ghost = document.createElement('div');
+      ghost.id = 'drag-ghost';
+      ghost.textContent = (cell?.querySelector('.cell-text')?.textContent || '').trim();
+      document.body.appendChild(ghost);
+    }
+    e.preventDefault();
+    ghost.style.left = pt.clientX + 'px';
+    ghost.style.top = pt.clientY + 'px';
+
+    const el = document.elementFromPoint(pt.clientX, pt.clientY);
+    const target = el?.closest('.guesser-group-col, .guesser-new-group') || null;
+    if (target !== hoverTarget) {
+      hoverTarget?.classList.remove('drop-hover');
+      hoverTarget = target;
+      hoverTarget?.classList.add('drop-hover');
+    }
+  }
+
+  function onUp(e) {
+    if (srcRootIdx === null) {
+      cleanupDrag();
+      return;
+    }
+    const droppedIdx = srcRootIdx;
+    const target = hoverTarget;
+    const wasArmed = armed;
+    cleanupDrag();
+
+    if (!wasArmed) return;
+
+    const swallow = ev => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      boardEl.removeEventListener('click', swallow, true);
+    };
+    boardEl.addEventListener('click', swallow, true);
+    setTimeout(() => boardEl.removeEventListener('click', swallow, true), 50);
+
+    if (!target) return;
+    if (target.dataset.newGroup === '1') {
+      assignToNewGroup(droppedIdx);
+    } else if (target.dataset.groupId) {
+      assignToGroup(target.dataset.groupId, droppedIdx);
+    }
+  }
+
+  boardEl.addEventListener('mousedown', onDown);
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+  boardEl.addEventListener('touchstart', onDown, { passive: true });
+  document.addEventListener('touchmove', onMove, { passive: false });
+  document.addEventListener('touchend', onUp);
+  document.addEventListener('touchcancel', cleanupDrag);
+  window.GuesserGroups = { render };
+  document.addEventListener('DOMContentLoaded', render);
 })();
 </script>
 </body>
