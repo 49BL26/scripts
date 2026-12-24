@@ -16096,7 +16096,7 @@ document.addEventListener('DOMContentLoaded', render);
           '  flip h|v|ur|ul|cards',
           '  shift up|u|down|d|left|l|right|r [1-4]',
           '  words load <w1,w2,...>',
-          '  key apply <tag>[r0|r90|r180|r270]',
+          '  key apply <name|tag>[r0|r90|r180|r270]',
           '  ban | ban wipe',
           '  scan words'
         );
@@ -16287,23 +16287,59 @@ document.addEventListener('DOMContentLoaded', render);
     }
 
     if (first === 'key' && (words[1] || '').toLowerCase() === 'apply') {
-      const token = (words[2] || '').trim().toLowerCase();
-      const rotMatch = token.match(/^(.+?)r(0|90|180|270)$/);
-      const rotIdx = rotMatch ? Number(rotMatch[2]) / 90 : null;
-      const baseTag = rotMatch ? rotMatch[1] : token;
-      const match = (KEY_POOL || []).find(
-        k => String(k.tag || '').toLowerCase() === baseTag && (rotIdx === null || k.rot === rotIdx)
-      );
-      if (!match) { addLog(`Keycard not found: ${words[2] || ''}`, 'err'); return; }
+      const rawToken = (words[2] || '').trim();
+      const token = rawToken.toLowerCase();
+      if (!token) {
+        addLog('Use key apply <name|tag>[r0|r90|r180|r270].', 'err');
+        return;
+      }
+
+      const rotNames = (typeof KEY_ROT_NAMES !== 'undefined' && KEY_ROT_NAMES) ? KEY_ROT_NAMES : {};
+      const tagSeen = new Map();
+      const indexed = (KEY_POOL || []).map(function (k) {
+        const baseKey = k.tag + '|' + k.rot;
+        const n = (tagSeen.get(baseKey) || 0) + 1;
+        tagSeen.set(baseKey, n);
+        const slotKey = String(k.tag || '').includes('#') ? k.tag : (k.tag + '#' + n);
+        const name = (rotNames[slotKey] && rotNames[slotKey][k.rot]) ? rotNames[slotKey][k.rot] : '';
+        return { k: k, slotKey: slotKey, name: name };
+      });
+
+      let hit = indexed.find(function (entry) {
+        return entry.name && entry.name.toLowerCase() === token;
+      });
+
+      if (!hit) {
+        const rotMatch = token.match(/^(.+?)r(0|90|180|270)$/);
+        const rotIdx = rotMatch ? Number(rotMatch[2]) / 90 : null;
+        const baseTag = rotMatch ? rotMatch[1] : token;
+        hit = indexed.find(function (entry) {
+          const matchesId =
+            entry.slotKey.toLowerCase() === baseTag ||
+            String(entry.k.tag || '').toLowerCase() === baseTag;
+          return matchesId && (rotIdx === null || entry.k.rot === rotIdx);
+        });
+      }
+
+      if (!hit) {
+        addLog('Keycard not found: ' + rawToken, 'err');
+        return;
+      }
+
+      const match = hit.k;
       const cells = Array.from(document.querySelectorAll('#board .cell'));
-      cells.forEach((cell, i) => {
+      cells.forEach(function (cell, i) {
         const wasRev = cell.classList.contains('play-active');
         cell.className = 'cell ' + KEY_CLS[match.g[i]] + (wasRev ? ' play-active' : '');
         delete cell.dataset.seq;
       });
       updateStats();
       saveCurrentState();
-      addLog(`Applied key ${match.tag}r${match.rot * 90}.`);
+      addLog(
+        'Applied key ' +
+        (hit.name ? hit.name + ' (' + hit.slotKey + 'r' + (match.rot * 90) + ')' : hit.slotKey + 'r' + (match.rot * 90)) +
+        '.'
+      );
       return;
     }
 
