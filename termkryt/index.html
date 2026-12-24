@@ -404,6 +404,40 @@ function applyTeamThemes(themes) {
   r.setProperty('--corner-t2', svgUrl(circleSvg(t2.solidFg || '#ffffff')));
   r.setProperty('--corner-assassin', svgUrl(assassinXSvg));
 
+  window.syncRevealOrbitMarks = function (root = document) {
+    const isTall = !!window.isFlipped;
+    const topBottomCount = isTall ? 3 : 4;
+    const leftRightCount = isTall ? 4 : 3;
+    const total = (topBottomCount + leftRightCount) * 2;
+
+    root.querySelectorAll('#board .cell, .game-over-cell').forEach(cell => {
+      const color = ['red', 'blue', 'black'].find(c => cell.classList.contains(c));
+      const revealed = cell.classList.contains('play-active') || cell.classList.contains('revealed');
+      let ring = cell.querySelector(':scope > .reveal-orbit');
+
+      if (!color || !revealed) {
+        if (ring) ring.remove();
+        return;
+      }
+
+      if (ring && Number(ring.dataset.count) === total) return;
+      if (ring) ring.remove();
+
+      ring = document.createElement('span');
+      ring.className = 'reveal-orbit';
+      ring.dataset.count = String(total);
+      ring.setAttribute('aria-hidden', 'true');
+
+      for (let i = 0; i < total; i++) {
+        const dot = document.createElement('i');
+        dot.style.setProperty('--orbit-i', String(i));
+        dot.style.setProperty('--orbit-n', String(total));
+        ring.appendChild(dot);
+      }
+      cell.appendChild(ring);
+    });
+  };
+  window.syncRevealOrbitMarks();
 
   const c1 = document.getElementById('setup-color-1');
   const c2 = document.getElementById('setup-color-2');
@@ -5554,6 +5588,7 @@ async function showGameOverReview(state, force = false) {
 
   overlay.appendChild(review);
   document.body.appendChild(overlay);
+  if (typeof window.syncRevealOrbitMarks === 'function') window.syncRevealOrbitMarks(overlay);
   gameOverOverlay = overlay;
 }
 
@@ -13012,7 +13047,8 @@ function updateStats() {
     const blueEl = document.getElementById('blue-count');
     if (redEl) redEl.textContent = `${selRed} / ${totalRed}`;
     if (blueEl) blueEl.textContent = `${selBlue} / ${totalBlue}`;
-	
+    if (typeof window.syncRevealOrbitMarks === 'function') window.syncRevealOrbitMarks();
+
     const modeEl = document.getElementById('mode-select');
     const spyTeamEl = document.getElementById('spy-team');
     const spyActionEl = document.getElementById('spy-action');
