@@ -14998,7 +14998,9 @@ function toBase26Alpha(num) {
   if (!boardEl || !trayEl) return;
 
   const DRAG_THRESHOLD = 6;
+  let dragKind = null; // 'card' | 'group'
   let srcRootIdx = null;
+  let srcGroupId = null;
   let ghost = null;
   let hoverTarget = null;
   let startX = 0;
@@ -15055,6 +15057,10 @@ function toBase26Alpha(num) {
     try {
       const raw = JSON.parse(localStorage.getItem(storageKey()) || 'null');
       if (raw && raw.boardSig === sig && Array.isArray(raw.groups)) {
+        raw.groups.forEach(g => {
+          if (g.parentId === undefined) g.parentId = null;
+          if (!Array.isArray(g.cards)) g.cards = [];
+        });
         return raw;
       }
     } catch (e) {}
@@ -15073,11 +15079,199 @@ function toBase26Alpha(num) {
     return clean ? '#' + clean.toLowerCase() : '';
   }
 
+  function parsePathParts(raw) {
+    return String(raw || '')
+      .split('/')
+      .map(s => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+  }
+
+  function makeGroupId() {
+    return 'g-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function ensureGroupPath(store, rawPath, startParentId = null) {
+    const parts = parsePathParts(rawPath);
+    if (!parts.length) return null;
+    let parentId = startParentId;
+    let current = null;
+
+    parts.forEach(part => {
+      const tag = formatTag(part);
+      let found = store.groups.find(
+        g => (g.parentId || null) === (parentId || null) && formatTag(g.name) === tag
+      );
+      if (!found) {
+        found = { id: makeGroupId(), name: part, parentId: parentId || null, cards: [] };
+        store.groups.push(found);
+      }
+      current = found;
+      parentId = found.id;
+    });
+
+    return current;
+  }
+
+  function isDescendant(store, candidateId, ancestorId) {
+    const byId = new Map(store.groups.map(g => [g.id, g]));
+    const seen = new Set();
+    let cur = byId.get(candidateId);
+    while (cur && !seen.has(cur.id)) {
+      if (cur.id === ancestorId) return true;
+      seen.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : null;
+    }
+    return false;
+  }
+
+  function collectSubtreeCardCount(store, groupId, seen = new Set()) {
+    if (seen.has(groupId)) return 0;
+    seen.add(groupId);
+    const group = store.groups.find(g => g.id === groupId);
+    if (!group) return 0;
+    const unique = new Set(group.cards || []);
+    store.groups
+      .filter(g => g.parentId === groupId)
+      .forEach(child => {
+        collectSubtreeCards(store, child.id, unique, seen);
+      });
+    return unique.size;
+  }
+
+  function collectSubtreeCards(store, groupId, bucket, seen) {
+    if (seen.has(groupId)) return;
+    seen.add(groupId);
+    const group = store.groups.find(g => g.id === groupId);
+    if (!group) return;
+    (group.cards || []).forEach(idx => bucket.add(idx));
+    store.groups
+      .filter(g => g.parentId === groupId)
+      .forEach(child => collectSubtreeCards(store, child.id, bucket, seen));
+  }
+
+  function getGroupPathString(store, groupId) {
+    const byId = new Map(store.groups.map(g => [g.id, g]));
+    const names = [];
+    const seen = new Set();
+    let cur = byId.get(groupId);
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      names.unshift(cur.name);
+      cur = cur.parentId ? byId.get(cur.parentId) : null;
+    }
+    return names.join('/');
+  }
+
   function isGuesserView() {
     if (boardEl.classList.contains('drag-mode')) return false;
     if (window.liveRoomId) return window.liveRole === 'player';
     const mode = document.getElementById('mode-select')?.value;
     return mode === 'player';
+  }
+
+  function buildGroupNode(store, group, cells, depth) {
+    const byId = new Map(store.groups.map(g => [g.id, g]));
+    const col = document.createElement('div');
+    col.className = 'guesser-group-col';
+    col.dataset.groupId = group.id;
+
+    const totalWords = collectSubtreeCardCount(store, group.id);
+    const weight = Math.max(1, Math.min(6, totalWords || 1));
+    if (depth === 0) col.style.setProperty('--g-weight', String(weight));
+
+    const head = document.createElement('div');
+    head.className = 'guesser-group-head';
+    head.dataset.dragGroupId = group.id;
+
+    const title = document.createElement('span');
+    title.className = 'guesser-group-title';
+    title.textContent = formatTag(group.name);
+    title.title = 'Drag onto another group to nest, or click to edit path';
+    title.addEventListener('click', async () => {
+      const currentPath = getGroupPathString(store, group.id);
+      const next = await uiPrompt('What do you want to name this group?', currentPath, {
+        title: 'Rename / Move Group',
+        okLabel: 'Save'
+      });
+      if (next === null || !next.trim()) return;
+      const parts = parsePathParts(next);
+      if (!parts.length) return;
+
+      const fresh = loadStore();
+      const target = fresh.groups.find(g => g.id === group.id);
+      if (!target) return;
+
+      const leafName = parts.pop();
+      const parent = parts.length ? ensureGroupPath(fresh, parts.join('/'), null) : null;
+      if (parent && isDescendant(fresh, parent.id, target.id)) return;
+
+      target.name = leafName;
+      target.parentId = parent ? parent.id : null;
+      saveStore(fresh);
+      render();
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'guesser-group-del';
+    del.textContent = '×';
+    del.title = 'Delete group';
+    del.addEventListener('click', () => {
+      const fresh = loadStore();
+      const target = fresh.groups.find(g => g.id === group.id);
+      const fallbackParent = target ? target.parentId : null;
+      fresh.groups.forEach(g => {
+        if (g.parentId === group.id) g.parentId = fallbackParent;
+      });
+      fresh.groups = fresh.groups.filter(g => g.id !== group.id);
+      saveStore(fresh);
+      render();
+    });
+
+    head.append(title, del);
+
+    const chips = document.createElement('div');
+    chips.className = 'guesser-group-chips';
+
+    (group.cards || []).forEach(rootIdx => {
+      const cell = cells[toScreenIndex(rootIdx)];
+      if (!cell) return;
+      const word = (cell.querySelector('.cell-text')?.textContent || '').trim();
+      const chip = document.createElement('span');
+      chip.className = 'guesser-group-chip' + (cell.classList.contains('play-active') ? ' revealed' : '');
+      chip.textContent = word;
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.textContent = '×';
+      rm.title = `Remove ${word} from ${formatTag(group.name)}`;
+      rm.addEventListener('click', () => {
+        const fresh = loadStore();
+        const target = fresh.groups.find(g => g.id === group.id);
+        if (target) {
+          target.cards = target.cards.filter(idx => idx !== rootIdx);
+          saveStore(fresh);
+          render();
+        }
+      });
+
+      chip.appendChild(rm);
+      chips.appendChild(chip);
+    });
+
+    col.append(head, chips);
+
+    const children = store.groups.filter(g => g.parentId === group.id && byId.has(g.id));
+    if (children.length) {
+      const childWrap = document.createElement('div');
+      childWrap.className = 'guesser-group-children';
+      children.forEach(child => {
+        childWrap.appendChild(buildGroupNode(store, child, cells, depth + 1));
+      });
+      col.appendChild(childWrap);
+    }
+
+    return col;
   }
 
   function render() {
@@ -15092,242 +15286,211 @@ function toBase26Alpha(num) {
     if (!active) return;
 
     const store = loadStore();
+    const byId = new Map(store.groups.map(g => [g.id, g]));
     const tagsByRoot = Array.from({ length: 25 }, () => []);
 
     store.groups.forEach(group => {
-      const tag = formatTag(group.name);
-      if (!tag) return;
+      const lineage = [];
+      const seen = new Set();
+      let cur = group;
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const tag = formatTag(cur.name);
+        if (tag) lineage.push(tag);
+        cur = cur.parentId ? byId.get(cur.parentId) : null;
+      }
+      if (!lineage.length) return;
       (group.cards || []).forEach(rootIdx => {
-        if (rootIdx >= 0 && rootIdx < 25 && !tagsByRoot[rootIdx].includes(tag)) {
-          tagsByRoot[rootIdx].push(tag);
-        }
-      });
-    });
-
-    cells.forEach((cell, screenIdx) => {
-      const tags = tagsByRoot[toRootIndex(screenIdx)];
-      if (!tags || !tags.length) return;
-      const el = document.createElement('div');
-      el.className = 'cell-local-tags';
-      el.textContent = tags.join(', ');
-      el.title = tags.join(', ');
-      cell.appendChild(el);
-    });
-
-    trayEl.replaceChildren();
-
-    store.groups.forEach(group => {
-      const col = document.createElement('div');
-      col.className = 'guesser-group-col';
-      col.dataset.groupId = group.id;
-
-      const head = document.createElement('div');
-      head.className = 'guesser-group-head';
-
-      const title = document.createElement('span');
-      title.className = 'guesser-group-title';
-      title.textContent = formatTag(group.name);
-      title.title = 'Click to rename group';
-      title.addEventListener('click', async () => {
-        const next = await uiPrompt('What do you want to name this group?', group.name, {
-          title: 'Rename Group',
-          okLabel: 'Save'
+        if (rootIdx < 0 || rootIdx >= 25) return;
+        lineage.forEach(tag => {
+          if (!tagsByRoot[rootIdx].includes(tag)) tagsByRoot[rootIdx].push(tag);
         });
-        if (next === null || !next.trim()) return;
-        const fresh = loadStore();
-        const target = fresh.groups.find(g => g.id === group.id);
-        if (target) {
-          target.name = next.trim().replace(/^#+/, '');
-          saveStore(fresh);
-          render();
-        }
       });
-
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'guesser-group-del';
-      del.textContent = '×';
-      del.title = 'Delete group';
-      del.addEventListener('click', () => {
-        const fresh = loadStore();
-        fresh.groups = fresh.groups.filter(g => g.id !== group.id);
-        saveStore(fresh);
-        render();
-      });
-
-      head.append(title, del);
-
-      const chips = document.createElement('div');
-      chips.className = 'guesser-group-chips';
-
-      (group.cards || []).forEach(rootIdx => {
-        const cell = cells[toScreenIndex(rootIdx)];
-        if (!cell) return;
-        const word = (cell.querySelector('.cell-text')?.textContent || '').trim();
-        const chip = document.createElement('span');
-        chip.className = 'guesser-group-chip' + (cell.classList.contains('play-active') ? ' revealed' : '');
-        chip.textContent = word;
-
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.textContent = '×';
-        rm.title = `Remove ${word} from ${formatTag(group.name)}`;
-        rm.addEventListener('click', () => {
-          const fresh = loadStore();
-          const target = fresh.groups.find(g => g.id === group.id);
-          if (target) {
-            target.cards = target.cards.filter(idx => idx !== rootIdx);
-            saveStore(fresh);
-            render();
-          }
-        });
-
-        chip.appendChild(rm);
-        chips.appendChild(chip);
-      });
-
-      col.append(head, chips);
-      trayEl.appendChild(col);
     });
 
-    const newBox = document.createElement('div');
-    newBox.className = 'guesser-new-group';
-    newBox.dataset.newGroup = '1';
-    newBox.textContent = 'New Group';
-    trayEl.appendChild(newBox);
-  }
-
-  async function assignToNewGroup(rootIdx) {
-    const store = loadStore();
-    const clueWord = String(window.liveClueState?.word || '').trim();
-    const clueTaken = clueWord && store.groups.some(
-      g => formatTag(g.name) === formatTag(clueWord)
-    );
-    const defaultName = clueTaken ? '' : clueWord;
-
-    const rawName = await uiPrompt('What do you want to name this group?', defaultName, {
-      title: 'New Group',
-      okLabel: 'Add'
-    });
-    if (rawName === null) return;
-    const cleaned = rawName.trim().replace(/^#+/, '');
-    if (!cleaned) return;
-
-    const fresh = loadStore();
-    const existing = fresh.groups.find(g => formatTag(g.name) === formatTag(cleaned));
-    if (existing) {
-      if (!existing.cards.includes(rootIdx)) existing.cards.push(rootIdx);
-    } else {
-      fresh.groups.push({
-        id: 'g-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        name: cleaned,
-        cards: [rootIdx]
-      });
-    }
-    saveStore(fresh);
-    render();
-  }
-
-  function assignToGroup(groupId, rootIdx) {
-    const store = loadStore();
-    const group = store.groups.find(g => g.id === groupId);
-    if (!group) return;
-    if (!group.cards.includes(rootIdx)) {
-      group.cards.push(rootIdx);
-      saveStore(store);
-      render();
-    }
-  }
-
-  function cleanupDrag() {
-    if (ghost) {
-      ghost.remove();
-      ghost = null;
-    }
-    if (hoverTarget) {
-      hoverTarget.classList.remove('drop-hover');
-      hoverTarget = null;
-    }
-    srcRootIdx = null;
-    armed = false;
-  }
-
-  function onDown(e) {
-    if (!isGuesserView()) return;
-    const pt = e.touches ? e.touches[0] : e;
-    const cell = document.elementFromPoint(pt.clientX, pt.clientY)?.closest('#board .cell');
-    if (!cell) return;
-    const screenIdx = Number(cell.dataset.index);
-    if (!Number.isFinite(screenIdx)) return;
-    srcRootIdx = toRootIndex(screenIdx);
-    startX = pt.clientX;
-    startY = pt.clientY;
-    armed = false;
-  }
-
-  function onMove(e) {
-    if (srcRootIdx === null) return;
-    const pt = e.touches ? e.touches[0] : e;
-    if (!armed) {
-      if (Math.hypot(pt.clientX - startX, pt.clientY - startY) < DRAG_THRESHOLD) return;
-      armed = true;
-      const cell = boardEl.querySelectorAll('.cell')[toScreenIndex(srcRootIdx)];
-      ghost = document.createElement('div');
-      ghost.id = 'drag-ghost';
-      ghost.textContent = (cell?.querySelector('.cell-text')?.textContent || '').trim();
-      document.body.appendChild(ghost);
-    }
-    e.preventDefault();
-    ghost.style.left = pt.clientX + 'px';
-    ghost.style.top = pt.clientY + 'px';
-
-    const el = document.elementFromPoint(pt.clientX, pt.clientY);
-    const target = el?.closest('.guesser-group-col, .guesser-new-group') || null;
-    if (target !== hoverTarget) {
-      hoverTarget?.classList.remove('drop-hover');
-      hoverTarget = target;
-      hoverTarget?.classList.add('drop-hover');
-    }
-  }
-
-  function onUp(e) {
-    if (srcRootIdx === null) {
-      cleanupDrag();
-      return;
-    }
-    const droppedIdx = srcRootIdx;
-    const target = hoverTarget;
-    const wasArmed = armed;
-    cleanupDrag();
-
-    if (!wasArmed) return;
-
-    const swallow = ev => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      boardEl.removeEventListener('click', swallow, true);
-    };
-    boardEl.addEventListener('click', swallow, true);
-    setTimeout(() => boardEl.removeEventListener('click', swallow, true), 50);
-
-    if (!target) return;
-    if (target.dataset.newGroup === '1') {
-      assignToNewGroup(droppedIdx);
-    } else if (target.dataset.groupId) {
-      assignToGroup(target.dataset.groupId, droppedIdx);
-    }
-  }
-
-  boardEl.addEventListener('mousedown', onDown);
-  document.addEventListener('mousemove', onMove);
-  document.addEventListener('mouseup', onUp);
-  boardEl.addEventListener('touchstart', onDown, { passive: true });
-  document.addEventListener('touchmove', onMove, { passive: false });
-  document.addEventListener('touchend', onUp);
-  document.addEventListener('touchcancel', cleanupDrag);
-  window.GuesserGroups = { render };
-  document.addEventListener('DOMContentLoaded', render);
+cells.forEach((cell, screenIdx) => {
+const tags = tagsByRoot[toRootIndex(screenIdx)];
+if (!tags || !tags.length) return;
+const el = document.createElement('div');
+el.className = 'cell-local-tags';
+el.textContent = tags.join(', ');
+el.title = tags.join(', ');
+cell.appendChild(el);
+});
+trayEl.replaceChildren();
+const newBox = document.createElement('div');
+newBox.className = 'guesser-new-group';
+newBox.dataset.newGroup = '1';
+newBox.textContent = 'New Group';
+trayEl.appendChild(newBox);
+const roots = store.groups.filter(g => !g.parentId || !byId.has(g.parentId));
+roots.forEach(group => {
+trayEl.appendChild(buildGroupNode(store, group, cells, 0));
+});
+}
+async function assignToNewGroup(rootIdx) {
+const store = loadStore();
+const clueWord = String(window.liveClueState?.word || '').trim();
+const clueTaken = clueWord && store.groups.some(
+g => !g.parentId && formatTag(g.name) === formatTag(clueWord)
+);
+const defaultName = clueTaken ? '' : clueWord;
+const rawName = await uiPrompt('What do you want to name this group?', defaultName, {
+title: 'New Group',
+okLabel: 'Add'
+});
+if (rawName === null) return;
+if (!parsePathParts(rawName).length) return;
+const fresh = loadStore();
+const leaf = ensureGroupPath(fresh, rawName, null);
+if (!leaf) return;
+if (!leaf.cards.includes(rootIdx)) leaf.cards.push(rootIdx);
+saveStore(fresh);
+render();
+}
+function assignToGroup(groupId, rootIdx) {
+const store = loadStore();
+const group = store.groups.find(g => g.id === groupId);
+if (!group) return;
+if (!group.cards.includes(rootIdx)) {
+group.cards.push(rootIdx);
+saveStore(store);
+render();
+}
+}
+function nestGroup(childId, newParentId) {
+if (!childId || childId === newParentId) return;
+const store = loadStore();
+const child = store.groups.find(g => g.id === childId);
+if (!child) return;
+if (newParentId && isDescendant(store, newParentId, childId)) return;
+child.parentId = newParentId || null;
+saveStore(store);
+render();
+}
+function findDropTarget(x, y) {
+const els = document.elementsFromPoint(x, y);
+for (const el of els) {
+if (el === ghost) continue;
+if (el.dataset?.newGroup === '1') return el;
+if (el.classList?.contains('guesser-group-col')) {
+if (dragKind === 'group' && el.dataset.groupId === srcGroupId) continue;
+return el;
+}
+}
+return null;
+}
+function cleanupDrag() {
+if (ghost) {
+ghost.remove();
+ghost = null;
+}
+if (hoverTarget) {
+hoverTarget.classList.remove('drop-hover');
+hoverTarget = null;
+}
+dragKind = null;
+srcRootIdx = null;
+srcGroupId = null;
+armed = false;
+}
+function onBoardDown(e) {
+if (!isGuesserView()) return;
+const pt = e.touches ? e.touches[0] : e;
+const cell = document.elementFromPoint(pt.clientX, pt.clientY)?.closest('#board .cell');
+if (!cell) return;
+const screenIdx = Number(cell.dataset.index);
+if (!Number.isFinite(screenIdx)) return;
+dragKind = 'card';
+srcRootIdx = toRootIndex(screenIdx);
+startX = pt.clientX;
+startY = pt.clientY;
+armed = false;
+}
+function onTrayDown(e) {
+if (!isGuesserView() || e.target.closest('button')) return;
+const head = e.target.closest('.guesser-group-head[data-drag-group-id]');
+if (!head) return;
+const pt = e.touches ? e.touches[0] : e;
+dragKind = 'group';
+srcGroupId = head.dataset.dragGroupId;
+startX = pt.clientX;
+startY = pt.clientY;
+armed = false;
+}
+function onMove(e) {
+if (!dragKind) return;
+const pt = e.touches ? e.touches[0] : e;
+if (!armed) {
+if (Math.hypot(pt.clientX - startX, pt.clientY - startY) < DRAG_THRESHOLD) return;
+armed = true;
+ghost = document.createElement('div');
+ghost.id = 'drag-ghost';
+if (dragKind === 'card') {
+const cell = boardEl.querySelectorAll('.cell')[toScreenIndex(srcRootIdx)];
+ghost.textContent = (cell?.querySelector('.cell-text')?.textContent || '').trim();
+} else {
+const g = loadStore().groups.find(item => item.id === srcGroupId);
+ghost.textContent = formatTag(g?.name || '');
+}
+document.body.appendChild(ghost);
+}
+e.preventDefault();
+ghost.style.left = pt.clientX + 'px';
+ghost.style.top = pt.clientY + 'px';
+const target = findDropTarget(pt.clientX, pt.clientY);
+if (target !== hoverTarget) {
+hoverTarget?.classList.remove('drop-hover');
+hoverTarget = target;
+hoverTarget?.classList.add('drop-hover');
+}
+}
+function onUp() {
+if (!dragKind) {
+cleanupDrag();
+return;
+}
+const kind = dragKind;
+const droppedIdx = srcRootIdx;
+const droppedGroupId = srcGroupId;
+const target = hoverTarget;
+const wasArmed = armed;
+cleanupDrag();
+if (!wasArmed) return;
+const swallow = ev => {
+ev.stopPropagation();
+ev.preventDefault();
+};
+document.addEventListener('click', swallow, true);
+setTimeout(() => document.removeEventListener('click', swallow, true), 50);
+if (!target) return;
+if (kind === 'card') {
+if (target.dataset.newGroup === '1') {
+assignToNewGroup(droppedIdx);
+} else if (target.dataset.groupId) {
+assignToGroup(target.dataset.groupId, droppedIdx);
+}
+} else if (kind === 'group') {
+if (target.dataset.newGroup === '1') {
+nestGroup(droppedGroupId, null);
+} else if (target.dataset.groupId) {
+nestGroup(droppedGroupId, target.dataset.groupId);
+}
+}
+}
+boardEl.addEventListener('mousedown', onBoardDown);
+trayEl.addEventListener('mousedown', onTrayDown);
+document.addEventListener('mousemove', onMove);
+document.addEventListener('mouseup', onUp);
+boardEl.addEventListener('touchstart', onBoardDown, { passive: true });
+trayEl.addEventListener('touchstart', onTrayDown, { passive: true });
+document.addEventListener('touchmove', onMove, { passive: false });
+document.addEventListener('touchend', onUp);
+document.addEventListener('touchcancel', cleanupDrag);
+window.GuesserGroups = { render };
+document.addEventListener('DOMContentLoaded', render);
 })();
+</script>
 </script>
 </body>
 </html>
