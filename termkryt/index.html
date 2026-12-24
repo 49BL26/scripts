@@ -14911,11 +14911,39 @@ window.openSettingsModal = async function () {
   });
 
 
+  const clientDockRow = document.createElement('div');
+  clientDockRow.className = 'settings-row';
+  const clientDockLbl = document.createElement('label');
+  clientDockLbl.htmlFor = 'set-client-dock';
+  clientDockLbl.textContent = 'Command Client Layout';
+  const clientDockSel = document.createElement('select');
+  clientDockSel.id = 'set-client-dock';
+  [
+    ['closed', 'Closed'],
+    ['bottom', 'Bottom dock'],
+    ['top', 'Top dock'],
+    ['left', 'Left half (desktop split)'],
+    ['right', 'Right half (desktop split)']
+  ].forEach(([val, text]) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    clientDockSel.appendChild(opt);
+  });
+  const curDock = window.TermKrytClientDock?.getState();
+  clientDockSel.value = curDock?.open ? curDock.position : 'closed';
+  clientDockSel.addEventListener('change', () => {
+    window.TermKrytClientDock?.setMode(clientDockSel.value);
+  });
+  clientDockRow.append(clientDockLbl, clientDockSel);
+  form.appendChild(clientDockRow);
+
   const dispRow = document.createElement('div');
   dispRow.className = 'settings-row';
   const dispLbl = document.createElement('label');
   dispLbl.htmlFor = 'set-display-clue';
   dispLbl.textContent = 'Display Mode Clue Default';
+
   const dispSel = document.createElement('select');
   dispSel.id = 'set-display-clue';
   [
@@ -15778,8 +15806,83 @@ document.addEventListener('DOMContentLoaded', render);
   const VALID_PROVIDERS = new Set(Object.values(BOT_ALIAS_TO_PROVIDER));
 
   const CONSOLE_NOTES_KEY = 'termkryt-cli-notes';
+  const CONSOLE_DOCK_KEY = 'termkryt-cli-dock';
+  const VALID_DOCK_POSITIONS = ['bottom', 'top', 'left', 'right'];
   let visibleLines = Math.max(1, Math.min(20, Number(localStorage.getItem(CONSOLE_LINES_KEY)) || 4));
   let isOpen = localStorage.getItem(CONSOLE_OPEN_KEY) === '1';
+  let dockPos = (() => {
+    const saved = localStorage.getItem(CONSOLE_DOCK_KEY) || 'bottom';
+    return VALID_DOCK_POSITIONS.includes(saved) ? saved : 'bottom';
+  })();
+
+  if (!document.getElementById('cli-dock-layout-styles')) {
+    const st = document.createElement('style');
+    st.id = 'cli-dock-layout-styles';
+    st.textContent = `
+      @media (min-width: 900px) {
+        body.cli-open.cli-pos-left {
+          padding-left: 50vw !important;
+          box-sizing: border-box;
+        }
+        body.cli-open.cli-pos-right {
+          padding-right: 50vw !important;
+          box-sizing: border-box;
+        }
+        #cli-dock.open.cli-pos-left,
+        #cli-dock.open.cli-pos-right {
+          position: fixed;
+          top: 0;
+          bottom: 0;
+          width: 50vw;
+          max-width: 50vw;
+          height: 100vh;
+          display: flex;
+          flex-direction: column;
+          box-sizing: border-box;
+          z-index: 950;
+        }
+        #cli-dock.open.cli-pos-left { left: 0; right: auto; border-right: 1px solid #444; }
+        #cli-dock.open.cli-pos-right { right: 0; left: auto; border-left: 1px solid #444; }
+        #cli-dock.open.cli-pos-left #cli-log,
+        #cli-dock.open.cli-pos-right #cli-log {
+          flex: 1 1 auto;
+          height: auto !important;
+        }
+        #cli-dock.open.cli-pos-left #cli-resize-bar,
+        #cli-dock.open.cli-pos-right #cli-resize-bar {
+          display: none;
+        }
+      }
+      #cli-dock.open.cli-pos-top {
+        position: fixed;
+        top: 0;
+        bottom: auto;
+        left: 0;
+        right: 0;
+        z-index: 950;
+      }
+      #cli-dock.open.cli-pos-bottom {
+        position: fixed;
+        bottom: 0;
+        top: auto;
+        left: 0;
+        right: 0;
+        z-index: 950;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function applyDockLayout() {
+    dock.classList.remove('cli-pos-bottom', 'cli-pos-top', 'cli-pos-left', 'cli-pos-right');
+    dock.classList.add(`cli-pos-${dockPos}`);
+    document.body.classList.remove('cli-pos-bottom', 'cli-pos-top', 'cli-pos-left', 'cli-pos-right');
+    document.body.classList.add(`cli-pos-${dockPos}`);
+    document.body.classList.toggle('cli-open', isOpen);
+    const sel = document.getElementById('set-client-dock');
+    if (sel) sel.value = isOpen ? dockPos : 'closed';
+  }
+
   let pendingConfirm = null;
   let logEntries = [];
   let acItems = [];
@@ -15801,8 +15904,25 @@ document.addEventListener('DOMContentLoaded', render);
     isOpen = !!openState;
     dock.classList.toggle('open', isOpen);
     localStorage.setItem(CONSOLE_OPEN_KEY, isOpen ? '1' : '0');
+    applyDockLayout();
     if (isOpen) inputEl.focus();
   }
+
+  function setDockPosition(pos) {
+    if (!VALID_DOCK_POSITIONS.includes(pos)) return false;
+    dockPos = pos;
+    localStorage.setItem(CONSOLE_DOCK_KEY, dockPos);
+    setDockOpen(true);
+    return true;
+  }
+
+  window.TermKrytClientDock = {
+    getState: () => ({ open: isOpen, position: dockPos }),
+    setMode(mode) {
+      if (mode === 'closed' || mode === 'close') setDockOpen(false);
+      else setDockPosition(mode);
+    }
+  };
 
   function applyCliTeamColor(slot, rawSpec) {
     const clean = String(rawSpec || '').trim().replace(/^#/, '');
@@ -15865,6 +15985,7 @@ document.addEventListener('DOMContentLoaded', render);
   inputRow.append(promptEl, inputEl);
   dock.append(dragBar, acEl, logEl, inputRow);
   document.body.appendChild(dock);
+  applyDockLayout();
 
   const toggleBtn = document.createElement('button');
   toggleBtn.type = 'button';
@@ -15982,7 +16103,8 @@ document.addEventListener('DOMContentLoaded', render);
       'help', 'dark', 'light', 'display', 'color t1', 'color t2',
       'show coords', 'show coords cells', 'show coords matrix',
       'check true', 'check strong', 'check false',
-      'Note:', 'lc', 'vote', 'pass', 'classify', 'board rotate',
+      'client close', 'client bottom', 'client top', 'client left', 'client right', 'client clear',
+      'note:', 'lc', 'vote', 'pass', 'classify', 'board rotate',
       'chat:', 'lines', '<', '>'
     ];
     if (role === 'spymaster' || role === 'host') {
@@ -16226,10 +16348,35 @@ document.addEventListener('DOMContentLoaded', render);
       return;
     }
 
+    if (first === 'client') {
+      const sub = (words[1] || '').toLowerCase();
+      if (sub === 'close') {
+        setDockOpen(false);
+        return;
+      }
+      if (VALID_DOCK_POSITIONS.includes(sub)) {
+        setDockPosition(sub);
+        addLog(`Client docked ${sub}.`);
+        return;
+      }
+      if (sub === 'clear') {
+        logEntries = [];
+        logEl.replaceChildren();
+        cmdHistory = [];
+        historyPos = 0;
+        historyDraft = '';
+        lastCommand = '';
+        return;
+      }
+      addLog('Type help for assistance', 'err');
+      return;
+    }
+
     if (first === 'help') {
       const lines = [
         'Guesser / General:',
         '  help — list commands for your current role',
+        '  client close|bottom|top|left|right|clear — dock or clear client',
         '  dark | light | display — theme or display mode',
         '  color t1|t2 <hex|colorname|nickname> — set team color',
         '  show coords [cells|matrix] — board coordinate overlay',
@@ -16523,7 +16670,7 @@ document.addEventListener('DOMContentLoaded', render);
     }
 
     if (role !== 'host') {
-      addLog('Command not available for your current role.', 'err');
+      addLog('Type help for assistance', 'err');
       return;
     }
 
@@ -16698,6 +16845,7 @@ document.addEventListener('DOMContentLoaded', render);
     }
 
     addLog(`Unknown command: ${first}`, 'err');
+	  addLog('Type help for assistance', 'err');
   }
 
   document.addEventListener('keydown', function (e) {
