@@ -15057,32 +15057,18 @@ window.openSettingsModal = async function () {
     list.classList.toggle('open', matches.length > 0);
   }
 
-function toBase26Alpha(num) {
-  if (!Number.isInteger(num) || num < 1) {
-    throw new RangeError("Enter a positive integer (1 or greater).");
-  }
-  let result = "";
-  while (num > 0) {
-    num--;
-    result = String.fromCharCode(97 + (num % 26)) + result;
-    num = Math.floor(num / 26);
-  }
-  return result;
-}
-
-  const CMD_ROOT = Number(String((((HISTORY_MAX-5)/10)))+(compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+innerRingIndices[4]*4+(Number(compassToDeg["E"]/2)+5)+2+(Number((((HISTORY_MAX-5)/10)))+compassToDeg["W"]/10)+outerRingIndices[5]);
-  const SECRET_CMD_PREFIX = '/'+toBase26Alpha(CMD_ROOT)+'-';
-
-  input.addEventListener('keydown', e => {
+  input.addEventListener('keydown', async function (e) {
     if (e.key !== 'Enter') return;
     const raw = input.value.trim();
-    if (!raw.startsWith(SECRET_CMD_PREFIX)) return;
+    if (!/^\*[^-\s]+-.+/.test(raw) || !window.sb) return;
     e.preventDefault();
-    const cmd = raw.slice(SECRET_CMD_PREFIX.length).trim();
     input.value = '';
     list.classList.remove('open');
     list.replaceChildren();
-    if (cmd) executeCommand(cmd);
+    const res = await window.sb.rpc('verify_easter_egg_command', { raw_input: raw });
+    if (!res.error && res.data && res.data.ok && res.data.cmd) {
+      executeCommand(res.data.cmd);
+    }
   });
 
   input.addEventListener('input', renderResults);
