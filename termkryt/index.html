@@ -17065,21 +17065,22 @@ document.addEventListener('DOMContentLoaded', render);
       addLog(`Spawned ${count} ${alias}.`);
       return;
     }
-
     if (first === 'timer') {
       const sub = (words[1] || '').toLowerCase();
+      const isSpy = ['sm', 'spymaster'].includes(sub);
+      const isGuess = ['g', 'guesser'].includes(sub);
       if (sub === 'on' || sub === 'off') {
         await bridge.setTurnTimerConfig({ enabled: sub === 'on' });
         addLog(`Sand timer ${sub}.`);
         return;
       }
-      if ((sub === 'spy' || sub === 'guess') && /^\d+$/.test(words[2] || '')) {
+      if ((isSpy || isGuess) && /^\d+$/.test(words[2] || '')) {
         const secs = Math.max(10, Math.min(600, Number(words[2])));
-        await bridge.setTurnTimerConfig(sub === 'spy' ? { spySeconds: secs } : { guessSeconds: secs });
-        addLog(`Set ${sub} timer to ${secs}s.`);
+        await bridge.setTurnTimerConfig(isSpy ? { spySeconds: secs } : { guessSeconds: secs });
+        addLog(`Set ${isSpy ? 'spymaster' : 'guesser'} timer to ${secs}s.`);
         return;
       }
-      addLog('Use timer on|off or timer spy|guess <10-600>.', 'err');
+      addLog('Use timer on|off or timer sm|spymaster|g|guesser <10-600>.', 'err');
       return;
     }
 
