@@ -15089,28 +15089,45 @@ function toBase26Alpha(num) {
   function makeGroupId() {
     return 'g-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
   }
+  function ensureGroupPaths(store, rawInput, startParentId = null) {
+    const branches = String(rawInput || '')
+      .split('&')
+      .map(s => s.trim())
+      .filter(Boolean);
 
-  function ensureGroupPath(store, rawPath, startParentId = null) {
-    const parts = parsePathParts(rawPath);
-    if (!parts.length) return null;
-    let parentId = startParentId;
-    let current = null;
+    const leaves = [];
+    branches.forEach(branch => {
+      const parts = parsePathParts(branch);
+      if (!parts.length) return;
 
-    parts.forEach(part => {
-      const tag = formatTag(part);
-      let found = store.groups.find(
-        g => (g.parentId || null) === (parentId || null) && formatTag(g.name) === tag
-      );
-      if (!found) {
-        found = { id: makeGroupId(), name: part, parentId: parentId || null, cards: [] };
-        store.groups.push(found);
+      let parentId = branch.startsWith('/') ? null : startParentId;
+      let current = null;
+
+      parts.forEach(part => {
+        const tag = formatTag(part);
+        let found = store.groups.find(
+          g => (g.parentId || null) === (parentId || null) && formatTag(g.name) === tag
+        );
+        if (!found) {
+          found = { id: makeGroupId(), name: part, parentId: parentId || null, cards: [] };
+          store.groups.push(found);
+        }
+        current = found;
+        parentId = found.id;
+      });
+
+      if (current && !leaves.some(item => item.id === current.id)) {
+        leaves.push(current);
       }
-      current = found;
-      parentId = found.id;
     });
 
-    return current;
+    return leaves;
   }
+
+  function ensureGroupPath(store, rawPath, startParentId = null) {
+    return ensureGroupPaths(store, rawPath, startParentId)[0] || null;
+  }
+
 
   function isDescendant(store, candidateId, ancestorId) {
     const byId = new Map(store.groups.map(g => [g.id, g]));
@@ -15189,27 +15206,55 @@ function toBase26Alpha(num) {
     title.title = 'Drag onto another group to nest, or click to edit path';
     title.addEventListener('click', async () => {
       const currentPath = getGroupPathString(store, group.id);
-      const next = await uiPrompt('What do you want to name this group?', currentPath, {
-        title: 'Rename / Move Group',
-        okLabel: 'Save'
-      });
+      const next = await uiPrompt(
+        'Rename/move group (use / for subgroups and & to copy its cards into extra groups, e.g. bludgeon & animal/mammal):',
+        currentPath,
+        {
+          title: 'Rename / Move / Copy Group',
+          okLabel: 'Save'
+        }
+      );
       if (next === null || !next.trim()) return;
-      const parts = parsePathParts(next);
-      if (!parts.length) return;
+
+      const branches = String(next)
+        .split('&')
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!branches.length) return;
+
+      const primaryParts = parsePathParts(branches[0]);
+      if (!primaryParts.length) return;
 
       const fresh = loadStore();
       const target = fresh.groups.find(g => g.id === group.id);
       if (!target) return;
 
-      const leafName = parts.pop();
-      const parent = parts.length ? ensureGroupPath(fresh, parts.join('/'), null) : null;
+      const leafName = primaryParts.pop();
+      const parent = primaryParts.length
+        ? ensureGroupPath(fresh, primaryParts.join('/'), null)
+        : null;
       if (parent && isDescendant(fresh, parent.id, target.id)) return;
 
       target.name = leafName;
       target.parentId = parent ? parent.id : null;
+
+      const extraBranches = branches.slice(1).join(' & ');
+      if (extraBranches) {
+        const extraLeaves = ensureGroupPaths(fresh, extraBranches, null);
+        extraLeaves.forEach(extraLeaf => {
+          if (extraLeaf.id === target.id) return;
+          (target.cards || []).forEach(cardIdx => {
+            if (!extraLeaf.cards.includes(cardIdx)) {
+              extraLeaf.cards.push(cardIdx);
+            }
+          });
+        });
+      }
+
       saveStore(fresh);
       render();
     });
+
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -15260,7 +15305,6 @@ function toBase26Alpha(num) {
     });
 
     col.append(head, chips);
-
     const children = store.groups.filter(g => g.parentId === group.id && byId.has(g.id));
     if (children.length) {
       const childWrap = document.createElement('div');
@@ -15270,6 +15314,36 @@ function toBase26Alpha(num) {
       });
       col.appendChild(childWrap);
     }
+
+    const footer = document.createElement('div');
+    footer.className = 'guesser-group-footer';
+    footer.style.cssText = 'display:flex; justify-content:flex-start; margin-top:6px;';
+
+    const addSubBtn = document.createElement('button');
+    addSubBtn.type = 'button';
+    addSubBtn.className = 'guesser-add-subgroup';
+    addSubBtn.textContent = '+ Add subgroup';
+    addSubBtn.title = 'Use / to nest deeper or & to create multiple branches';
+    addSubBtn.addEventListener('click', async ev => {
+      ev.stopPropagation();
+      const raw = await uiPrompt(
+        `Add subgroup under ${formatTag(group.name)} (use / to nest deeper, & for multiple):`,
+        '',
+        {
+          title: 'Add Subgroup',
+          okLabel: 'Add'
+        }
+      );
+      if (raw === null || !raw.trim()) return;
+
+      const fresh = loadStore();
+      if (!ensureGroupPaths(fresh, raw, group.id).length) return;
+      saveStore(fresh);
+      render();
+    });
+
+    footer.appendChild(addSubBtn);
+    col.appendChild(footer);
 
     return col;
   }
@@ -15358,31 +15432,46 @@ newBox.className = 'guesser-new-group';
 newBox.dataset.newGroup = '1';
 newBox.textContent = 'New Group';
 trayEl.appendChild(newBox);
+const hint = document.createElement('div');
+hint.className = 'guesser-group-hint';
+hint.textContent = 'Tip: Use / for subgroups and & for multiple groups (e.g. bludgeon & animal/mammal).';
+hint.style.cssText = 'width:100%; font-size:11px; opacity:0.72; text-align:left; margin:2px 0 4px;';
+trayEl.appendChild(hint);
 const roots = store.groups.filter(g => !g.parentId || !byId.has(g.parentId));
 roots.forEach(group => {
 trayEl.appendChild(buildGroupNode(store, group, cells, 0));
 });
 }
+
 async function assignToNewGroup(rootIdx) {
-const store = loadStore();
-const clueWord = String(window.liveClueState?.word || '').trim();
-const clueTaken = clueWord && store.groups.some(
-g => !g.parentId && formatTag(g.name) === formatTag(clueWord)
-);
-const defaultName = clueTaken ? '' : clueWord;
-const rawName = await uiPrompt('What do you want to name this group?', defaultName, {
-title: 'New Group',
-okLabel: 'Add'
-});
-if (rawName === null) return;
-if (!parsePathParts(rawName).length) return;
-const fresh = loadStore();
-const leaf = ensureGroupPath(fresh, rawName, null);
-if (!leaf) return;
-if (!leaf.cards.includes(rootIdx)) leaf.cards.push(rootIdx);
-saveStore(fresh);
-render();
+  const store = loadStore();
+  const clueWord = String(window.liveClueState?.word || '').trim();
+  const clueTaken = clueWord && store.groups.some(
+    g => !g.parentId && formatTag(g.name) === formatTag(clueWord)
+  );
+  const defaultName = clueTaken ? '' : clueWord;
+
+  const rawName = await uiPrompt(
+    'Group name (use / for subgroups and & for multiple groups, e.g. bludgeon & animal/mammal):',
+    defaultName,
+    {
+      title: 'New Group',
+      okLabel: 'Add'
+    }
+  );
+  if (rawName === null) return;
+
+  const fresh = loadStore();
+  const leaves = ensureGroupPaths(fresh, rawName, null);
+  if (!leaves.length) return;
+
+  leaves.forEach(leaf => {
+    if (!leaf.cards.includes(rootIdx)) leaf.cards.push(rootIdx);
+  });
+  saveStore(fresh);
+  render();
 }
+
 function assignToGroup(groupId, rootIdx) {
 const store = loadStore();
 const group = store.groups.find(g => g.id === groupId);
