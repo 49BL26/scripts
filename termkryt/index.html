@@ -16064,365 +16064,400 @@ document.addEventListener('DOMContentLoaded', render);
       if (!msg) return;
       const ok = await window.TermKrytConsoleBridge?.sendChatDirect(msg);
       if (!ok) addLog('Chat unavailable right now.', 'err');
-return;
-}
-const parts = tokenize(raw);
-const words = parts.map(p => p.value);
-const first = words[0].toLowerCase();
-const role = getActiveRole();
-const bridge = window.TermKrytConsoleBridge;
-if (first === 'lines' && /^\d+$/.test(words[1] || '')) {
-visibleLines = Math.max(1, Math.min(20, Number(words[1])));
-syncLogHeight();
-addLog(Console lines set to ${visibleLines}.);
-return;
-}
-if (first === 'pass') {
-await window.LiveChat?.votePass?.();
-return;
-}
-if (first === 'vote') {
-const arg = (words[1] || '').toLowerCase();
-if (arg === 'false' || arg === '0' || arg === 'null') {
-await window.LiveChat?.votePass?.();
-addLog('Toggled pass vote.');
-return;
-}
-const hit = resolveLocalCell(words[1]);
-if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
-await window.LiveChat?.toggleReaction?.(hit.screenIdx);
-return;
-}
-if (first === 'classify') {
-const hit = resolveLocalCell(words[1]);
-if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
-const spec = raw.replace(/^classify\s+\S+\s*/i, '').trim();
-const rootIdx = window.GuesserGroups.toRootIndex(hit.screenIdx);
-window.GuesserGroups.classifyRootCard(rootIdx, spec);
-addLog(Updated groups for ${words[1].toUpperCase()}.);
-return;
-}
-if (first === 'board' && (words[1] || '').toLowerCase() === 'rotate') {
-const deg = words[2];
-if (!['0', '90', '180', '270'].includes(deg)) {
-addLog('Use board rotate 0|90|180|270 [private].', 'err');
-return;
-}
-const priv = (words[3] || '').toLowerCase() === 'private';
-await applyLocalRotationTarget(deg, priv);
-return;
-}
-if (first === 'board' && (words[1] || '').toLowerCase() === 'new') {
-if (window.liveRoomId && window.liveIsHost) await bridge.startNewLiveGame();
-else await randomizeBoard();
-addLog('Generated new board.');
-return;
-}
-if (first === 'board' && (words[1] || '').toLowerCase() === 'clear') {
-askInlineConfirm('Clear every word, colour and selection on the board?', async () => {
-await clearBoard(true);
-addLog('Board cleared.');
-});
-return;
-}
-if (first === 'board' && (words[1] || '').toLowerCase() === 'invert') {
-invertColors();
-addLog('Inverted Red/Blue colors.');
-return;
-}
-if (first === 'cards' && (words[1] || '').toLowerCase() === 'rotate') {
-toggleCellFlip();
-addLog('Flipped card aspect.');
-return;
-}
-if (first === 'flip') {
-const dir = (words[1] || '').toLowerCase();
-if (dir === 'h') { flipBoardH(); addLog('Flipped horizontally.'); return; }
-if (dir === 'v') { flipBoardV(); addLog('Flipped vertically.'); return; }
-if (dir === 'ur') { flipBoardUR(); addLog('Flipped along northeast axis.'); return; }
-if (dir === 'ul') { flipBoardUL(); addLog('Flipped along northwest axis.'); return; }
-if (dir === 'cards') { switchPairs(); addLog('Switched word pairs.'); return; }
-addLog('Use flip h|v|ur|ul|cards.', 'err');
-return;
-}
-if (first === 'shift') {
-const dirMap = { up: shiftUp, u: shiftUp, down: shiftDown, d: shiftDown, left: shiftLeft, l: shiftLeft, right: shiftRight, r: shiftRight };
-const fn = dirMap[(words[1] || '').toLowerCase()];
-const count = words[2] ? Number(words[2]) : 1;
-if (!fn || !Number.isInteger(count) || count < 1 || count > 4) {
-addLog('Use shift up|u|down|d|left|l|right|r [1-4].', 'err');
-return;
-}
-for (let i = 0; i < count; i++) fn();
-addLog(Shifted ${words[1]} (${count}).);
-return;
-}
-if (words.length === 2 && words[1].toLowerCase() === 'reveal') {
-if (role === 'guesser' && window.liveRoomId) {
-addLog('Only Spymaster/Host can reveal cards.', 'err');
-return;
-}
-const hit = resolveLocalCell(words[0]);
-if (!hit) { addLog(Card not found: ${words[0]}, 'err'); return; }
-hit.cell.classList.add('play-active');
-unthink(hit.cell);
-updateStats();
-saveCurrentState();
-addLog(Revealed ${hit.cell.querySelector('.cell-text')?.textContent || words[0]}.);
-return;
-}
-if (first === 'clue') {
-if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
-const num = Number(words[2]);
-if (!words[1] || !Number.isInteger(num) || num < 0) {
-addLog('Use clue  .', 'err');
-return;
-}
-await bridge.submitClueDirect(words[1], num);
-addLog(Clue submitted: ${words[1]} (${num}).);
-return;
-}
-if (first === 'mark') {
-if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
-if ((words[1] || '').toLowerCase() === 'clear') {
-clearThoughts();
-addLog('Cleared think marks.');
-return;
-}
-const hit = resolveLocalCell(words[1]);
-if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
-toggleThink(hit.cell);
-updateStats();
-saveCurrentState();
-addLog(Toggled think mark on ${words[1].toUpperCase()}.);
-return;
-}
-if (first === 'curtain') {
-const state = (words[1] || '').toLowerCase();
-if (state !== 'on' && state !== 'off') {
-addLog('Use curtain on|off <4-digit-pin>.', 'err');
-return;
-}
-const res = await bridge.setCurtainWithPin(state === 'on', words[2]);
-addLog(res.msg, res.ok ? 'info' : 'err');
-return;
-}
-if (first === 'words' && (words[1] || '').toLowerCase() === 'load') {
-const list = raw.replace(/^words\s+load\s*/i, '').split(',').map(s => s.trim()).filter(Boolean);
-const cells = Array.from(document.querySelectorAll('#board .cell'));
-cells.forEach((cell, i) => {
-if (list[i]) cell.querySelector('.cell-text').textContent = list[i];
-});
-updateStats();
-saveCurrentState();
-addLog(Loaded ${Math.min(25, list.length)} word(s).);
-return;
-}
-if (first === 'key' && (words[1] || '').toLowerCase() === 'apply') {
-const token = (words[2] || '').trim().toLowerCase();
-const rotMatch = token.match(/^(.+?)r(0|90|180|270)$/);
-const rotIdx = rotMatch ? Number(rotMatch[2]) / 90 : null;
-const baseTag = rotMatch ? rotMatch[1] : token;
-const match = (KEY_POOL || []).find(
-k => String(k.tag || '').toLowerCase() === baseTag && (rotIdx === null || k.rot === rotIdx)
-);
-if (!match) { addLog(Keycard not found: ${words[2] || ''}, 'err'); return; }
-const cells = Array.from(document.querySelectorAll('#board .cell'));
-cells.forEach((cell, i) => {
-const wasRev = cell.classList.contains('play-active');
-cell.className = 'cell ' + KEY_CLS[match.g[i]] + (wasRev ? ' play-active' : '');
-delete cell.dataset.seq;
-});
-updateStats();
-saveCurrentState();
-addLog(Applied key ${match.tag}r${match.rot * 90}.);
-return;
-}
-if (first === 'ban') {
-if ((words[1] || '').toLowerCase() === 'wipe') {
-sessionBannedWords.clear();
-saveSessionBannedWords();
-updateSetupBanRanges();
-addLog('Banlist wiped.');
-} else {
-banCurrentBoardWordsForSession({ silent: true });
-addLog('Banned current board words for this session.');
-}
-return;
-}
-if (first === 'scan' && (words[1] || '').toLowerCase() === 'words') {
-if (typeof scanWordsLive === 'function') scanWordsLive();
-return;
-}
-if (role !== 'host') {
-addLog('Command not available for your current role.', 'err');
-return;
-}
-if (first === 'api') {
-const provider = (words[1] || '').toLowerCase();
-const keyPart = parts[2];
-if (!VALID_PROVIDERS.has(provider) || !keyPart?.quoted || !keyPart.value.trim()) {
-addLog('Use api  "".', 'err');
-return;
-}
-bridge.saveBotApiKey(provider, keyPart.value.trim());
-addLog(Saved ${provider} API key.);
-return;
-}
-if (first === 'spawn') {
-const alias = (words[1] || '').toLowerCase();
-const provider = BOT_ALIAS_TO_PROVIDER[alias];
-if (!provider) {
-addLog('Use spawn grobot|gembot|cloudbot|dribbot|dotbot|rootbot|manbot [1-9].', 'err');
-return;
-}
-const rawCount = words[2];
-if (rawCount !== undefined && !/^[1-9]$/.test(rawCount)) {
-addLog('Spawn count must be a single digit (1–9).', 'err');
-return;
-}
-const count = rawCount ? Number(rawCount) : 1;
-for (let i = 0; i < count; i++) {
-await bridge.addBotPlayer(provider);
-}
-addLog(Spawned ${count} ${alias}.);
-return;
-}
-if (first === 'swap' && (words[1] || '').toLowerCase() === 'teams') {
-askInlineConfirm('Swap every Red and Blue player?', async () => {
-await bridge.swapLiveTeams();
-addLog('Swapped teams.');
-});
-return;
-}
-if (first === 'kick') {
-const target = findPlayerByToken(words[1]);
-if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
-askInlineConfirm(Kick ${target.name}?, async () => {
-await bridge.kickLivePlayer(target.id);
-addLog(Kicked ${target.name}.);
-});
-return;
-}
-if (first === 'promote' || first === 'demote') {
-const target = findPlayerByToken(words[1]);
-if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
-const team = target.team === 'blue' ? 'blue' : 'red';
-await bridge.setPlayerRole(target.id, team, first === 'promote' ? 'spymaster' : 'player');
-addLog(${first === 'promote' ? 'Promoted' : 'Demoted'} ${target.name}.);
-return;
-}
-if (first === 'rename') {
-const target = findPlayerByToken(words[1]);
-const newName = parts[2]?.value;
-if (!target || !newName) { addLog('Use rename @player "new_name".', 'err'); return; }
-await bridge.renamePlayerDirect(target.id, newName);
-addLog(Renamed ${target.name} to ${newName}.);
-return;
-}
-if (first === 'mute') {
-const target = findPlayerByToken(words[1]);
-if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
-window.LiveChat?.setMutePlayer?.(target.id, true);
-addLog(Muted ${target.name}.);
-return;
-}
-if (first === 'pair') {
-const ampIdx = words.indexOf('&');
-const pA = findPlayerByToken(words[1]);
-const pB = ampIdx >= 0 ? findPlayerByToken(words[ampIdx + 1]) : null;
-const team = resolveTeamSlot(words[ampIdx + 2]);
-if (!pA || !pB || !team) {
-addLog('Use pair @player & @player 1|2.', 'err');
-return;
-}
-await bridge.pairPlayersForRound1(pA.id, pB.id, team);
-addLog(Paired ${pA.name} & ${pB.name} for Round 1.);
-return;
-}
-if (first === 'turn') {
-const step = words[1];
-const order = [
-{ kind: 'spymaster', team: 'red' },
-{ kind: 'team', team: 'red' },
-{ kind: 'spymaster', team: 'blue' },
-{ kind: 'team', team: 'blue' }
-];
-if (step === '++' || step === '--') {
-const clue = window.liveClueState || {};
-const curIdx = Math.max(0, order.findIndex(o => o.team === (clue.byTeam || clue.turnTeam || 'red')));
-const next = order[(curIdx + (step === '++' ? 1 : 3)) % order.length];
-await bridge.hostGrantTurn(next.kind, next.team);
-addLog(Moved turn to ${next.team} ${next.kind}.);
-return;
-}
-const team = resolveTeamSlot(words[1]);
-const roleTok = (words[2] || '').toLowerCase();
-if (!team || !['sm', 'spymaster', 'g', 'guesser'].includes(roleTok)) {
-addLog('Use turn 1|2 sm|g or turn ++|--.', 'err');
-return;
-}
-const kind = (roleTok === 'sm' || roleTok === 'spymaster') ? 'spymaster' : 'team';
-await bridge.hostGrantTurn(kind, team);
-addLog(Set turn to ${team} ${kind}.);
-return;
-}
-if (words[0].startsWith('@')) {
-const target = findPlayerByToken(words[0]);
-if (!target) { addLog(Player not found: ${words[0]}, 'err'); return; }
-let nextTeam = target.team === 'blue' ? 'blue' : 'red';
-let nextRole = target.role || 'player';
-let roleChanged = false;
-let hostAction = null;
-for (const tok of words.slice(1).map(w => w.toLowerCase())) {
-const t = resolveTeamSlot(tok);
-if (t) { nextTeam = t; roleChanged = true; continue; }
-if (tok === 'bs' || tok === 'bystander') { nextRole = 'bystander'; roleChanged = true; continue; }
-if (tok === 'sm' || tok === 'spymaster') { nextRole = 'spymaster'; roleChanged = true; continue; }
-if (tok === 'g' || tok === 'guesser') { nextRole = 'player'; roleChanged = true; continue; }
-if (tok === 'host' || tok === 'nothost') { hostAction = tok; }
-}
-if (roleChanged) {
-await bridge.setPlayerRole(target.id, nextRole === 'bystander' ? 'beige' : nextTeam, nextRole);
-addLog(Updated ${target.name} → ${nextTeam} ${nextRole}.);
-}
-if (hostAction === 'host') {
-askInlineConfirm(Transfer host to ${target.name}?, async () => {
-await bridge.transferHostDirect(target.id);
-addLog(Transferred host to ${target.name}.);
-});
-} else if (hostAction === 'nothost') {
-askInlineConfirm(Remove host from ${target.name}?, async () => {
-await bridge.transferHostDirect(window.livePlayerId);
-addLog(Removed host from ${target.name}.);
-});
-}
-return;
-}
-addLog(Unknown command: ${first}, 'err');
-}
-inputEl.addEventListener('input', renderAutocomplete);
-inputEl.addEventListener('keydown', e => {
-const acOpen = acEl.classList.contains('open') && acItems.length > 0;
-if (e.key === 'Tab' && acOpen) {
-e.preventDefault();
-acIndex = (acIndex + (e.shiftKey ? acItems.length - 1 : 1)) % acItems.length;
-renderAutocomplete();
-return;
-}
-if (e.key === 'Enter') {
-if (acOpen && inputEl.value.split(/\s+/).pop()?.startsWith('@')) {
-e.preventDefault();
-applyAutocomplete(acItems[acIndex].insert);
-return;
-}
-e.preventDefault();
-const val = inputEl.value;
-inputEl.value = '';
-acEl.classList.remove('open');
-runCommand(val);
-}
-});
+      return;
+    }
+
+    const parts = tokenize(raw);
+    const words = parts.map(p => p.value);
+    const first = words[0].toLowerCase();
+    const role = getActiveRole();
+    const bridge = window.TermKrytConsoleBridge;
+
+    if (first === 'lines' && /^\d+$/.test(words[1] || '')) {
+      visibleLines = Math.max(1, Math.min(20, Number(words[1])));
+      syncLogHeight();
+      addLog(`Console lines set to ${visibleLines}.`);
+      return;
+    }
+
+    if (first === 'pass') {
+      await window.LiveChat?.votePass?.();
+      return;
+    }
+
+    if (first === 'vote') {
+      const arg = (words[1] || '').toLowerCase();
+      if (arg === 'false' || arg === '0' || arg === 'null') {
+        await window.LiveChat?.votePass?.();
+        addLog('Toggled pass vote.');
+        return;
+      }
+      const hit = resolveLocalCell(words[1]);
+      if (!hit) { addLog(`Card not found: ${words[1] || ''}`, 'err'); return; }
+      await window.LiveChat?.toggleReaction?.(hit.screenIdx);
+      return;
+    }
+
+    if (first === 'classify') {
+      const hit = resolveLocalCell(words[1]);
+      if (!hit) { addLog(`Card not found: ${words[1] || ''}`, 'err'); return; }
+      const spec = raw.replace(/^classify\s+\S+\s*/i, '').trim();
+      const rootIdx = window.GuesserGroups.toRootIndex(hit.screenIdx);
+      window.GuesserGroups.classifyRootCard(rootIdx, spec);
+      addLog(`Updated groups for ${words[1].toUpperCase()}.`);
+      return;
+    }
+
+    if (first === 'board' && (words[1] || '').toLowerCase() === 'rotate') {
+      const deg = words[2];
+      if (!['0', '90', '180', '270'].includes(deg)) {
+        addLog('Use board rotate 0|90|180|270 [private].', 'err');
+        return;
+      }
+      const priv = (words[3] || '').toLowerCase() === 'private';
+      await applyLocalRotationTarget(deg, priv);
+      return;
+    }
+
+    if (first === 'board' && (words[1] || '').toLowerCase() === 'new') {
+      if (window.liveRoomId && window.liveIsHost) await bridge.startNewLiveGame();
+      else await randomizeBoard();
+      addLog('Generated new board.');
+      return;
+    }
+
+    if (first === 'board' && (words[1] || '').toLowerCase() === 'clear') {
+      askInlineConfirm('Clear every word, colour and selection on the board?', async () => {
+        await clearBoard(true);
+        addLog('Board cleared.');
+      });
+      return;
+    }
+
+    if (first === 'board' && (words[1] || '').toLowerCase() === 'invert') {
+      invertColors();
+      addLog('Inverted Red/Blue colors.');
+      return;
+    }
+
+    if (first === 'cards' && (words[1] || '').toLowerCase() === 'rotate') {
+      toggleCellFlip();
+      addLog('Flipped card aspect.');
+      return;
+    }
+
+    if (first === 'flip') {
+      const dir = (words[1] || '').toLowerCase();
+      if (dir === 'h') { flipBoardH(); addLog('Flipped horizontally.'); return; }
+      if (dir === 'v') { flipBoardV(); addLog('Flipped vertically.'); return; }
+      if (dir === 'ur') { flipBoardUR(); addLog('Flipped along northeast axis.'); return; }
+      if (dir === 'ul') { flipBoardUL(); addLog('Flipped along northwest axis.'); return; }
+      if (dir === 'cards') { switchPairs(); addLog('Switched word pairs.'); return; }
+      addLog('Use flip h|v|ur|ul|cards.', 'err');
+      return;
+    }
+
+    if (first === 'shift') {
+      const dirMap = { up: shiftUp, u: shiftUp, down: shiftDown, d: shiftDown, left: shiftLeft, l: shiftLeft, right: shiftRight, r: shiftRight };
+      const fn = dirMap[(words[1] || '').toLowerCase()];
+      const count = words[2] ? Number(words[2]) : 1;
+      if (!fn || !Number.isInteger(count) || count < 1 || count > 4) {
+        addLog('Use shift up|u|down|d|left|l|right|r [1-4].', 'err');
+        return;
+      }
+      for (let i = 0; i < count; i++) fn();
+      addLog(`Shifted ${words[1]} (${count}).`);
+      return;
+    }
+
+    if (words.length === 2 && words[1].toLowerCase() === 'reveal') {
+      if (role === 'guesser' && window.liveRoomId) {
+        addLog('Only Spymaster/Host can reveal cards.', 'err');
+        return;
+      }
+      const hit = resolveLocalCell(words[0]);
+      if (!hit) { addLog(`Card not found: ${words[0]}`, 'err'); return; }
+      hit.cell.classList.add('play-active');
+      unthink(hit.cell);
+      updateStats();
+      saveCurrentState();
+      addLog(`Revealed ${hit.cell.querySelector('.cell-text')?.textContent || words[0]}.`);
+      return;
+    }
+
+    if (first === 'clue') {
+      if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
+      const num = Number(words[2]);
+      if (!words[1] || !Number.isInteger(num) || num < 0) {
+        addLog('Use clue <word> <number>.', 'err');
+        return;
+      }
+      await bridge.submitClueDirect(words[1], num);
+      addLog(`Clue submitted: ${words[1]} (${num}).`);
+      return;
+    }
+
+    if (first === 'mark') {
+      if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
+      if ((words[1] || '').toLowerCase() === 'clear') {
+        clearThoughts();
+        addLog('Cleared think marks.');
+        return;
+      }
+      const hit = resolveLocalCell(words[1]);
+      if (!hit) { addLog(`Card not found: ${words[1] || ''}`, 'err'); return; }
+      toggleThink(hit.cell);
+      updateStats();
+      saveCurrentState();
+      addLog(`Toggled think mark on ${words[1].toUpperCase()}.`);
+      return;
+    }
+
+    if (first === 'curtain') {
+      const state = (words[1] || '').toLowerCase();
+      if (state !== 'on' && state !== 'off') {
+        addLog('Use curtain on|off <4-digit-pin>.', 'err');
+        return;
+      }
+      const res = await bridge.setCurtainWithPin(state === 'on', words[2]);
+      addLog(res.msg, res.ok ? 'info' : 'err');
+      return;
+    }
+
+    if (first === 'words' && (words[1] || '').toLowerCase() === 'load') {
+      const list = raw.replace(/^words\s+load\s*/i, '').split(',').map(s => s.trim()).filter(Boolean);
+      const cells = Array.from(document.querySelectorAll('#board .cell'));
+      cells.forEach((cell, i) => {
+        if (list[i]) cell.querySelector('.cell-text').textContent = list[i];
+      });
+      updateStats();
+      saveCurrentState();
+      addLog(`Loaded ${Math.min(25, list.length)} word(s).`);
+      return;
+    }
+
+    if (first === 'key' && (words[1] || '').toLowerCase() === 'apply') {
+      const token = (words[2] || '').trim().toLowerCase();
+      const rotMatch = token.match(/^(.+?)r(0|90|180|270)$/);
+      const rotIdx = rotMatch ? Number(rotMatch[2]) / 90 : null;
+      const baseTag = rotMatch ? rotMatch[1] : token;
+      const match = (KEY_POOL || []).find(
+        k => String(k.tag || '').toLowerCase() === baseTag && (rotIdx === null || k.rot === rotIdx)
+      );
+      if (!match) { addLog(`Keycard not found: ${words[2] || ''}`, 'err'); return; }
+      const cells = Array.from(document.querySelectorAll('#board .cell'));
+      cells.forEach((cell, i) => {
+        const wasRev = cell.classList.contains('play-active');
+        cell.className = 'cell ' + KEY_CLS[match.g[i]] + (wasRev ? ' play-active' : '');
+        delete cell.dataset.seq;
+      });
+      updateStats();
+      saveCurrentState();
+      addLog(`Applied key ${match.tag}r${match.rot * 90}.`);
+      return;
+    }
+
+    if (first === 'ban') {
+      if ((words[1] || '').toLowerCase() === 'wipe') {
+        sessionBannedWords.clear();
+        saveSessionBannedWords();
+        updateSetupBanRanges();
+        addLog('Banlist wiped.');
+      } else {
+        banCurrentBoardWordsForSession({ silent: true });
+        addLog('Banned current board words for this session.');
+      }
+      return;
+    }
+
+    if (first === 'scan' && (words[1] || '').toLowerCase() === 'words') {
+      if (typeof scanWordsLive === 'function') scanWordsLive();
+      return;
+    }
+
+    if (role !== 'host') {
+      addLog('Command not available for your current role.', 'err');
+      return;
+    }
+
+    if (first === 'api') {
+      const provider = (words[1] || '').toLowerCase();
+      const keyPart = parts[2];
+      if (!VALID_PROVIDERS.has(provider) || !keyPart?.quoted || !keyPart.value.trim()) {
+        addLog('Use api <provider> "<key>".', 'err');
+        return;
+      }
+      bridge.saveBotApiKey(provider, keyPart.value.trim());
+      addLog(`Saved ${provider} API key.`);
+      return;
+    }
+
+    if (first === 'spawn') {
+      const alias = (words[1] || '').toLowerCase();
+      const provider = BOT_ALIAS_TO_PROVIDER[alias];
+      if (!provider) {
+        addLog('Use spawn grobot|gembot|cloudbot|dribbot|dotbot|rootbot|manbot [1-9].', 'err');
+        return;
+      }
+      const rawCount = words[2];
+      if (rawCount !== undefined && !/^[1-9]$/.test(rawCount)) {
+        addLog('Spawn count must be a single digit (1–9).', 'err');
+        return;
+      }
+      const count = rawCount ? Number(rawCount) : 1;
+      for (let i = 0; i < count; i++) {
+        await bridge.addBotPlayer(provider);
+      }
+      addLog(`Spawned ${count} ${alias}.`);
+      return;
+    }
+
+    if (first === 'swap' && (words[1] || '').toLowerCase() === 'teams') {
+      askInlineConfirm('Swap every Red and Blue player?', async () => {
+        await bridge.swapLiveTeams();
+        addLog('Swapped teams.');
+      });
+      return;
+    }
+
+    if (first === 'kick') {
+      const target = findPlayerByToken(words[1]);
+      if (!target) { addLog(`Player not found: ${words[1] || ''}`, 'err'); return; }
+      askInlineConfirm(`Kick ${target.name}?`, async () => {
+        await bridge.kickLivePlayer(target.id);
+        addLog(`Kicked ${target.name}.`);
+      });
+      return;
+    }
+
+    if (first === 'promote' || first === 'demote') {
+      const target = findPlayerByToken(words[1]);
+      if (!target) { addLog(`Player not found: ${words[1] || ''}`, 'err'); return; }
+      const team = target.team === 'blue' ? 'blue' : 'red';
+      await bridge.setPlayerRole(target.id, team, first === 'promote' ? 'spymaster' : 'player');
+      addLog(`${first === 'promote' ? 'Promoted' : 'Demoted'} ${target.name}.`);
+      return;
+    }
+
+    if (first === 'rename') {
+      const target = findPlayerByToken(words[1]);
+      const newName = parts[2]?.value;
+      if (!target || !newName) { addLog('Use rename @player "new_name".', 'err'); return; }
+      await bridge.renamePlayerDirect(target.id, newName);
+      addLog(`Renamed ${target.name} to ${newName}.`);
+      return;
+    }
+
+    if (first === 'mute') {
+      const target = findPlayerByToken(words[1]);
+      if (!target) { addLog(`Player not found: ${words[1] || ''}`, 'err'); return; }
+      window.LiveChat?.setMutePlayer?.(target.id, true);
+      addLog(`Muted ${target.name}.`);
+      return;
+    }
+
+    if (first === 'pair') {
+      const ampIdx = words.indexOf('&');
+      const pA = findPlayerByToken(words[1]);
+      const pB = ampIdx >= 0 ? findPlayerByToken(words[ampIdx + 1]) : null;
+      const team = resolveTeamSlot(words[ampIdx + 2]);
+      if (!pA || !pB || !team) {
+        addLog('Use pair @player & @player 1|2.', 'err');
+        return;
+      }
+      await bridge.pairPlayersForRound1(pA.id, pB.id, team);
+      addLog(`Paired ${pA.name} & ${pB.name} for Round 1.`);
+      return;
+    }
+
+    if (first === 'turn') {
+      const step = words[1];
+      const order = [
+        { kind: 'spymaster', team: 'red' },
+        { kind: 'team', team: 'red' },
+        { kind: 'spymaster', team: 'blue' },
+        { kind: 'team', team: 'blue' }
+      ];
+      if (step === '++' || step === '--') {
+        const clue = window.liveClueState || {};
+        const curIdx = Math.max(0, order.findIndex(o => o.team === (clue.byTeam || clue.turnTeam || 'red')));
+        const next = order[(curIdx + (step === '++' ? 1 : 3)) % order.length];
+        await bridge.hostGrantTurn(next.kind, next.team);
+        addLog(`Moved turn to ${next.team} ${next.kind}.`);
+        return;
+      }
+      const team = resolveTeamSlot(words[1]);
+      const roleTok = (words[2] || '').toLowerCase();
+      if (!team || !['sm', 'spymaster', 'g', 'guesser'].includes(roleTok)) {
+        addLog('Use turn 1|2 sm|g or turn ++|--.', 'err');
+        return;
+      }
+      const kind = (roleTok === 'sm' || roleTok === 'spymaster') ? 'spymaster' : 'team';
+      await bridge.hostGrantTurn(kind, team);
+      addLog(`Set turn to ${team} ${kind}.`);
+      return;
+    }
+
+    if (words[0].startsWith('@')) {
+      const target = findPlayerByToken(words[0]);
+      if (!target) { addLog(`Player not found: ${words[0]}`, 'err'); return; }
+      let nextTeam = target.team === 'blue' ? 'blue' : 'red';
+      let nextRole = target.role || 'player';
+      let roleChanged = false;
+      let hostAction = null;
+
+      for (const tok of words.slice(1).map(w => w.toLowerCase())) {
+        const t = resolveTeamSlot(tok);
+        if (t) { nextTeam = t; roleChanged = true; continue; }
+        if (tok === 'bs' || tok === 'bystander') { nextRole = 'bystander'; roleChanged = true; continue; }
+        if (tok === 'sm' || tok === 'spymaster') { nextRole = 'spymaster'; roleChanged = true; continue; }
+        if (tok === 'g' || tok === 'guesser') { nextRole = 'player'; roleChanged = true; continue; }
+        if (tok === 'host' || tok === 'nothost') { hostAction = tok; }
+      }
+
+      if (roleChanged) {
+        await bridge.setPlayerRole(target.id, nextRole === 'bystander' ? 'beige' : nextTeam, nextRole);
+        addLog(`Updated ${target.name} → ${nextTeam} ${nextRole}.`);
+      }
+      if (hostAction === 'host') {
+        askInlineConfirm(`Transfer host to ${target.name}?`, async () => {
+          await bridge.transferHostDirect(target.id);
+          addLog(`Transferred host to ${target.name}.`);
+        });
+      } else if (hostAction === 'nothost') {
+        askInlineConfirm(`Remove host from ${target.name}?`, async () => {
+          await bridge.transferHostDirect(window.livePlayerId);
+          addLog(`Removed host from ${target.name}.`);
+        });
+      }
+      return;
+    }
+
+    addLog(`Unknown command: ${first}`, 'err');
+  }
+
+  inputEl.addEventListener('input', renderAutocomplete);
+  inputEl.addEventListener('keydown', e => {
+    const acOpen = acEl.classList.contains('open') && acItems.length > 0;
+    if (e.key === 'Tab' && acOpen) {
+      e.preventDefault();
+      acIndex = (acIndex + (e.shiftKey ? acItems.length - 1 : 1)) % acItems.length;
+      renderAutocomplete();
+      return;
+    }
+    if (e.key === 'Enter') {
+      if (acOpen && inputEl.value.split(/\s+/).pop()?.startsWith('@')) {
+        e.preventDefault();
+        applyAutocomplete(acItems[acIndex].insert);
+        return;
+      }
+      e.preventDefault();
+      const val = inputEl.value;
+      inputEl.value = '';
+      acEl.classList.remove('open');
+      runCommand(val);
+    }
+  });
 })();
 </script>
 </body>
