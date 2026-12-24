@@ -15281,6 +15281,8 @@ function toBase26Alpha(num) {
     const cells = Array.from(boardEl.querySelectorAll('.cell'));
     cells.forEach(cell => {
       cell.querySelector('.cell-local-tags')?.remove();
+      delete cell.dataset.localTags;
+      cell.removeAttribute('title');
     });
 
     if (!active) return;
@@ -15308,15 +15310,48 @@ function toBase26Alpha(num) {
       });
     });
 
-cells.forEach((cell, screenIdx) => {
-const tags = tagsByRoot[toRootIndex(screenIdx)];
-if (!tags || !tags.length) return;
-const el = document.createElement('div');
-el.className = 'cell-local-tags';
-el.textContent = tags.join(', ');
-el.title = tags.join(', ');
-cell.appendChild(el);
-});
+    const showTagsPopover = (anchorEl, text) => {
+      document.querySelector('.cell-tags-popover')?.remove();
+      const pop = document.createElement('div');
+      pop.className = 'cell-tags-popover';
+      pop.textContent = text;
+      document.body.appendChild(pop);
+
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = pop.getBoundingClientRect();
+      const left = Math.min(
+        window.innerWidth - popRect.width - 8,
+        Math.max(8, rect.left + rect.width / 2 - popRect.width / 2)
+      );
+      const top = Math.max(8, rect.top - popRect.height - 6);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+
+      const dismiss = () => {
+        pop.remove();
+        document.removeEventListener('pointerdown', dismiss, true);
+      };
+      setTimeout(() => document.addEventListener('pointerdown', dismiss, true), 0);
+    };
+
+    cells.forEach((cell, screenIdx) => {
+      const tags = tagsByRoot[toRootIndex(screenIdx)];
+      if (!tags || !tags.length) return;
+      const fullText = tags.join(', ');
+      cell.title = fullText;
+      cell.dataset.localTags = fullText;
+
+      const el = document.createElement('div');
+      el.className = 'cell-local-tags';
+      el.textContent = fullText;
+      el.title = fullText;
+      el.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showTagsPopover(el, fullText);
+      });
+      cell.appendChild(el);
+    });
 trayEl.replaceChildren();
 const newBox = document.createElement('div');
 newBox.className = 'guesser-new-group';
