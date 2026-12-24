@@ -662,11 +662,12 @@ async function enterDisplayMode(opts) {
       // If there is an active clue, force banner visible
       const clue = window.liveClueState || {};
       if (banner && clue.word) {
-        banner.style.display = 'block';
+        banner.style.display = 'flex';
         banner.style.background = clue.byTeam === 'blue' ? '#0d47a1' : '#b71c1c';
-        banner.textContent = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
-      }
-    } else {
+        const clueTextEl = document.getElementById('live-clue-text');
+        const label = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
+        if (clueTextEl) clueTextEl.textContent = label;
+      } else {
       clueBar.classList.remove('display-clue-on');
     }
   }
@@ -11810,11 +11811,36 @@ function keyUpdate() {
     if (!hasAssassin) {
         document.getElementById('key-count').textContent =
             `${cands.length} layouts matching what’s marked · ${keyFixed.size} marked`;
-        st.innerHTML = keyFixed.size === 0
-            ? 'Choose <b>Majority</b> above, then <b>click the black Assassin cell</b>. Its position alone cuts the field from 160 to about 6.'
-            : 'Now <b>click the black Assassin cell</b>. Marked so far: '
-              + [...keyFixed].map(([i,c]) => `<b>${KEY_CLS[c]}</b>@${+i+1}`).join(', ')
-              + ' — backtrack by clicking a marked cell again.';
+        if (keyFixed.size === 0) {
+            const b1 = document.createElement('b');
+            b1.textContent = 'Majority';
+            const b2 = document.createElement('b');
+            b2.textContent = 'click the black Assassin cell';
+            st.replaceChildren(
+                document.createTextNode('Choose '),
+                b1,
+                document.createTextNode(' above, then '),
+                b2,
+                document.createTextNode('. Its position alone cuts the field from 160 to about 6.')
+            );
+        } else {
+            const b = document.createElement('b');
+            b.textContent = 'click the black Assassin cell';
+            const nodes = [
+                document.createTextNode('Now '),
+                b,
+                document.createTextNode('. Marked so far: ')
+            ];
+            [...keyFixed].forEach(([i, c], idx) => {
+                if (idx > 0) nodes.push(document.createTextNode(', '));
+                const cb = document.createElement('b');
+                cb.textContent = KEY_CLS[c];
+                nodes.push(cb, document.createTextNode(`@${+i + 1}`));
+            });
+            nodes.push(document.createTextNode(' — backtrack by clicking a marked cell again.'));
+            st.replaceChildren(...nodes);
+        }
+
 
         cells.forEach((cell, i) => {
             const wasRevealed = cell.classList.contains('play-active');
@@ -12384,43 +12410,11 @@ function initBoard(cellsData) {
 
         cell.appendChild(textSpan);
 
-cell.addEventListener('click', (e) => {
-  if (window.liveRoomId) {
-    const canVote = !!(window.LiveChat &&
-      typeof window.LiveChat.canVoteNow === 'function' &&
-      window.LiveChat.canVoteNow());
-
-    if (canVote) {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const idx = Number(cell.dataset.index);
-      const word = (cell.querySelector('.cell-text') || cell).textContent.trim();
-      const inChatView = document.body.classList.contains('chat-view-mode');
-
-      if (inChatView) {
-        const input = document.getElementById('live-chat-input');
-        if (input && word) {
-          const cur = input.value.trim();
-          input.value = cur ? (cur + ' ' + word) : word;
-          input.focus();
-        }
-        return;
-      }
-
-      if (Number.isFinite(idx) &&
-          typeof window.LiveChat.toggleReaction === 'function') {
-        window.LiveChat.toggleReaction(idx);
-      }
-      return;
-    }
-
-    // Live players, including the host, cannot open the color modal.
-    if (window.liveRole !== 'spymaster') {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
+cell.addEventListener('click', (e) => {cell.addEventListener('click', (e) => {
+  if (window.liveRoomId && window.liveRole !== 'spymaster') {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
   }
   handleCellClick(cell);
 });
@@ -12892,30 +12886,51 @@ function renderThinkPanel(cells, mode, team) {
 
     const fill = (id, arr) => {
         const ul = document.getElementById(id);
-        ul.innerHTML = arr.length
-            ? arr.map(w => `<li>${escapeHTML(w)}</li>`).join('')
-            : '<li class="empty" style="list-style:none;margin-left:-16px;">— none —</li>';
+        if (!ul) return;
+        ul.replaceChildren();
+        if (!arr.length) {
+            const empty = document.createElement('li');
+            empty.className = 'empty';
+            empty.style.cssText = 'list-style:none;margin-left:-16px;';
+            empty.textContent = '— none —';
+            ul.appendChild(empty);
+            return;
+        }
+        arr.forEach(w => {
+            const li = document.createElement('li');
+            li.textContent = w;
+            ul.appendChild(li);
+        });
     };
     fill('list-red',   groups.red);
     fill('list-blue',  groups.blue);
     fill('list-beige', groups.white);
 
     const other = team === 'red' ? 'blue' : 'red';
-    document.getElementById('tc-red-h').textContent  = 'Red'  + (team === 'red'  ? ' (yours)' : '');
-    document.getElementById('tc-blue-h').textContent = 'Blue' + (team === 'blue' ? ' (yours)' : '');
-    document.getElementById('tc-red').classList.toggle('mine',  team === 'red');
-    document.getElementById('tc-blue').classList.toggle('mine', team === 'blue');
+    const tcRedH = document.getElementById('tc-red-h');
+    const tcBlueH = document.getElementById('tc-blue-h');
+    if (tcRedH) tcRedH.textContent = teamLabel('red') + (team === 'red' ? ' (yours)' : '');
+    if (tcBlueH) tcBlueH.textContent = teamLabel('blue') + (team === 'blue' ? ' (yours)' : '');
+    document.getElementById('tc-red')?.classList.toggle('mine', team === 'red');
+    document.getElementById('tc-blue')?.classList.toggle('mine', team === 'blue');
 
-    document.getElementById('think-summary').textContent =
-        `${groups[team].length} yours · ${groups[other].length} theirs · ${groups.white.length} bystander · ${groups.black.length} assassin`;
+    const summary = document.getElementById('think-summary');
+    if (summary) {
+        const mine = (team === 'red' || team === 'blue') ? groups[team].length : 0;
+        const theirs = (team === 'red' || team === 'blue') ? groups[other].length : 0;
+        summary.textContent =
+            `${mine} yours · ${theirs} theirs · ${groups.white.length} bystander · ${groups.black.length} assassin`;
+    }
 
+    const spyAction = document.getElementById('spy-action');
     const showPanel = picked.length > 0 ||
-        (mode === 'spymaster' && document.getElementById('spy-action').value === 'think');
-    document.getElementById('think-panel').classList.toggle('open', showPanel);
+        (mode === 'spymaster' && spyAction && spyAction.value === 'think');
+    document.getElementById('think-panel')?.classList.toggle('open', showPanel);
 
     const banner = document.getElementById('assassin-banner');
-    banner.classList.toggle('open', groups.black.length > 0);
-    document.getElementById('assassin-word').textContent = groups.black.join('  ·  ');
+    if (banner) banner.classList.toggle('open', groups.black.length > 0);
+    const aw = document.getElementById('assassin-word');
+    if (aw) aw.textContent = groups.black.join('  ·  ');
 }
 
 function escapeHTML(s) {
@@ -13322,10 +13337,7 @@ if (mbar) mbar.addEventListener('click', e => {
 function uiSync() {
     const val  = id => { const e = document.getElementById(id); return e ? e.value : ''; };
     const show = (id, on) => { const e = document.getElementById(id); if (e) e.classList.toggle('shown', on); };
-
     const l1   = val('op1');
-    const sec  = val('op2-adv');
-
     const setup = l1 === 'setup', adv = l1 === 'advanced', host = l1 === 'host';
 
     if (host && !localStorage.getItem('termkryt-player-name')) {
@@ -13374,8 +13386,7 @@ function uiSync() {
         keyAssistActive = false;
         mode = (window.liveRoomId && window.liveRole === 'spymaster') ? 'spymaster' : 'player';
     } else if (adv) {
-        mode = (sec === 'colors') ? 'color'
-             : (sec === 'data')   ? 'dataIO' : 'text';
+        mode = 'text';
         keyAssistActive = false;
     } else if (setup) {
         mode = keyAssistActive ? 'keyassist' : 'text';
@@ -14810,9 +14821,11 @@ window.enterDisplayMode = async function (opts) {
       if (typeof renderLiveClueUI === 'function') renderLiveClueUI();
       const clue = window.liveClueState || {};
       if (banner && clue.word) {
-        banner.style.display = 'block';
+        banner.style.display = 'flex';
         banner.style.background = clue.byTeam === 'blue' ? 'var(--t2-solid)' : 'var(--t1-solid)';
-        banner.textContent = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
+        const clueTextEl = document.getElementById('live-clue-text');
+        const label = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
+        if (clueTextEl) clueTextEl.textContent = label;
       }
     } else {
       clueBar.classList.remove('display-clue-on');
