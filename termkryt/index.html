@@ -217,6 +217,7 @@
     <span id="live-clue-text"></span>
     <button type="button" id="btn-pass-turn" class="live-pass-chip" style="display:none;">⏭️ Pass</button>
   </div>
+  <span id="live-turn-timer" style="display:none; margin:6px 4px 0; padding:6px 12px; border-radius:999px; background:#222; color:#fff; font:700 13px/1 system-ui, monospace; vertical-align:middle;"></span>
   <button type="button" id="btn-give-clue" style="display:none; margin-top:6px; padding:8px 16px; font-size:14px; font-weight:600; border-radius:8px; border:1px solid #ccc; background:#fff; cursor:pointer;">🧶 Give Clue</button>
 </div>
 
@@ -494,6 +495,41 @@ function getAutoAssignmentSettings(settings = {}) {
   };
 }
 
+const DEFAULT_TURN_TIMER = {
+  enabled: false,
+  spySeconds: 90,
+  guessSeconds: 60,
+  phase: null,
+  deadline: null
+};
+
+function normalizeTurnTimer(raw = {}) {
+  const clamp = (v, fallback) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.max(10, Math.min(600, n)) : fallback;
+  };
+  return {
+    enabled: !!raw.enabled,
+    spySeconds: clamp(raw.spySeconds, 90),
+    guessSeconds: clamp(raw.guessSeconds, 60),
+    phase: raw.phase === 'spymaster' || raw.phase === 'guess' ? raw.phase : null,
+    deadline: Number.isFinite(Number(raw.deadline)) ? Number(raw.deadline) : null
+  };
+}
+
+function buildArmedTurnTimer(existingTimer, phase) {
+  const cfg = normalizeTurnTimer(existingTimer || {});
+  if (!cfg.enabled) {
+    return { ...cfg, phase: null, deadline: null };
+  }
+  const secs = phase === 'guess' ? cfg.guessSeconds : cfg.spySeconds;
+  return {
+    ...cfg,
+    phase,
+    deadline: Date.now() + secs * 1000
+  };
+}
+
 /** Always keep the FULL settings object (clue, chat, etc.). Never strip it. */
 function mergeRoomSettings(existing = {}, patch = {}) {
   return {
@@ -501,7 +537,10 @@ function mergeRoomSettings(existing = {}, patch = {}) {
     ...patch,
     // nested objects that must survive partial writes
     clue: patch.clue !== undefined ? patch.clue : (existing?.clue ?? null),
-    chat: patch.chat !== undefined ? patch.chat : (existing?.chat ?? null)
+    chat: patch.chat !== undefined ? patch.chat : (existing?.chat ?? null),
+    turnTimer: patch.turnTimer !== undefined
+      ? normalizeTurnTimer(patch.turnTimer)
+      : normalizeTurnTimer(existing?.turnTimer || DEFAULT_TURN_TIMER)
   };
 }
 
@@ -4199,12 +4238,17 @@ async function publishLiveClueState(clueState) {
     return;
   }
 
-  const settings = mergeRoomSettings(room?.settings || {}, { clue: clueState });
+  const nextPhase = (clueState && clueState.word && clueState.byTeam) ? 'guess' : 'spymaster';
+  const settings = mergeRoomSettings(room?.settings || {}, {
+    clue: clueState,
+    turnTimer: buildArmedTurnTimer(room?.settings?.turnTimer, nextPhase)
+  });
   settings.gameReview = appendReviewTurn(
     room?.settings?.gameReview,
     clueState
   );
   liveRoomSettings = settings;   // keep local copy complete
+
 
   const { data, error } = await sb
     .from('rooms')
@@ -4264,7 +4308,8 @@ window.clearLiveClueForNewBoard = async function clearLiveClueForNewBoard() {
       .single();
 
     const settings = mergeRoomSettings(room?.settings || liveRoomSettings || {}, {
-      clue: clueState
+      clue: clueState,
+      turnTimer: buildArmedTurnTimer(room?.settings?.turnTimer, 'spymaster')
     });
     settings.gameReview = { rounds: [] };
     liveRoomSettings = settings;
@@ -5793,6 +5838,7 @@ async function startNewLiveGame() {
     ...(room.settings || {}),
     spymasterRotationIndex: nextRotationIndex,
     clue: { word: null, number: null, byTeam: null, turnTeam },
+    turnTimer: buildArmedTurnTimer(room.settings?.turnTimer, 'spymaster'),
     gameReview: { rounds: [] },
     chat: {
       ...(room.settings?.chat || {}),
@@ -7255,7 +7301,56 @@ function renderPlayersPanel(players = {}) {
       }
     });
     grpBots.appendChild(kickBotsBtn);
-    grpRules.append(turnOrderLbl, autoFlipLbl, pctRow, guessRow, summaryModeLabel, summaryButton);
+    const curTimer = normalizeTurnTimer(liveRoomSettings?.turnTimer);
+
+    const timerEnableLbl = document.createElement('label');
+    const timerEnableCb = document.createElement('input');
+    timerEnableCb.type = 'checkbox';
+    timerEnableCb.checked = curTimer.enabled;
+    timerEnableCb.addEventListener('change', () => {
+      setTurnTimerConfig({ enabled: timerEnableCb.checked });
+    });
+    timerEnableLbl.append(timerEnableCb, document.createTextNode(' Sand timer mode'));
+
+    const spyTimerLbl = document.createElement('label');
+    spyTimerLbl.appendChild(document.createTextNode('Clue timer (s) '));
+    const spyTimerInput = document.createElement('input');
+    spyTimerInput.type = 'number';
+    spyTimerInput.min = '10';
+    spyTimerInput.max = '600';
+    spyTimerInput.step = '5';
+    spyTimerInput.value = String(curTimer.spySeconds);
+    spyTimerInput.style.width = '64px';
+    spyTimerInput.addEventListener('change', () => {
+      setTurnTimerConfig({ spySeconds: spyTimerInput.value });
+    });
+    spyTimerLbl.appendChild(spyTimerInput);
+
+    const guessTimerLbl = document.createElement('label');
+    guessTimerLbl.appendChild(document.createTextNode('Guess timer (s) '));
+    const guessTimerInput = document.createElement('input');
+    guessTimerInput.type = 'number';
+    guessTimerInput.min = '10';
+    guessTimerInput.max = '600';
+    guessTimerInput.step = '5';
+    guessTimerInput.value = String(curTimer.guessSeconds);
+    guessTimerInput.style.width = '64px';
+    guessTimerInput.addEventListener('change', () => {
+      setTurnTimerConfig({ guessSeconds: guessTimerInput.value });
+    });
+    guessTimerLbl.appendChild(guessTimerInput);
+
+    grpRules.append(
+      turnOrderLbl,
+      autoFlipLbl,
+      pctRow,
+      guessRow,
+      timerEnableLbl,
+      spyTimerLbl,
+      guessTimerLbl,
+      summaryModeLabel,
+      summaryButton
+    );
 
     advanced.appendChild(advBody);
   }
@@ -8636,12 +8731,98 @@ function ensureLivePlayerName() {
   Object.defineProperty(window, 'liveTeam', { get() { return liveTeam; }, configurable: true });
   Object.defineProperty(window, 'liveRole', { get() { return liveRole; }, configurable: true });
   Object.defineProperty(window, 'liveChannel', { get() { return liveChannel; }, configurable: true });
+  let lastExpiredDeadline = null;
+
+  function detectCurrentTimerPhase() {
+    const clue = window.liveClueState || {};
+    const chatState = window.LiveChat?.getState?.() || {};
+    const hasClue = !!(clue.word && String(clue.word).trim() !== '' && clue.byTeam);
+    return (hasClue && !chatState.turnLocked) ? 'guess' : 'spymaster';
+  }
+
+  async function setTurnTimerConfig(patch = {}) {
+    if (!liveIsHost || !liveRoomId) return false;
+    const { data: room } = await sb
+      .from('rooms')
+      .select('settings')
+      .eq('id', liveRoomId)
+      .single();
+    const merged = normalizeTurnTimer({
+      ...(room?.settings?.turnTimer || liveRoomSettings?.turnTimer || DEFAULT_TURN_TIMER),
+      ...patch
+    });
+    const armed = merged.enabled
+      ? buildArmedTurnTimer(merged, detectCurrentTimerPhase())
+      : { ...merged, phase: null, deadline: null };
+    const nextSettings = mergeRoomSettings(room?.settings || liveRoomSettings || {}, {
+      turnTimer: armed
+    });
+    liveRoomSettings = nextSettings;
+    return publishLivePatch({ settings: nextSettings });
+  }
+
+  async function handleTurnTimerExpired(expiredDeadline) {
+    if (!liveIsHost || !liveRoomId || lastExpiredDeadline === expiredDeadline) return;
+    lastExpiredDeadline = expiredDeadline;
+    if (typeof isLiveGameOver === 'function' && isLiveGameOver()) return;
+
+    const clue = window.liveClueState || {};
+    const phase = detectCurrentTimerPhase();
+
+    if (phase === 'guess' && clue.byTeam) {
+      if (typeof recordLiveReviewPass === 'function') await recordLiveReviewPass();
+      if (typeof window.LiveChat?.endGuessTurn === 'function') await window.LiveChat.endGuessTurn();
+      const nextTeam = clue.turnTeam || oppositeTeam(clue.byTeam);
+      const nextState = { word: null, number: null, byTeam: null, turnTeam: nextTeam };
+      window.liveClueState = nextState;
+      await publishLiveClueState(nextState);
+    } else {
+      const curTeam = (clue.turnTeam === 'red' || clue.turnTeam === 'blue')
+        ? clue.turnTeam
+        : majorityTeamFromFlag(!!window.lastRedHasMore);
+      const nextTeam = oppositeTeam(curTeam);
+      const nextState = { word: null, number: null, byTeam: null, turnTeam: nextTeam };
+      window.liveClueState = nextState;
+      await publishLiveClueState(nextState);
+    }
+  }
+
+  function tickTurnTimerUI() {
+    const el = document.getElementById('live-turn-timer');
+    if (!el) return;
+    const gameOver = typeof isLiveGameOver === 'function' && isLiveGameOver();
+    const timer = normalizeTurnTimer(liveRoomSettings?.turnTimer);
+
+    if (!liveRoomId || liveHasExitedRoom || gameOver || !timer.enabled || !timer.deadline) {
+      el.style.display = 'none';
+      return;
+    }
+
+    const remainMs = Math.max(0, timer.deadline - Date.now());
+    const totalSec = Math.ceil(remainMs / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = String(totalSec % 60).padStart(2, '0');
+    const icon = timer.phase === 'guess' ? '⏳' : '⌛';
+
+    el.textContent = `${icon} ${mins}:${secs}`;
+    el.style.background = totalSec <= 10 ? '#b71c1c' : totalSec <= 20 ? '#e65100' : '#222';
+    el.style.color = '#fff';
+    el.style.display = 'inline-block';
+
+    if (remainMs <= 0 && liveIsHost) {
+      handleTurnTimerExpired(timer.deadline);
+    }
+  }
+
+  setInterval(tickTurnTimerUI, 250);
+
   window.TermKrytConsoleBridge = {
     setPlayerRole,
     kickLivePlayer,
     swapLiveTeams,
     hostGrantTurn,
     startNewLiveGame,
+    setTurnTimerConfig,
     addBotPlayer,
     antiClankerism,
     saveBotApiKey,
@@ -16296,7 +16477,8 @@ document.addEventListener('DOMContentLoaded', render);
     if (role === 'host') {
       base.push(
         'kick', 'promote', 'demote', 'rename', 'mute', 'pair',
-        'turn', 'swap teams', 'api', 'spawn'
+        'turn', 'timer on', 'timer off', 'timer sm', 'timer g',
+        'swap teams', 'api', 'spawn'
       );
     }
     return base;
@@ -16881,6 +17063,23 @@ document.addEventListener('DOMContentLoaded', render);
         await bridge.addBotPlayer(provider);
       }
       addLog(`Spawned ${count} ${alias}.`);
+      return;
+    }
+
+    if (first === 'timer') {
+      const sub = (words[1] || '').toLowerCase();
+      if (sub === 'on' || sub === 'off') {
+        await bridge.setTurnTimerConfig({ enabled: sub === 'on' });
+        addLog(`Sand timer ${sub}.`);
+        return;
+      }
+      if ((sub === 'spy' || sub === 'guess') && /^\d+$/.test(words[2] || '')) {
+        const secs = Math.max(10, Math.min(600, Number(words[2])));
+        await bridge.setTurnTimerConfig(sub === 'spy' ? { spySeconds: secs } : { guessSeconds: secs });
+        addLog(`Set ${sub} timer to ${secs}s.`);
+        return;
+      }
+      addLog('Use timer on|off or timer spy|guess <10-600>.', 'err');
       return;
     }
 
