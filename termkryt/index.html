@@ -382,13 +382,14 @@ function applyTeamThemes(themes) {
   const t2 = buildPaletteFromRgb(blueEntry.rgb, blueEntry.label);
   const r = document.documentElement.style;
 
+  const svgNs = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
   const svgUrl = svg => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   const diamondSvg = color =>
-    `<svg xmlns="http://w3.org" viewBox="0 0 12 12"><polygon points="6,1 11,6 6,11 1,6" fill="${color}"/></svg>`;
+    `<svg xmlns="${svgNs}" viewBox="0 0 12 12"><polygon points="6,1 11,6 6,11 1,6" fill="${color}"/></svg>`;
   const circleSvg = color =>
-    `<svg xmlns="http://w3.org" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="${color}"/></svg>`;
+    `<svg xmlns="${svgNs}" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="${color}"/></svg>`;
   const assassinXSvg =
-    `<svg xmlns="http://w3.org" viewBox="0 0 12 12"><path d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+    `<svg xmlns="${svgNs}" viewBox="0 0 12 12"><path d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
   [['1', t1], ['2', t2]].forEach(([n, t]) => {
     r.setProperty(`--t${n}-bg`, t.bg);
