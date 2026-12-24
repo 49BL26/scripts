@@ -406,9 +406,21 @@ function applyTeamThemes(themes) {
 
   window.syncRevealOrbitMarks = function (root = document) {
     const isTall = !!window.isFlipped;
-    const topBottomCount = isTall ? 3 : 4;
-    const leftRightCount = isTall ? 4 : 3;
-    const total = (topBottomCount + leftRightCount) * 2;
+    const horizCount = isTall ? 3 : 4;
+    const vertCount = isTall ? 4 : 3;
+    const layoutKey = `${horizCount}x${vertCount}`;
+
+    const coords = [];
+    for (let c = 0; c < horizCount; c++) {
+      const x = c / (horizCount - 1);
+      coords.push([x, 0]);
+      coords.push([x, 1]);
+    }
+    for (let r = 1; r < vertCount - 1; r++) {
+      const y = r / (vertCount - 1);
+      coords.push([0, y]);
+      coords.push([1, y]);
+    }
 
     root.querySelectorAll('#board .cell, .game-over-cell').forEach(cell => {
       const color = ['red', 'blue', 'black'].find(c => cell.classList.contains(c));
@@ -420,20 +432,20 @@ function applyTeamThemes(themes) {
         return;
       }
 
-      if (ring && Number(ring.dataset.count) === total) return;
+      if (ring && ring.dataset.layout === layoutKey) return;
       if (ring) ring.remove();
 
       ring = document.createElement('span');
       ring.className = 'reveal-orbit';
-      ring.dataset.count = String(total);
+      ring.dataset.layout = layoutKey;
       ring.setAttribute('aria-hidden', 'true');
 
-      for (let i = 0; i < total; i++) {
-        const dot = document.createElement('i');
-        dot.style.setProperty('--orbit-i', String(i));
-        dot.style.setProperty('--orbit-n', String(total));
-        ring.appendChild(dot);
-      }
+      coords.forEach(([x, y]) => {
+        const mark = document.createElement('i');
+        mark.style.setProperty('--mx', String(x));
+        mark.style.setProperty('--my', String(y));
+        ring.appendChild(mark);
+      });
       cell.appendChild(ring);
     });
   };
