@@ -667,7 +667,8 @@ async function enterDisplayMode(opts) {
         const clueTextEl = document.getElementById('live-clue-text');
         const label = `🧶 ${teamLabel(clue.byTeam).toUpperCase()}: “${clue.word}” — ${clue.number}`;
         if (clueTextEl) clueTextEl.textContent = label;
-      } else {
+      }
+    } else {
       clueBar.classList.remove('display-clue-on');
     }
   }
@@ -12410,7 +12411,7 @@ function initBoard(cellsData) {
 
         cell.appendChild(textSpan);
 
-cell.addEventListener('click', (e) => {cell.addEventListener('click', (e) => {
+cell.addEventListener('click', (e) => {
   if (window.liveRoomId && window.liveRole !== 'spymaster') {
     e.preventDefault();
     e.stopPropagation();
