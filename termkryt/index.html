@@ -524,8 +524,8 @@ function rotateCellsArray(cells, turns) {
   return next;
 }
 
-function cycleLocalBoardRotation() {
-  if (liveIsHost) return;
+function cycleLocalBoardRotation(allowHost = false) {
+  if (liveIsHost && !allowHost) return;
 
   // Read current cells from the DOM (whatever is on screen now)
   const current = Array.from(document.querySelectorAll('#board .cell')).map(c => ({
@@ -545,6 +545,7 @@ function cycleLocalBoardRotation() {
 
   updateLocalRotationButton();
 }
+
 
 window.cycleLocalBoardRotation = cycleLocalBoardRotation;
 window.getLocalBoardRotation = function () { return localBoardRotation; };
@@ -8646,6 +8647,106 @@ function ensureLivePlayerName() {
   Object.defineProperty(window, 'liveTeam', { get() { return liveTeam; }, configurable: true });
   Object.defineProperty(window, 'liveRole', { get() { return liveRole; }, configurable: true });
   Object.defineProperty(window, 'liveChannel', { get() { return liveChannel; }, configurable: true });
+  window.TermKrytConsoleBridge = {
+    setPlayerRole,
+    kickLivePlayer,
+    swapLiveTeams,
+    hostGrantTurn,
+    startNewLiveGame,
+    addBotPlayer,
+    antiClankerism,
+    saveBotApiKey,
+    getSavedBotKeys,
+    openPairSpymastersModal,
+    renamePlayerDirect: async (playerId, newName) => {
+      if (!liveIsHost || !liveRoomId || !playerId) return false;
+      const { data: room, error } = await sb.from('rooms').select('players').eq('id', liveRoomId).single();
+      if (error || !room?.players?.[playerId]) return false;
+      const players = { ...(room.players || {}) };
+      const unique = makeUniqueLiveName(newName, players, playerId);
+      if (!unique) return false;
+      players[playerId] = {
+        ...players[playerId],
+        name: unique,
+        charIcon: typeof assignCharIcon === 'function' ? assignCharIcon(unique) : players[playerId].charIcon
+      };
+      return publishLivePatch({ players });
+    },
+    transferHostDirect: async (playerId) => {
+      if (!liveIsHost || !liveRoomId || !playerId || playerId === livePlayerId) return false;
+      const { data: room, error } = await sb.from('rooms').select('host_id, players').eq('id', liveRoomId).single();
+      if (error || !room?.players?.[playerId] || room.host_id !== livePlayerId) return false;
+      const players = { ...room.players };
+      Object.keys(players).forEach(id => {
+        players[id] = { ...players[id], isHost: id === playerId };
+      });
+      return publishLivePatch({ host_id: playerId, players });
+    },
+    pairPlayersForRound1: async (idA, idB, team) => {
+      if (!liveIsHost || !liveRoomId) return false;
+      const { data: room } = await sb.from('rooms').select('players, settings').eq('id', liveRoomId).single();
+      if (!room) return false;
+      const existing = Array.isArray(room.settings?.spymasterSchedule) ? room.settings.spymasterSchedule.slice() : [];
+      const slot0 = { ...(existing[0] || { red: '', blue: '' }) };
+      slot0[team] = idA;
+      existing[0] = slot0;
+      const nextPlayers = { ...(room.players || {}) };
+      if (nextPlayers[idA]) nextPlayers[idA] = normalizePlayerState(nextPlayers[idA], { team, role: 'spymaster' });
+      if (nextPlayers[idB]) nextPlayers[idB] = normalizePlayerState(nextPlayers[idB], { team, role: 'player' });
+      const nextSettings = mergeRoomSettings(room.settings || {}, {
+        spymasterSchedule: existing,
+        spymasterRotationIndex: 0
+      });
+      return publishLivePatch({ players: nextPlayers, settings: nextSettings });
+    },
+    setCurtainWithPin: async (enable, pin) => {
+      if (enable) {
+        if (!/^\d{4}$/.test(String(pin || ''))) return { ok: false, msg: 'PIN must be 4 digits.' };
+        spyCurtainPin = String(pin);
+        try { sessionStorage.setItem(SPY_CURTAIN_PIN_KEY, spyCurtainPin); } catch (e) {}
+        spyCurtainLocked = true;
+        updateSpyCurtainUI();
+        if (liveRoomId && livePlayerId) await syncSpyCurtainToRoom(spyCurtainPin);
+        return { ok: true, msg: 'Curtain locked.' };
+      }
+      if (String(pin || '') !== spyCurtainPin) return { ok: false, msg: 'Incorrect 4-digit PIN.' };
+      spyCurtainLocked = false;
+      updateSpyCurtainUI();
+      if (liveRoomId && livePlayerId) await syncSpyCurtainToRoom(null);
+      return { ok: true, msg: 'Curtain unlocked.' };
+    },
+    submitClueDirect: async (word, number) => {
+      if (liveRoomId && liveRole === 'spymaster') {
+        const nextTeam = oppositeTeam(liveTeam);
+        const nextState = { word, number, byTeam: liveTeam, turnTeam: nextTeam, createdAt: Date.now() };
+        window.liveClueState = nextState;
+        botRoundConsensusRounds.clear();
+        botGuessQueue.clear();
+        if (typeof window.LiveChat?.clearAllReactions === 'function') await window.LiveChat.clearAllReactions();
+        if (typeof window.LiveChat?.startGuessRound === 'function') await window.LiveChat.startGuessRound(number);
+        await publishLiveClueState(nextState);
+        if (typeof scheduleBotFollowUp === 'function') scheduleBotFollowUp(700);
+        return true;
+      }
+      window.liveClueState = {
+        word,
+        number,
+        byTeam: document.getElementById('spy-team')?.value || 'red',
+        turnTeam: oppositeTeam(document.getElementById('spy-team')?.value || 'red'),
+        createdAt: Date.now()
+      };
+      return true;
+    },
+    sendChatDirect: async (text) => {
+      const input = document.getElementById('live-chat-input');
+      const form = document.getElementById('live-chat-form');
+      if (!input || !form || input.disabled) return false;
+      input.value = text;
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    }
+  };
+
   Object.defineProperty(window, 'liveIsHost', { get() { return liveIsHost; }, configurable: true });
   Object.defineProperty(window, 'liveRoomSettings', { get() { return liveRoomSettings; }, configurable: true });
 })();
@@ -15611,10 +15712,718 @@ trayEl.addEventListener('touchstart', onTrayDown, { passive: true });
 document.addEventListener('touchmove', onMove, { passive: false });
 document.addEventListener('touchend', onUp);
 document.addEventListener('touchcancel', cleanupDrag);
-window.GuesserGroups = { render };
+function classifyRootCard(rootIdx, rawSpec) {
+  const fresh = loadStore();
+  const spec = String(rawSpec || '').trim();
+  if (!spec) return 0;
+
+  if (spec === '-') {
+    fresh.groups.forEach(g => {
+      g.cards = (g.cards || []).filter(idx => idx !== rootIdx);
+    });
+    saveStore(fresh);
+    render();
+    return 1;
+  }
+
+  const branches = spec.split('&').map(s => s.trim()).filter(Boolean);
+  let touched = 0;
+
+  branches.forEach(branch => {
+    const isRemove = branch.startsWith('-');
+    const clean = isRemove ? branch.slice(1).trim() : branch;
+    if (!clean) return;
+
+    if (isRemove) {
+      const parts = parsePathParts(clean);
+      if (!parts.length) return;
+      const targetTag = formatTag(parts[parts.length - 1]);
+      fresh.groups.forEach(g => {
+        if (formatTag(g.name) === targetTag) {
+          g.cards = (g.cards || []).filter(idx => idx !== rootIdx);
+          touched++;
+        }
+      });
+    } else {
+      const leaves = ensureGroupPaths(fresh, clean, null);
+      leaves.forEach(leaf => {
+        if (!leaf.cards.includes(rootIdx)) leaf.cards.push(rootIdx);
+        touched++;
+      });
+    }
+  });
+
+  saveStore(fresh);
+  render();
+  return touched;
+}
+
+window.GuesserGroups = { render, classifyRootCard, toRootIndex };
 document.addEventListener('DOMContentLoaded', render);
 })();
 </script>
+<script>
+(function () {
+  'use strict';
+
+  const CONSOLE_LINES_KEY = 'termkryt-cli-lines';
+  const CONSOLE_OPEN_KEY = 'termkryt-cli-open';
+  const MASK_API_KEY = '"****************************************"';
+  const BOT_ALIAS_TO_PROVIDER = {
+    grobot: 'groq',
+    gembot: 'gemini',
+    cloudbot: 'cloudflare',
+    dribbot: 'nvidia',
+    dotbot: 'openai',
+    rootbot: 'openrouter',
+    manbot: 'manual'
+  };
+  const VALID_PROVIDERS = new Set(Object.values(BOT_ALIAS_TO_PROVIDER));
+
+  let visibleLines = Math.max(1, Math.min(20, Number(localStorage.getItem(CONSOLE_LINES_KEY)) || 4));
+  let isOpen = localStorage.getItem(CONSOLE_OPEN_KEY) === '1';
+  let pendingConfirm = null;
+  let logEntries = [];
+  let acItems = [];
+  let acIndex = 0;
+
+  const dock = document.createElement('div');
+  dock.id = 'cli-dock';
+  dock.className = isOpen ? 'open' : '';
+
+  const dragBar = document.createElement('div');
+  dragBar.id = 'cli-resize-bar';
+  dragBar.title = 'Drag to adjust visible lines';
+
+  const logEl = document.createElement('div');
+  logEl.id = 'cli-log';
+
+  const acEl = document.createElement('div');
+  acEl.id = 'cli-autocomplete';
+
+  const inputRow = document.createElement('div');
+  inputRow.id = 'cli-input-row';
+
+  const promptEl = document.createElement('span');
+  promptEl.id = 'cli-prompt';
+  promptEl.textContent = '>';
+
+  const inputEl = document.createElement('input');
+  inputEl.id = 'cli-input';
+  inputEl.type = 'text';
+  inputEl.autocomplete = 'off';
+  inputEl.spellcheck = false;
+  inputEl.placeholder = 'Type command (@ for players, Tab to complete)';
+
+  inputRow.append(promptEl, inputEl);
+  dock.append(dragBar, acEl, logEl, inputRow);
+  document.body.appendChild(dock);
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.id = 'cli-mode-toggle';
+  toggleBtn.textContent = '>_';
+  toggleBtn.title = 'Toggle desktop command mode';
+  toggleBtn.addEventListener('click', () => {
+    isOpen = !isOpen;
+    dock.classList.toggle('open', isOpen);
+    localStorage.setItem(CONSOLE_OPEN_KEY, isOpen ? '1' : '0');
+    if (isOpen) inputEl.focus();
+  });
+  document.querySelector('.top-nav-row')?.appendChild(toggleBtn);
+
+  function syncLogHeight() {
+    logEl.style.height = `calc(${visibleLines} * 1.45em + 8px)`;
+    localStorage.setItem(CONSOLE_LINES_KEY, String(visibleLines));
+  }
+  syncLogHeight();
+
+  dragBar.addEventListener('mousedown', e => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startLines = visibleLines;
+    const onMove = ev => {
+      const delta = Math.round((startY - ev.clientY) / 20);
+      visibleLines = Math.max(1, Math.min(20, startLines + delta));
+      syncLogHeight();
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+
+  function redactCommandForLog(raw) {
+    let out = String(raw || '').trim();
+    if (/^curtain\s+(on|off)\s+\S+/i.test(out)) {
+      out = out.replace(/^(curtain\s+(?:on|off)\s+)\S+/i, '$1***');
+    }
+    if (/^api\s+\S+\s+"[^"]*"/i.test(out)) {
+      out = out.replace(/^(api\s+\S+\s+)"[^"]*"/i, `$1${MASK_API_KEY}`);
+    }
+    return out;
+  }
+
+  function addLog(text, kind = 'info') {
+    logEntries.push({ text, kind });
+    if (logEntries.length > 200) logEntries.shift();
+    const row = document.createElement('div');
+    row.className = `cli-line cli-${kind}`;
+    row.textContent = text;
+    logEl.appendChild(row);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function getActiveRole() {
+    if (window.liveRoomId) {
+      if (window.liveIsHost) return 'host';
+      if (window.liveRole === 'spymaster') return 'spymaster';
+      return 'guesser';
+    }
+    const op = document.getElementById('op1')?.value;
+    if (op === 'spymaster') return 'spymaster';
+    return 'host';
+  }
+
+  function getPlayersList() {
+    const map = window.lastKnownPlayers || {};
+    return Object.entries(map).map(([id, p]) => ({
+      id,
+      name: p?.name || 'Player',
+      team: p?.team || 'beige',
+      role: p?.role || 'player'
+    }));
+  }
+
+  function findPlayerByToken(tok) {
+    const clean = String(tok || '').replace(/^@/, '').toLowerCase();
+    if (!clean) return null;
+    const list = getPlayersList();
+    return list.find(p => p.name.toLowerCase() === clean) ||
+      list.find(p => p.name.toLowerCase().startsWith(clean)) ||
+      null;
+  }
+
+  function resolveLocalCell(token) {
+    const cells = Array.from(document.querySelectorAll('#board .cell'));
+    if (cells.length !== 25) return null;
+    const clean = String(token || '').trim().toUpperCase();
+    const coord = clean.match(/^([A-E])([1-5])$/);
+    if (coord) {
+      const col = coord[1].charCodeAt(0) - 65;
+      const row = Number(coord[2]) - 1;
+      const screenIdx = row * 5 + col;
+      return { cell: cells[screenIdx], screenIdx };
+    }
+    const idx = cells.findIndex(
+      c => (c.querySelector('.cell-text')?.textContent || '').trim().toUpperCase() === clean
+    );
+    return idx >= 0 ? { cell: cells[idx], screenIdx: idx } : null;
+  }
+
+  function resolveTeamSlot(token) {
+    const t = String(token || '').toLowerCase();
+    const t1 = (window.teamLabel?.('red') || 'red').toLowerCase();
+    const t2 = (window.teamLabel?.('blue') || 'blue').toLowerCase();
+    if (t === '1' || t === 'team1' || t === 'red' || t === t1) return 'red';
+    if (t === '2' || t === 'team2' || t === 'blue' || t === t2) return 'blue';
+    return null;
+  }
+
+  function getCuratedSuggestions() {
+    const role = getActiveRole();
+    const base = ['vote', 'pass', 'classify', 'board rotate', 'chat:', 'lines', '<', '>'];
+    if (role === 'spymaster' || role === 'host') {
+      base.push(
+        'clue', 'mark', 'mark clear', 'curtain on', 'curtain off',
+        'board new', 'board clear', 'board invert', 'cards rotate',
+        'flip h', 'flip v', 'flip cards', 'words load', 'key apply',
+        'ban', 'ban wipe', 'scan words'
+      );
+    }
+    if (role === 'host') {
+      base.push(
+        'kick', 'promote', 'demote', 'rename', 'mute', 'pair',
+        'turn', 'swap teams', 'api', 'spawn'
+      );
+    }
+    return base;
+  }
+
+  function renderAutocomplete() {
+    const val = inputEl.value;
+    const cursorWord = val.slice(0, inputEl.selectionStart || val.length).split(/\s+/).pop() || '';
+    acItems = [];
+
+    if (cursorWord.startsWith('@')) {
+      const q = cursorWord.slice(1).toLowerCase();
+      acItems = getPlayersList()
+        .filter(p => p.name.toLowerCase().includes(q))
+        .map(p => ({ insert: '@' + p.name, label: `@${p.name} (${p.team} · ${p.role})` }));
+    } else if (val.trim() && !val.includes(' ')) {
+      const q = val.trim().toLowerCase();
+      acItems = getCuratedSuggestions()
+        .filter(cmd => cmd.startsWith(q))
+        .map(cmd => ({ insert: cmd, label: cmd }));
+    }
+
+    acEl.replaceChildren();
+    if (!acItems.length) {
+      acEl.classList.remove('open');
+      return;
+    }
+    acIndex = Math.min(acIndex, acItems.length - 1);
+    acItems.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cli-ac-item' + (idx === acIndex ? ' active' : '');
+      btn.textContent = item.label;
+      btn.addEventListener('mousedown', e => {
+        e.preventDefault();
+        applyAutocomplete(item.insert);
+      });
+      acEl.appendChild(btn);
+    });
+    acEl.classList.add('open');
+  }
+
+  function applyAutocomplete(insertText) {
+    const pos = inputEl.selectionStart || inputEl.value.length;
+    const before = inputEl.value.slice(0, pos);
+    const after = inputEl.value.slice(pos);
+    const replaced = before.replace(/\S*$/, insertText + ' ');
+    inputEl.value = replaced + after;
+    inputEl.setSelectionRange(replaced.length, replaced.length);
+    acEl.classList.remove('open');
+    acItems = [];
+    inputEl.focus();
+  }
+
+  function tokenize(raw) {
+    const tokens = [];
+    const re = /"([^"]*)"|(\S+)/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      tokens.push({ value: m[1] !== undefined ? m[1] : m[2], quoted: m[1] !== undefined });
+    }
+    return tokens;
+  }
+
+  function askInlineConfirm(promptText, action) {
+    pendingConfirm = { action };
+    addLog(`${promptText} [y/n]`, 'warn');
+  }
+
+  async function applyLocalRotationTarget(deg, forcePrivate) {
+    const targetTurns = ((Number(deg) / 90) % 4 + 4) % 4;
+    const isHost = !!window.liveIsHost;
+    if (!isHost || forcePrivate) {
+      const cur = typeof window.getLocalBoardRotation === 'function' ? window.getLocalBoardRotation() : 0;
+      const steps = (targetTurns - cur + 4) % 4;
+      for (let i = 0; i < steps; i++) window.cycleLocalBoardRotation(true);
+      addLog(`Personal view rotated to ${deg}°.`);
+      return;
+    }
+    const steps = targetTurns;
+    for (let i = 0; i < steps; i++) rotateWordsClockwise();
+    addLog(`Board words rotated ${deg}°.`);
+  }
+
+  async function runCommand(rawInput) {
+    const raw = String(rawInput || '').trim();
+    if (!raw) return;
+
+    if (pendingConfirm) {
+      const ans = raw.toLowerCase();
+      const job = pendingConfirm.action;
+      pendingConfirm = null;
+      if (ans === 'y' || ans === 'yes') {
+        await job();
+      } else {
+        addLog('Cancelled.');
+      }
+      return;
+    }
+
+    addLog(`> ${redactCommandForLog(raw)}`, 'cmd');
+
+    if (raw === '<') {
+      undoBoard();
+      addLog('Undo applied.');
+      return;
+    }
+    if (raw === '>') {
+      redoBoard();
+      addLog('Redo applied.');
+      return;
+    }
+    if (/^chat:\s*/i.test(raw)) {
+      const msg = raw.replace(/^chat:\s*/i, '').trim();
+      if (!msg) return;
+      const ok = await window.TermKrytConsoleBridge?.sendChatDirect(msg);
+      if (!ok) addLog('Chat unavailable right now.', 'err');
+return;
+}
+const parts = tokenize(raw);
+const words = parts.map(p => p.value);
+const first = words[0].toLowerCase();
+const role = getActiveRole();
+const bridge = window.TermKrytConsoleBridge;
+if (first === 'lines' && /^\d+$/.test(words[1] || '')) {
+visibleLines = Math.max(1, Math.min(20, Number(words[1])));
+syncLogHeight();
+addLog(Console lines set to ${visibleLines}.);
+return;
+}
+if (first === 'pass') {
+await window.LiveChat?.votePass?.();
+return;
+}
+if (first === 'vote') {
+const arg = (words[1] || '').toLowerCase();
+if (arg === 'false' || arg === '0' || arg === 'null') {
+await window.LiveChat?.votePass?.();
+addLog('Toggled pass vote.');
+return;
+}
+const hit = resolveLocalCell(words[1]);
+if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
+await window.LiveChat?.toggleReaction?.(hit.screenIdx);
+return;
+}
+if (first === 'classify') {
+const hit = resolveLocalCell(words[1]);
+if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
+const spec = raw.replace(/^classify\s+\S+\s*/i, '').trim();
+const rootIdx = window.GuesserGroups.toRootIndex(hit.screenIdx);
+window.GuesserGroups.classifyRootCard(rootIdx, spec);
+addLog(Updated groups for ${words[1].toUpperCase()}.);
+return;
+}
+if (first === 'board' && (words[1] || '').toLowerCase() === 'rotate') {
+const deg = words[2];
+if (!['0', '90', '180', '270'].includes(deg)) {
+addLog('Use board rotate 0|90|180|270 [private].', 'err');
+return;
+}
+const priv = (words[3] || '').toLowerCase() === 'private';
+await applyLocalRotationTarget(deg, priv);
+return;
+}
+if (first === 'board' && (words[1] || '').toLowerCase() === 'new') {
+if (window.liveRoomId && window.liveIsHost) await bridge.startNewLiveGame();
+else await randomizeBoard();
+addLog('Generated new board.');
+return;
+}
+if (first === 'board' && (words[1] || '').toLowerCase() === 'clear') {
+askInlineConfirm('Clear every word, colour and selection on the board?', async () => {
+await clearBoard(true);
+addLog('Board cleared.');
+});
+return;
+}
+if (first === 'board' && (words[1] || '').toLowerCase() === 'invert') {
+invertColors();
+addLog('Inverted Red/Blue colors.');
+return;
+}
+if (first === 'cards' && (words[1] || '').toLowerCase() === 'rotate') {
+toggleCellFlip();
+addLog('Flipped card aspect.');
+return;
+}
+if (first === 'flip') {
+const dir = (words[1] || '').toLowerCase();
+if (dir === 'h') { flipBoardH(); addLog('Flipped horizontally.'); return; }
+if (dir === 'v') { flipBoardV(); addLog('Flipped vertically.'); return; }
+if (dir === 'ur') { flipBoardUR(); addLog('Flipped along northeast axis.'); return; }
+if (dir === 'ul') { flipBoardUL(); addLog('Flipped along northwest axis.'); return; }
+if (dir === 'cards') { switchPairs(); addLog('Switched word pairs.'); return; }
+addLog('Use flip h|v|ur|ul|cards.', 'err');
+return;
+}
+if (first === 'shift') {
+const dirMap = { up: shiftUp, u: shiftUp, down: shiftDown, d: shiftDown, left: shiftLeft, l: shiftLeft, right: shiftRight, r: shiftRight };
+const fn = dirMap[(words[1] || '').toLowerCase()];
+const count = words[2] ? Number(words[2]) : 1;
+if (!fn || !Number.isInteger(count) || count < 1 || count > 4) {
+addLog('Use shift up|u|down|d|left|l|right|r [1-4].', 'err');
+return;
+}
+for (let i = 0; i < count; i++) fn();
+addLog(Shifted ${words[1]} (${count}).);
+return;
+}
+if (words.length === 2 && words[1].toLowerCase() === 'reveal') {
+if (role === 'guesser' && window.liveRoomId) {
+addLog('Only Spymaster/Host can reveal cards.', 'err');
+return;
+}
+const hit = resolveLocalCell(words[0]);
+if (!hit) { addLog(Card not found: ${words[0]}, 'err'); return; }
+hit.cell.classList.add('play-active');
+unthink(hit.cell);
+updateStats();
+saveCurrentState();
+addLog(Revealed ${hit.cell.querySelector('.cell-text')?.textContent || words[0]}.);
+return;
+}
+if (first === 'clue') {
+if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
+const num = Number(words[2]);
+if (!words[1] || !Number.isInteger(num) || num < 0) {
+addLog('Use clue  .', 'err');
+return;
+}
+await bridge.submitClueDirect(words[1], num);
+addLog(Clue submitted: ${words[1]} (${num}).);
+return;
+}
+if (first === 'mark') {
+if (role === 'guesser') { addLog('Spymaster role required.', 'err'); return; }
+if ((words[1] || '').toLowerCase() === 'clear') {
+clearThoughts();
+addLog('Cleared think marks.');
+return;
+}
+const hit = resolveLocalCell(words[1]);
+if (!hit) { addLog(Card not found: ${words[1] || ''}, 'err'); return; }
+toggleThink(hit.cell);
+updateStats();
+saveCurrentState();
+addLog(Toggled think mark on ${words[1].toUpperCase()}.);
+return;
+}
+if (first === 'curtain') {
+const state = (words[1] || '').toLowerCase();
+if (state !== 'on' && state !== 'off') {
+addLog('Use curtain on|off <4-digit-pin>.', 'err');
+return;
+}
+const res = await bridge.setCurtainWithPin(state === 'on', words[2]);
+addLog(res.msg, res.ok ? 'info' : 'err');
+return;
+}
+if (first === 'words' && (words[1] || '').toLowerCase() === 'load') {
+const list = raw.replace(/^words\s+load\s*/i, '').split(',').map(s => s.trim()).filter(Boolean);
+const cells = Array.from(document.querySelectorAll('#board .cell'));
+cells.forEach((cell, i) => {
+if (list[i]) cell.querySelector('.cell-text').textContent = list[i];
+});
+updateStats();
+saveCurrentState();
+addLog(Loaded ${Math.min(25, list.length)} word(s).);
+return;
+}
+if (first === 'key' && (words[1] || '').toLowerCase() === 'apply') {
+const token = (words[2] || '').trim().toLowerCase();
+const rotMatch = token.match(/^(.+?)r(0|90|180|270)$/);
+const rotIdx = rotMatch ? Number(rotMatch[2]) / 90 : null;
+const baseTag = rotMatch ? rotMatch[1] : token;
+const match = (KEY_POOL || []).find(
+k => String(k.tag || '').toLowerCase() === baseTag && (rotIdx === null || k.rot === rotIdx)
+);
+if (!match) { addLog(Keycard not found: ${words[2] || ''}, 'err'); return; }
+const cells = Array.from(document.querySelectorAll('#board .cell'));
+cells.forEach((cell, i) => {
+const wasRev = cell.classList.contains('play-active');
+cell.className = 'cell ' + KEY_CLS[match.g[i]] + (wasRev ? ' play-active' : '');
+delete cell.dataset.seq;
+});
+updateStats();
+saveCurrentState();
+addLog(Applied key ${match.tag}r${match.rot * 90}.);
+return;
+}
+if (first === 'ban') {
+if ((words[1] || '').toLowerCase() === 'wipe') {
+sessionBannedWords.clear();
+saveSessionBannedWords();
+updateSetupBanRanges();
+addLog('Banlist wiped.');
+} else {
+banCurrentBoardWordsForSession({ silent: true });
+addLog('Banned current board words for this session.');
+}
+return;
+}
+if (first === 'scan' && (words[1] || '').toLowerCase() === 'words') {
+if (typeof scanWordsLive === 'function') scanWordsLive();
+return;
+}
+if (role !== 'host') {
+addLog('Command not available for your current role.', 'err');
+return;
+}
+if (first === 'api') {
+const provider = (words[1] || '').toLowerCase();
+const keyPart = parts[2];
+if (!VALID_PROVIDERS.has(provider) || !keyPart?.quoted || !keyPart.value.trim()) {
+addLog('Use api  "".', 'err');
+return;
+}
+bridge.saveBotApiKey(provider, keyPart.value.trim());
+addLog(Saved ${provider} API key.);
+return;
+}
+if (first === 'spawn') {
+const alias = (words[1] || '').toLowerCase();
+const provider = BOT_ALIAS_TO_PROVIDER[alias];
+if (!provider) {
+addLog('Use spawn grobot|gembot|cloudbot|dribbot|dotbot|rootbot|manbot [1-9].', 'err');
+return;
+}
+const rawCount = words[2];
+if (rawCount !== undefined && !/^[1-9]$/.test(rawCount)) {
+addLog('Spawn count must be a single digit (1–9).', 'err');
+return;
+}
+const count = rawCount ? Number(rawCount) : 1;
+for (let i = 0; i < count; i++) {
+await bridge.addBotPlayer(provider);
+}
+addLog(Spawned ${count} ${alias}.);
+return;
+}
+if (first === 'swap' && (words[1] || '').toLowerCase() === 'teams') {
+askInlineConfirm('Swap every Red and Blue player?', async () => {
+await bridge.swapLiveTeams();
+addLog('Swapped teams.');
+});
+return;
+}
+if (first === 'kick') {
+const target = findPlayerByToken(words[1]);
+if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
+askInlineConfirm(Kick ${target.name}?, async () => {
+await bridge.kickLivePlayer(target.id);
+addLog(Kicked ${target.name}.);
+});
+return;
+}
+if (first === 'promote' || first === 'demote') {
+const target = findPlayerByToken(words[1]);
+if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
+const team = target.team === 'blue' ? 'blue' : 'red';
+await bridge.setPlayerRole(target.id, team, first === 'promote' ? 'spymaster' : 'player');
+addLog(${first === 'promote' ? 'Promoted' : 'Demoted'} ${target.name}.);
+return;
+}
+if (first === 'rename') {
+const target = findPlayerByToken(words[1]);
+const newName = parts[2]?.value;
+if (!target || !newName) { addLog('Use rename @player "new_name".', 'err'); return; }
+await bridge.renamePlayerDirect(target.id, newName);
+addLog(Renamed ${target.name} to ${newName}.);
+return;
+}
+if (first === 'mute') {
+const target = findPlayerByToken(words[1]);
+if (!target) { addLog(Player not found: ${words[1] || ''}, 'err'); return; }
+window.LiveChat?.setMutePlayer?.(target.id, true);
+addLog(Muted ${target.name}.);
+return;
+}
+if (first === 'pair') {
+const ampIdx = words.indexOf('&');
+const pA = findPlayerByToken(words[1]);
+const pB = ampIdx >= 0 ? findPlayerByToken(words[ampIdx + 1]) : null;
+const team = resolveTeamSlot(words[ampIdx + 2]);
+if (!pA || !pB || !team) {
+addLog('Use pair @player & @player 1|2.', 'err');
+return;
+}
+await bridge.pairPlayersForRound1(pA.id, pB.id, team);
+addLog(Paired ${pA.name} & ${pB.name} for Round 1.);
+return;
+}
+if (first === 'turn') {
+const step = words[1];
+const order = [
+{ kind: 'spymaster', team: 'red' },
+{ kind: 'team', team: 'red' },
+{ kind: 'spymaster', team: 'blue' },
+{ kind: 'team', team: 'blue' }
+];
+if (step === '++' || step === '--') {
+const clue = window.liveClueState || {};
+const curIdx = Math.max(0, order.findIndex(o => o.team === (clue.byTeam || clue.turnTeam || 'red')));
+const next = order[(curIdx + (step === '++' ? 1 : 3)) % order.length];
+await bridge.hostGrantTurn(next.kind, next.team);
+addLog(Moved turn to ${next.team} ${next.kind}.);
+return;
+}
+const team = resolveTeamSlot(words[1]);
+const roleTok = (words[2] || '').toLowerCase();
+if (!team || !['sm', 'spymaster', 'g', 'guesser'].includes(roleTok)) {
+addLog('Use turn 1|2 sm|g or turn ++|--.', 'err');
+return;
+}
+const kind = (roleTok === 'sm' || roleTok === 'spymaster') ? 'spymaster' : 'team';
+await bridge.hostGrantTurn(kind, team);
+addLog(Set turn to ${team} ${kind}.);
+return;
+}
+if (words[0].startsWith('@')) {
+const target = findPlayerByToken(words[0]);
+if (!target) { addLog(Player not found: ${words[0]}, 'err'); return; }
+let nextTeam = target.team === 'blue' ? 'blue' : 'red';
+let nextRole = target.role || 'player';
+let roleChanged = false;
+let hostAction = null;
+for (const tok of words.slice(1).map(w => w.toLowerCase())) {
+const t = resolveTeamSlot(tok);
+if (t) { nextTeam = t; roleChanged = true; continue; }
+if (tok === 'bs' || tok === 'bystander') { nextRole = 'bystander'; roleChanged = true; continue; }
+if (tok === 'sm' || tok === 'spymaster') { nextRole = 'spymaster'; roleChanged = true; continue; }
+if (tok === 'g' || tok === 'guesser') { nextRole = 'player'; roleChanged = true; continue; }
+if (tok === 'host' || tok === 'nothost') { hostAction = tok; }
+}
+if (roleChanged) {
+await bridge.setPlayerRole(target.id, nextRole === 'bystander' ? 'beige' : nextTeam, nextRole);
+addLog(Updated ${target.name} → ${nextTeam} ${nextRole}.);
+}
+if (hostAction === 'host') {
+askInlineConfirm(Transfer host to ${target.name}?, async () => {
+await bridge.transferHostDirect(target.id);
+addLog(Transferred host to ${target.name}.);
+});
+} else if (hostAction === 'nothost') {
+askInlineConfirm(Remove host from ${target.name}?, async () => {
+await bridge.transferHostDirect(window.livePlayerId);
+addLog(Removed host from ${target.name}.);
+});
+}
+return;
+}
+addLog(Unknown command: ${first}, 'err');
+}
+inputEl.addEventListener('input', renderAutocomplete);
+inputEl.addEventListener('keydown', e => {
+const acOpen = acEl.classList.contains('open') && acItems.length > 0;
+if (e.key === 'Tab' && acOpen) {
+e.preventDefault();
+acIndex = (acIndex + (e.shiftKey ? acItems.length - 1 : 1)) % acItems.length;
+renderAutocomplete();
+return;
+}
+if (e.key === 'Enter') {
+if (acOpen && inputEl.value.split(/\s+/).pop()?.startsWith('@')) {
+e.preventDefault();
+applyAutocomplete(acItems[acIndex].insert);
+return;
+}
+e.preventDefault();
+const val = inputEl.value;
+inputEl.value = '';
+acEl.classList.remove('open');
+runCommand(val);
+}
+});
+})();
 </script>
 </body>
 </html>
