@@ -15149,6 +15149,8 @@ window.openSettingsModal = async function () {
   let hoverTarget = null;
   let startX = 0;
   let startY = 0;
+  let lastPointerX = 0;
+  let lastPointerY = 0;
   let armed = false;
 
   function storageKey() {
@@ -15727,6 +15729,8 @@ armed = false;
 function onMove(e) {
 if (!dragKind) return;
 const pt = e.touches ? e.touches[0] : e;
+lastPointerX = pt.clientX;
+lastPointerY = pt.clientY;
 if (!armed) {
 if (Math.hypot(pt.clientX - startX, pt.clientY - startY) < DRAG_THRESHOLD) return;
 armed = true;
@@ -15771,7 +15775,12 @@ document.addEventListener('click', swallow, true);
 setTimeout(() => document.removeEventListener('click', swallow, true), 50);
 if (kind === 'chip') {
 if (!target) {
-removeFromGroup(droppedGroupId, droppedIdx);
+const dockEl = document.getElementById('cli-dock');
+const droppedInDock = dockEl && dockEl.classList.contains('open') && (() => {
+  const r = dockEl.getBoundingClientRect();
+  return lastPointerX >= r.left && lastPointerX <= r.right && lastPointerY >= r.top && lastPointerY <= r.bottom;
+})();
+if (!droppedInDock) removeFromGroup(droppedGroupId, droppedIdx);
 } else if (target.dataset.newGroup === '1') {
 assignToNewGroup(droppedIdx, droppedGroupId);
 } else if (target.dataset.groupId && target.dataset.groupId !== droppedGroupId) {
@@ -15919,14 +15928,40 @@ document.addEventListener('DOMContentLoaded', render);
           display: none;
         }
       }
+      #cli-dock.open {
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+      }
+      #cli-dock.open #cli-autocomplete {
+        position: static;
+        width: 100%;
+        max-height: 32vh;
+        overflow-y: auto;
+        box-sizing: border-box;
+      }
       #cli-dock.open.cli-pos-top {
         position: fixed;
         top: 0;
         bottom: auto;
         left: 0;
         right: 0;
+        max-height: 60vh;
         z-index: 950;
       }
+      #cli-dock.open.cli-pos-top #cli-input-row { order: 1; }
+      #cli-dock.open.cli-pos-top #cli-autocomplete { order: 2; }
+      #cli-dock.open.cli-pos-top #cli-log { order: 3; }
+      #cli-dock.open.cli-pos-top #cli-resize-bar { order: 4; }
+      #cli-dock.open.cli-pos-left #cli-log,
+      #cli-dock.open.cli-pos-right #cli-log,
+      #cli-dock.open.cli-pos-bottom #cli-log { order: 1; }
+      #cli-dock.open.cli-pos-left #cli-autocomplete,
+      #cli-dock.open.cli-pos-right #cli-autocomplete,
+      #cli-dock.open.cli-pos-bottom #cli-autocomplete { order: 2; }
+      #cli-dock.open.cli-pos-left #cli-input-row,
+      #cli-dock.open.cli-pos-right #cli-input-row,
+      #cli-dock.open.cli-pos-bottom #cli-input-row { order: 3; }
       #cli-dock.open.cli-pos-bottom {
         position: fixed;
         bottom: 0;
@@ -15934,6 +15969,10 @@ document.addEventListener('DOMContentLoaded', render);
         left: 0;
         right: 0;
         z-index: 950;
+      }
+      #cli-dock.cli-drop-hover {
+        outline: 2px dashed #4caf50;
+        outline-offset: -2px;
       }
     `;
     document.head.appendChild(st);
@@ -16052,6 +16091,79 @@ document.addEventListener('DOMContentLoaded', render);
   dock.append(dragBar, acEl, logEl, inputRow);
   document.body.appendChild(dock);
   applyDockLayout();
+
+  function appendTokenToCliInput(token) {
+    const clean = String(token || '').trim();
+    if (!clean) return;
+    const cur = inputEl.value;
+    const sep = cur && !/\s$/.test(cur) ? ' ' : '';
+    inputEl.value = cur + sep + clean + ' ';
+    inputEl.focus();
+    inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    renderAutocomplete();
+  }
+
+  dock.addEventListener('dragover', e => {
+    if (!isOpen) return;
+    e.preventDefault();
+    dock.classList.add('cli-drop-hover');
+  });
+
+  dock.addEventListener('dragleave', e => {
+    if (!dock.contains(e.relatedTarget)) {
+      dock.classList.remove('cli-drop-hover');
+    }
+  });
+
+  dock.addEventListener('drop', e => {
+    dock.classList.remove('cli-drop-hover');
+    if (!isOpen) return;
+    const pid = e.dataTransfer?.getData('text/player-id');
+    if (pid) {
+      e.preventDefault();
+      e.stopPropagation();
+      const player = (window.lastKnownPlayers || {})[pid];
+      if (player?.name) appendTokenToCliInput('@' + player.name);
+      return;
+    }
+    const plain = (e.dataTransfer?.getData('text/plain') || '').trim();
+    if (plain) {
+      e.preventDefault();
+      e.stopPropagation();
+      appendTokenToCliInput(plain);
+    }
+  });
+
+  let activeCardDragWord = null;
+  document.addEventListener('pointerdown', e => {
+    if (!isOpen) return;
+    const cell = e.target.closest?.('#board .cell');
+    if (cell) {
+      activeCardDragWord = (cell.querySelector('.cell-text')?.textContent || '').trim() || null;
+      return;
+    }
+    const chip = e.target.closest?.('.guesser-group-chip');
+    if (chip && !e.target.closest('button')) {
+      const clone = chip.cloneNode(true);
+      clone.querySelectorAll('button').forEach(b => b.remove());
+      activeCardDragWord = clone.textContent.trim() || null;
+    }
+  }, true);
+
+  document.addEventListener('pointerup', e => {
+    const word = activeCardDragWord;
+    activeCardDragWord = null;
+    if (!isOpen || !word) return;
+    const rect = dock.getBoundingClientRect();
+    const insideDock =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+    if (insideDock) {
+      appendTokenToCliInput(word);
+    }
+  }, true);
 
   const toggleBtn = document.createElement('button');
   toggleBtn.type = 'button';
