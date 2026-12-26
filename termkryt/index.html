@@ -16171,6 +16171,21 @@ document.addEventListener('DOMContentLoaded', render);
           display: none;
         }
       }
+      body.cli-open.cli-pos-top {
+        padding-top: var(--cli-dock-height, 150px) !important;
+        box-sizing: border-box;
+      }
+      body.cli-open.cli-pos-bottom {
+        padding-bottom: var(--cli-dock-height, 150px) !important;
+        box-sizing: border-box;
+      }
+      #cli-resize-bar {
+        height: 6px;
+        cursor: ns-resize;
+        flex: 0 0 6px;
+        user-select: none;
+        touch-action: none;
+      }
       #cli-dock.open {
         display: flex;
         flex-direction: column;
@@ -16196,6 +16211,9 @@ document.addEventListener('DOMContentLoaded', render);
       #cli-dock.open.cli-pos-top #cli-autocomplete { order: 2; }
       #cli-dock.open.cli-pos-top #cli-log { order: 3; }
       #cli-dock.open.cli-pos-top #cli-resize-bar { order: 4; }
+      #cli-dock.open.cli-pos-left #cli-resize-bar,
+      #cli-dock.open.cli-pos-right #cli-resize-bar,
+      #cli-dock.open.cli-pos-bottom #cli-resize-bar { order: 0; }
       #cli-dock.open.cli-pos-left #cli-log,
       #cli-dock.open.cli-pos-right #cli-log,
       #cli-dock.open.cli-pos-bottom #cli-log { order: 1; }
@@ -16229,6 +16247,7 @@ document.addEventListener('DOMContentLoaded', render);
     document.body.classList.toggle('cli-open', isOpen);
     const sel = document.getElementById('set-client-dock');
     if (sel) sel.value = isOpen ? dockPos : 'closed';
+    if (typeof syncLogHeight === 'function') syncLogHeight();
   }
 
   let pendingConfirm = null;
@@ -16417,28 +16436,34 @@ document.addEventListener('DOMContentLoaded', render);
     setDockOpen(!isOpen);
   });
   document.querySelector('.top-nav-row')?.appendChild(toggleBtn);
-
   function syncLogHeight() {
     logEl.style.height = `calc(${visibleLines} * 1.45em + 8px)`;
     localStorage.setItem(CONSOLE_LINES_KEY, String(visibleLines));
+    requestAnimationFrame(() => {
+      const h = isOpen ? Math.ceil(dock.getBoundingClientRect().height) : 0;
+      document.documentElement.style.setProperty('--cli-dock-height', `${h}px`);
+    });
   }
   syncLogHeight();
 
-  dragBar.addEventListener('mousedown', e => {
+  dragBar.addEventListener('pointerdown', e => {
     e.preventDefault();
     const startY = e.clientY;
     const startLines = visibleLines;
     const onMove = ev => {
-      const delta = Math.round((startY - ev.clientY) / 20);
+      const dy = dockPos === 'top' ? (ev.clientY - startY) : (startY - ev.clientY);
+      const delta = Math.round(dy / 20);
       visibleLines = Math.max(1, Math.min(20, startLines + delta));
       syncLogHeight();
     };
     const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
     };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
   });
 
   function redactCommandForLog(raw) {
@@ -16625,6 +16650,27 @@ document.addEventListener('DOMContentLoaded', render);
     addLog(`Board words rotated ${deg}°.`);
   }
 
+  function resolveCardSpec(rawSpec) {
+    const parts = String(rawSpec || '')
+      .split('/')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (!parts.length || parts.length > 2) return null;
+    const hits = parts.map(resolveLocalCell);
+    if (hits.some(h => !h)) return null;
+    if (hits.length === 2 && hits[0].screenIdx !== hits[1].screenIdx) return null;
+    return hits[0];
+  }
+
+  function resolveCardColorClass(token) {
+    const t = String(token || '').toLowerCase();
+    if (t === '1') return 'red';
+    if (t === '2') return 'blue';
+    if (t === 'bs' || t === 'bystander') return 'white';
+    if (t === 'a' || t === 'assassin') return 'black';
+    return null;
+  }
+
   async function runCommand(rawInput, fromLc = false) {
     const raw = String(rawInput || '').trim();
     if (!raw) return;
@@ -16724,6 +16770,40 @@ document.addEventListener('DOMContentLoaded', render);
       return;
     }
 
+    if (words.length === 2 && ['reveal', 'unreveal'].includes(words[1].toLowerCase())) {
+      if (role === 'guesser' && window.liveRoomId) {
+        addLog('Only Spymaster/Host can reveal or unreveal cards.', 'err');
+        return;
+      }
+      const hit = resolveCardSpec(words[0]);
+      if (!hit) { addLog(`Card not found: ${words[0]}`, 'err'); return; }
+      const doReveal = words[1].toLowerCase() === 'reveal';
+      hit.cell.classList.toggle('play-active', doReveal);
+      if (doReveal) unthink(hit.cell);
+      updateStats();
+      saveCurrentState();
+      const label = hit.cell.querySelector('.cell-text')?.textContent || words[0];
+      addLog(`${doReveal ? 'Revealed' : 'Unrevealed'} ${label}.`);
+      return;
+    }
+
+    if (words.length === 2 && resolveCardColorClass(words[1])) {
+      if (role === 'guesser' && window.liveRoomId) {
+        addLog('Only Spymaster/Host can set card colors.', 'err');
+        return;
+      }
+      const hit = resolveCardSpec(words[0]);
+      if (!hit) { addLog(`Card not found: ${words[0]}`, 'err'); return; }
+      const colorCls = resolveCardColorClass(words[1]);
+      const keepRevealed = hit.cell.classList.contains('play-active');
+      paintCell(hit.cell, colorCls, keepRevealed);
+      updateStats();
+      saveCurrentState();
+      const label = hit.cell.querySelector('.cell-text')?.textContent || words[0];
+      addLog(`Set ${label} color to ${colorCls}.`);
+      return;
+    }
+
     if (first === 'color' && (words[1] || '').toLowerCase().match(/^t[12]$/)) {
       const slot = words[1].toLowerCase() === 't1' ? 'red' : 'blue';
       const spec = raw.replace(/^color\s+t[12]\s*/i, '').trim();
@@ -16817,7 +16897,8 @@ document.addEventListener('DOMContentLoaded', render);
       if (role === 'spymaster' || role === 'host') {
         lines.push(
           'Spymaster / Board:',
-          '  <word|coord> reveal',
+          '  <coords/word> reveal | unreveal',
+          '  <coords/word> 1|2|bs|bystander|a|assassin — set card color',
           '  clue <word> <number>',
           '  mark <word|coord> | mark clear',
           '  curtain on|off <4-digit-pin> (logged as ****)',
@@ -16947,21 +17028,6 @@ document.addEventListener('DOMContentLoaded', render);
       }
       for (let i = 0; i < count; i++) fn();
       addLog(`Shifted ${words[1]} (${count}).`);
-      return;
-    }
-
-    if (words.length === 2 && words[1].toLowerCase() === 'reveal') {
-      if (role === 'guesser' && window.liveRoomId) {
-        addLog('Only Spymaster/Host can reveal cards.', 'err');
-        return;
-      }
-      const hit = resolveLocalCell(words[0]);
-      if (!hit) { addLog(`Card not found: ${words[0]}`, 'err'); return; }
-      hit.cell.classList.add('play-active');
-      unthink(hit.cell);
-      updateStats();
-      saveCurrentState();
-      addLog(`Revealed ${hit.cell.querySelector('.cell-text')?.textContent || words[0]}.`);
       return;
     }
 
