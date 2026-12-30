@@ -54,9 +54,24 @@ const BRICK_UNBREAKABLE = 2; // cannot be destroyed
 
 const BRICK_SCORE = [100, 200, 0]; // indexed by type
 
+// Explicit colors for normal (1-hit) bricks; 'n' still uses the row gradient.
+const BRICK_COLOR_MAP = {
+    b: hsl(.60, .90, .55), // blue
+    r: hsl(.00, .90, .58), // red
+    y: hsl(.14, .95, .60), // yellow
+    o: hsl(.07, .95, .56), // orange
+    w: hsl(.00, .00, .92), // white
+    t: hsl(.49, .85, .50), // teal
+    v: hsl(.34, .82, .48), // green (verde)
+    p: hsl(.77, .82, .60), // purple
+    c: hsl(.00, .00, .14), // black (chorniy)
+    k: hsl(.00, .00, .50), // gray (kulay-abo)
+};
+
 // Levels: each row is a string in left-to-right order. Characters:
 //   . or space = empty
 //   n = normal brick (color by row)
+//   b/r/y/o/w/t/v/p/c/k = normal brick (explicit color)
 //   s = tough (2 hits)
 //   g = unbreakable
 // Grid is 18 wide (2-unit bricks across a 38-unit field with 1-unit walls).
@@ -65,12 +80,12 @@ const LEVELS = [
     // 1: Wall (7 rows of normal bricks)
     [
         '                  ',
-        '.nnnnnnnnnnnnnnnn.',
-        '.nnnnnnnnnnnnnnnn.',
-        '.nnnnnnnnnnnnnnnn.',
-        '.nnnnnnnnnnnnnnnn.',
-        '.nnnnnnnnnnnnnnnn.',
-        '.nnnnnnnnnnnnnnnn.',
+        '.rrrrrrrrrrrrrrrr.',
+        '.wwwwwwwwwwwwwwww.',
+        '.bbbbbbbbbbbbbbbb.',
+        '.rrrrrrrrrrrrrrrr.',
+        '.wwwwwwwwwwwwwwww.',
+        '.bbbbbbbbbbbbbbbb.',
     ],
     // 2: Pyramid (narrows to a point)
     [
@@ -401,10 +416,9 @@ function buildLevel()
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
             else if (ch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
 
-            // Color: normal bricks ramp by row (warm at top in original game,
-            // but rows here are top-down — keep the same hue ramp).
+            // Color: explicit map entries override the default row hue ramp.
             const t = percent(r, 0, rows - 1);
-            const color = hsl(lerp(.1, .6, t), .9, .6);
+            const color = BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, t), .9, .6);
 
             bricks.push({
                 pos: vec2(x, y),
@@ -1099,6 +1113,16 @@ function gameRender()
     // background
     drawRect(cameraPos, levelSize.scale(3), rgb(.05, .05, .07));
     drawRect(cameraPos, levelSize, rgb(.08, .08, .11));
+    const bgBrickSize = vec2(2, 1);
+    const bgDarkGray = hsl(0, 0, .14);
+    const bgBlack = hsl(0, 0, .06);
+    for (let r = 0; r < levelSize.y; ++r)
+        for (let c = 0; c < levelSize.x / 2; ++c)
+            drawBeveled(
+                vec2(1 + c * 2, .5 + r),
+                bgBrickSize,
+                (r + c) % 2 ? bgDarkGray : bgBlack,
+            );
 
     // bricks
     for (const b of bricks)
