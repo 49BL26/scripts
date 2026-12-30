@@ -3661,7 +3661,7 @@ function applyLiveRoomState(state) {
       // Do not await — must not block applyLiveRoomState
       enterDisplayMode({ forceClue: true, forced: true });
     }
-  } else if (me && me.forceDisplay !== true && window.__displayMode?.active && me.role === 'bystander') {
+  } else if (me && me.forceDisplay === false && window.__displayMode?.active && window.__displayMode?.forced && me.role === 'bystander') {
     // Host turned Make display off
     if (typeof exitDisplayMode === 'function') exitDisplayMode();
   }
@@ -11850,7 +11850,7 @@ async function handleCellClick(cell) {
         } else {
             toggleThink(cell);
             updateStats();
-            saveCurrentState();
+            if (!window.liveRoomId) saveCurrentState();
         }
     } else if (mode === 'player') {
         const word = getText(cell) || 'this card';
@@ -14258,7 +14258,7 @@ window.enterDisplayMode = async function (opts) {
     }
   }
 
-  window.__displayMode = { active: true, showClue };
+  window.__displayMode = { active: true, showClue, forced };
   document.body.classList.add('display-mode');
 
   const clueBar = document.getElementById('live-clue-bar');
