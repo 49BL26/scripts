@@ -12869,6 +12869,7 @@ function setBoardPaintMode() {
     const sel = document.getElementById('mode-select');
     if (sel) { sel.value = 'color'; handleModeChange(); }
 }
+
 async function openShareExportModal() {
     const wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px;';
@@ -12879,15 +12880,20 @@ async function openShareExportModal() {
         title: 'Share / Export Board',
         message: ' ',
         buttons: [
-            { label: 'QR / Link', action: () => shareBoardUrl(!cb.checked) },
-            { label: 'Copy Text', action: () => uiShowText('Copy board setup:', buildDataString(!cb.checked), 'Export board setup') },
-            { label: 'Paste Text', action: () => importDataString() },
+            { label: 'QR / Link', value: 'qr' },
+            { label: 'Copy Text', value: 'copy' },
+            { label: 'Paste Text', value: 'paste' },
             { label: 'Close', value: null, primary: true }
         ]
     });
     document.getElementById('modal-message')?.replaceChildren(wrap);
-    await p;
+    const choice = await p;
+    const colorblind = !cb.checked;
+    if (choice === 'qr') shareBoardUrl(colorblind);
+    else if (choice === 'copy') await uiShowText('Copy board setup:', buildDataString(colorblind), 'Export board setup');
+    else if (choice === 'paste') await importDataString();
 }
+
 function handleModeChange() {
     const sel = document.getElementById('mode-select');
     if (!sel) return;
