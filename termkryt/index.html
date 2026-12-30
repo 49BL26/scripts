@@ -168,6 +168,7 @@
         <div class="sub-card">
             <span class="sub-title">Key &amp; Colors</span>
             <button type="button" id="btn-key-assist" onclick="enterKeyAssist()">Coloring Assistant 🤖</button>
+            <button type="button" id="btn-manual-colors" onclick="enterManualColorAssign()">Assign Colors Manually 🎨</button>
             <button type="button" id="btn-browse-keycards" onclick="openBrowseKeycardsModal()">Browse Keycards 🗂️</button>
             <span id="key-majority-wrap" style="display:none; align-items:center; gap:4px;">
                 <label for="key-majority">Majority:</label>
@@ -1347,7 +1348,7 @@ function syncLiveSpymasterControls() {
   if (mode) {
     const keepSetupMode =
       canEditSetup &&
-      (mode.value === 'keyassist' || mode.value === 'color' || mode.value === 'text');
+      (mode.value === 'keyassist' || mode.value === 'color' || mode.value === 'manualcolor' || mode.value === 'text');
     if (!keepSetupMode) {
       mode.value = isLiveSpymaster
         ? 'spymaster'
@@ -12722,6 +12723,7 @@ async function handleCellClick(cell) {
     const mode = document.getElementById('mode-select').value;
 	
     if (mode === 'keyassist') { keyCellClick(cell); return; }
+    if (mode === 'manualcolor') { await manualColorCellClick(cell); return; }
     if (mode === 'spymaster') {
         const action = document.getElementById('spy-action').value;
         if (action === 'flip') {
@@ -13652,6 +13654,130 @@ const sel = document.getElementById('mode-select');
 if (sel) sel.value = mode;
 handleModeChange();
 if (typeof refreshDragMode === 'function') refreshDragMode();
+}
+
+/* ===== MANUAL FULL-BOARD COLOR ASSIGNMENT ===== */
+let manualColorTargets = null;
+let manualColorAssigned = new Set();
+
+function countManualColors(cells) {
+    let red = 0;
+    let blue = 0;
+    let black = 0;
+    cells.forEach((c, idx) => {
+        const revealed = c.classList.contains('play-active');
+        if (!revealed && !manualColorAssigned.has(idx)) return;
+        const col = getColor(c);
+        if (col === 'red') red++;
+        else if (col === 'blue') blue++;
+        else if (col === 'black') black++;
+    });
+    return { red, blue, black };
+}
+
+async function enterManualColorAssign() {
+    const maj = await showModal({
+        title: 'Assign Colors Manually',
+        message: 'Which team has 9 cards (Red or Blue)?',
+        dismiss: null,
+        buttons: [
+            { label: 'Red (9)', value: 'red', swatch: 'red' },
+            { label: 'Blue (9)', value: 'blue', swatch: 'blue' },
+            { label: 'Cancel', value: null }
+        ]
+    });
+    if (!maj) return;
+
+    manualColorTargets = {
+        red: maj === 'red' ? 9 : 8,
+        blue: maj === 'blue' ? 9 : 8,
+        black: 1
+    };
+    manualColorAssigned = new Set();
+
+    const op1 = document.getElementById('op1');
+    if (op1) op1.value = 'setup';
+    keyAssistActive = false;
+
+    const sel = document.getElementById('mode-select');
+    if (sel) {
+        if (!sel.querySelector('option[value="manualcolor"]')) {
+            const opt = document.createElement('option');
+            opt.value = 'manualcolor';
+            opt.textContent = 'Assign Colors Manually';
+            sel.appendChild(opt);
+        }
+        sel.value = 'manualcolor';
+    }
+
+    handleModeChange();
+    await uiAlert(
+        `Click unrevealed tiles to assign Red (${manualColorTargets.red}), Blue (${manualColorTargets.blue}), and Assassin (1). Any remaining unrevealed tiles become Bystanders once finished.`
+    );
+}
+
+async function manualColorCellClick(cell) {
+    if (cell.classList.contains('play-active')) return;
+    if (!manualColorTargets) {
+        await enterManualColorAssign();
+        return;
+    }
+
+    const cells = [...board.getElementsByClassName('cell')];
+    const idx = Number(cell.dataset.index);
+    const counts = countManualColors(cells);
+    const currentAssigned = manualColorAssigned.has(idx) ? getColor(cell) : null;
+
+    const remRed = manualColorTargets.red - counts.red + (currentAssigned === 'red' ? 1 : 0);
+    const remBlue = manualColorTargets.blue - counts.blue + (currentAssigned === 'blue' ? 1 : 0);
+    const remBlack = manualColorTargets.black - counts.black + (currentAssigned === 'black' ? 1 : 0);
+
+    const buttons = [];
+    if (remRed > 0) buttons.push({ label: `Red (${remRed} left)`, value: 'red', swatch: 'red' });
+    if (remBlue > 0) buttons.push({ label: `Blue (${remBlue} left)`, value: 'blue', swatch: 'blue' });
+    if (remBlack > 0) buttons.push({ label: `Assassin (${remBlack} left)`, value: 'black', swatch: 'black' });
+    if (currentAssigned) buttons.push({ label: 'Unassign', value: 'clear' });
+    buttons.push({ label: 'Cancel', value: null });
+
+    const choice = await showModal({
+        title: 'Assign tile color',
+        message: `Choose color for “${getText(cell)}”:`,
+        dismiss: null,
+        buttons
+    });
+    if (!choice) return;
+
+    if (choice === 'clear') {
+        manualColorAssigned.delete(idx);
+        paintCell(cell, 'white', false);
+        updateStats();
+        return;
+    }
+
+    manualColorAssigned.add(idx);
+    paintCell(cell, choice, false);
+    updateStats();
+
+    const after = countManualColors(cells);
+    if (
+        after.red >= manualColorTargets.red &&
+        after.blue >= manualColorTargets.blue &&
+        after.black >= manualColorTargets.black
+    ) {
+        cells.forEach((c, i) => {
+            if (!c.classList.contains('play-active') && !manualColorAssigned.has(i)) {
+                paintCell(c, 'white', false);
+            }
+        });
+        manualColorTargets = null;
+        manualColorAssigned.clear();
+        const sel = document.getElementById('mode-select');
+        if (sel) sel.value = 'text';
+        handleModeChange();
+        updateStats();
+        saveCurrentState();
+        await uiAlert('All Red, Blue, and Assassin cards assigned. Remaining unrevealed cards were set to Bystander.');
+    }
 }
 
 /* ===== COLOR KEY CARD ASSISTANT ===== */
