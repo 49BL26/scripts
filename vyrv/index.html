@@ -80,12 +80,12 @@ const LEVELS = [
     // 1: Wall (7 rows of normal bricks)
     [
         '                  ',
-        '.bbbbbbbbbbbbbbbb.',
-        '.bbbbbbwbbbbbbbbb.',
-        '.bbbbbbkkbbbbbbbb.',
-        '.bbbbbkkkkkbbbbbb.',
-        '.bbkkkkkkkkkkkkbb.',
-        '.kkkkkkkkkkkkkkkk.',
+        '..b.b.b.b.b.b.b.b.',
+        '.b.b.b.b.b.b.b.b..',
+        '..b.b.b.b.b.b.b.b.',
+        '.b.b.b.b.b.b.b.b..',
+        '..b.b.b.b.b.b.b.b.',
+        '.b.b.b.b.b.b.b.b..',
     ],
     // 2: Pyramid (narrows to a point)
     [
@@ -139,10 +139,27 @@ const LASER_DURATION = 10;
 const FIREBALL_DURATION = 8;
 const SLOW_DURATION = 10;
 const SLOW_FACTOR = 0.65;
+const WINGS_DURATION = 10;
+const WINGS_REPEL_HEIGHT = 4.2;
+const WINGS_REPEL_ACCEL = 58;
+const WINGS_DOWN_BYPASS_RATIO = 0.88; // |vy| / speed >= this punches straight down
+const BOT_MAX_BATTERY_BASE = 100;
+const BOT_MOVE_COST_PER_UNIT = 3.2;
+const BOT_HIT_RECHARGE = 8;
+const BOT_BATTERY_REFILL = 55;
+const BOT_LAZY_SPEED = 7.5;
+const BOT_LAZY_DEADZONE = 1.4;
+const MULTIBALL_BASE_CAP = 5;
+const VIRUS_SPREAD_DELAY = 0.14;
+const VIRUS_DIAG_CHANCE = 0.35;
 
 // game state
 let paddlePos, paddleSize;
 let paddleExtra = 0; // extra width from W powerup
+let stackCapBonus = 0; // incremented by U (⛓️‍💥)
+
+let bot = { active: false, x: levelSize.x / 2, y: 0.45, size: vec2(4.6, 0.45), battery: 0 };
+let virusQueue = []; // { brick, timer, depth }
 
 let balls = [];      // {pos, vel, size, stuck, stuckOffsetX}
 let bullets = [];    // {pos, vel, size}
@@ -168,6 +185,9 @@ let laserTimer = 0;
 let laserCooldown = 0;
 let fireballTimer = 0;
 let slowTimer = 0;
+let wingsTimer = 0;
+let virusTimer = 0; // next hit arms monoculture spread
+
 
 // demo/attract mode: counts down after game over before auto-restarting,
 // plus a short delay before each auto-launch from the serve state
@@ -181,9 +201,24 @@ let sfxBounce, sfxBrick, sfxLose, sfxWin, sfxPower, sfxLaser;
 let icons;
 
 
+function maxPaddleWidth()
+{
+    return PADDLE_WIDEN_MAX + stackCapBonus * PADDLE_WIDEN_STEP;
+}
+
+function maxBotBattery()
+{
+    return BOT_MAX_BATTERY_BASE + stackCapBonus * 25;
+}
+
+function maxBallStack()
+{
+    return MULTIBALL_BASE_CAP + stackCapBonus;
+}
+
 function applyPaddleWidth()
 {
-    const w = clamp(PADDLE_BASE.x + paddleExtra, PADDLE_BASE.x, PADDLE_WIDEN_MAX);
+    const w = clamp(PADDLE_BASE.x + paddleExtra, PADDLE_BASE.x, maxPaddleWidth());
     paddleSize = vec2(w, PADDLE_BASE.y);
 }
 
@@ -266,7 +301,12 @@ function powerupColor(type)
         case 'L': return hsl(0,   .9, .65);  // red
         case 'F': return hsl(.07, 1,  .55);  // orange
         case 'S': return hsl(.50, .85, .6);  // cyan
-        case '1': return hsl(.85, .9, .65);  // pink (1UP — drawn as "1UP")
+        case 'B': return hsl(.55, .65, .62); // steel blue (bot)
+        case 'E': return hsl(.36, .95, .58); // bright green (battery)
+        case 'A': return hsl(.53, .95, .78); // sky white (wings)
+        case 'U': return hsl(.78, .85, .66); // violet (uncap stacks)
+        case 'V': return hsl(.28, .9, .5);   // bio green (monoculture virus)
+        case '1': return hsl(.85, .9, .65);  // pink (1UP)
         default:  return hsl(0, 0, .8);
     }
 }
@@ -278,6 +318,11 @@ const POWERUP_EMOJI = {
     L: '🔫', // Laser
     F: '🔥', // Fireball
     S: '🐌', // Slow
+    B: '🤖', // Bot paddle beneath player
+    E: '🔋', // Rare battery recharge (only while bot active)
+    A: '🪽', // Bottom magnetic repulsion wings
+    U: '⛓️‍💥', // Increment powerup stack limits by +1
+    V: '🦠', // Monoculture vulnerability
     '1': '❤️', // 1UP
 };
 
@@ -455,12 +500,16 @@ function buildLevel()
         b.special = true;
         const r = rand(100);
         b.dropType =
-            r < 28 ? 'W' :
-            r < 46 ? 'M' :
-            r < 60 ? 'T' :
-            r < 74 ? 'L' :
-            r < 84 ? 'F' :
-            r < 94 ? 'S' :
+            r < 20 ? 'W' :
+            r < 34 ? 'M' :
+            r < 45 ? 'T' :
+            r < 56 ? 'L' :
+            r < 64 ? 'F' :
+            r < 72 ? 'S' :
+            r < 80 ? 'B' :
+            r < 87 ? 'A' :
+            r < 92 ? 'U' :
+            r < 97 ? 'V' :
                     '1';
     }
 }
@@ -489,8 +538,34 @@ function addShatter(brick)
     });
 }
 
+function enqueueVirusNeighbors(origin, seedChain)
+{
+    const col = Math.round((origin.pos.x - 2) / 2);
+    const row = Math.round(levelSize.y - 1 - origin.pos.y);
+
+    for (const b of bricks)
+    {
+        if (!b.alive || b === origin || b.type === BRICK_UNBREAKABLE)
+            continue;
+        if (virusQueue.some(q => q.brick === b))
+            continue;
+
+        const bc = Math.round((b.pos.x - 2) / 2);
+        const br = Math.round(levelSize.y - 1 - b.pos.y);
+        const dc = abs(bc - col);
+        const dr = abs(br - row);
+
+        const isOrtho = (dc + dr === 1);
+        const isDiag  = (dc === 1 && dr === 1);
+        if (isOrtho)
+            virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY, chain: false });
+        else if (isDiag && seedChain && rand() < VIRUS_DIAG_CHANCE)
+            virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY * 1.4, chain: true });
+    }
+}
+
 // Returns true if the brick was destroyed this call.
-function damageBrick(brick)
+function damageBrick(brick, fromVirus = false, virusChain = false)
 {
     if (brick.type === BRICK_UNBREAKABLE)
     {
@@ -506,6 +581,27 @@ function damageBrick(brick)
     }
 
     brick.alive = false;
+
+    if (!fromVirus && virusTimer > 0)
+    {
+        virusTimer = 0;
+        enqueueVirusNeighbors(brick, true);
+    }
+    else if (fromVirus && virusChain)
+    {
+        enqueueVirusNeighbors(brick, true);
+    }
+
+    // Rare battery drop while bot is active
+    if (bot.active && rand() < 0.045)
+    {
+        powerups.push({
+            pos: brick.pos.copy(),
+            vel: vec2(0, -6.5),
+            size: vec2(1.2, .8),
+            type: 'E',
+        });
+    }
     addShatter(brick);
     addScreenShake(.05, .1);
 
@@ -564,7 +660,7 @@ function applyPowerup(type)
 
     if (type === 'W')
     {
-        paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, PADDLE_WIDEN_MAX - PADDLE_BASE.x);
+        paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x);
         applyPaddleWidth();
     }
     else if (type === 'M')
@@ -574,11 +670,11 @@ function applyPowerup(type)
 
         const src = balls[balls.length - 1];
         const baseDir = src.vel.length() ? src.vel.normalize() : vec2(0, 1);
-        // fan two balls +/-.35 rad off the source direction (rotate the vector
-        // directly; the old angle()+cos/sin pair mismatched conventions and split
-        // the balls roughly perpendicular to where the source ball was heading).
-        balls.push(makeBall(src.pos, baseDir.rotate(.35).scale(ballSpeed), src.size));
-        balls.push(makeBall(src.pos, baseDir.rotate(-.35).scale(ballSpeed), src.size));
+        const cap = maxBallStack();
+        if (balls.length < cap)
+            balls.push(makeBall(src.pos, baseDir.rotate(.35).scale(ballSpeed), src.size));
+        if (balls.length < cap)
+            balls.push(makeBall(src.pos, baseDir.rotate(-.35).scale(ballSpeed), src.size));
     }
     else if (type === 'T')
     {
@@ -591,6 +687,32 @@ function applyPowerup(type)
     }
     else if (type === 'F') fireballTimer = FIREBALL_DURATION;
     else if (type === 'S') slowTimer = SLOW_DURATION;
+    else if (type === 'B')
+    {
+        bot.active = true;
+        bot.x = paddlePos.x;
+        bot.battery = min(maxBotBattery(), bot.battery + BOT_MAX_BATTERY_BASE * 0.75);
+    }
+    else if (type === 'E')
+    {
+        if (bot.active)
+            bot.battery = min(maxBotBattery(), bot.battery + BOT_BATTERY_REFILL);
+    }
+    else if (type === 'A')
+    {
+        wingsTimer = WINGS_DURATION;
+    }
+    else if (type === 'U')
+    {
+        stackCapBonus++;
+        applyPaddleWidth();
+        if (bot.active)
+            bot.battery = min(maxBotBattery(), bot.battery + 15);
+    }
+    else if (type === 'V')
+    {
+        virusTimer = 15;
+    }
     else if (type === '1') lives++;
 }
 
@@ -600,12 +722,17 @@ function resetRunState()
     bullets.length = 0;
     floatTexts.length = 0;
     shatter.length = 0;
+    virusQueue.length = 0;
     paddleFlash = 0;
     stickyTimer = 0;
     laserTimer = 0;
     laserCooldown = 0;
     fireballTimer = 0;
     slowTimer = 0;
+    wingsTimer = 0;
+    virusTimer = 0;
+    bot.active = false;
+    bot.battery = 0;
 }
 
 function advanceLevel()
@@ -636,6 +763,7 @@ function resetGame()
     state = 'serve';
     ballSpeed = BALL_BASE_SPEED;
     combo = 0;
+    stackCapBonus = 0;
     demoRestartTimer = 0;
     demoServeTimer = 0;
 
@@ -840,6 +968,12 @@ function gameUpdate()
     if (laserCooldown > 0) laserCooldown = max(0, laserCooldown - dt);
     if (fireballTimer > 0) fireballTimer = max(0, fireballTimer - dt);
     if (slowTimer     > 0) slowTimer     = max(0, slowTimer     - dt);
+    if (wingsTimer    > 0) wingsTimer    = max(0, wingsTimer    - dt);
+    if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
+
+    updateVirusQueue(dt);
+    updateBot(dt);
+
 
     // Tick visual decay regardless of state, so paddleFlash/shatter/floatTexts
     // keep fading even while serving or just after death. (Screen shake decay
@@ -919,6 +1053,49 @@ function updateJuice(dt)
     }
 }
 
+function updateVirusQueue(dt)
+{
+    for (let i = virusQueue.length; i--;)
+    {
+        const item = virusQueue[i];
+        item.timer -= dt;
+        if (item.timer <= 0)
+        {
+            virusQueue.splice(i, 1);
+            if (item.brick.alive)
+                damageBrick(item.brick, true, item.chain);
+        }
+    }
+}
+
+function updateBot(dt)
+{
+    if (!bot.active) return;
+
+    let target = null;
+    for (const b of balls)
+    {
+        if (b.stuck || b.vel.y >= 0) continue;
+        if (!target || b.pos.y < target.pos.y)
+            target = b;
+    }
+
+    if (target && bot.battery > 0)
+    {
+        const diff = target.pos.x - bot.x;
+        if (abs(diff) > BOT_LAZY_DEADZONE)
+        {
+            const step = clamp(diff, -BOT_LAZY_SPEED * dt, BOT_LAZY_SPEED * dt);
+            const cost = abs(step) * BOT_MOVE_COST_PER_UNIT;
+            const actualStep = cost <= bot.battery ? step : sign(step) * (bot.battery / BOT_MOVE_COST_PER_UNIT);
+            bot.x += actualStep;
+            bot.battery = max(0, bot.battery - abs(actualStep) * BOT_MOVE_COST_PER_UNIT);
+        }
+    }
+
+    bot.x = clamp(bot.x, bot.size.x / 2, levelSize.x - bot.size.x / 2);
+}
+
 function updatePowerups(dt)
 {
     for (let i = powerups.length; i--;)
@@ -996,6 +1173,17 @@ function updateBalls(dt)
         ball.trail.push(ball.pos.copy());
         if (ball.trail.length > BALL_TRAIL_LEN)
             ball.trail.shift();
+        // Wings (🪽): magnetically repel near bottom unless punched nearly straight down
+        if (wingsTimer > 0 && ball.vel.y < 0 && ball.pos.y < WINGS_REPEL_HEIGHT)
+        {
+            const downRatio = abs(ball.vel.y) / max(0.001, ball.vel.length());
+            if (downRatio < WINGS_DOWN_BYPASS_RATIO)
+            {
+                const factor = 1 - clamp(ball.pos.y / WINGS_REPEL_HEIGHT, 0, 1);
+                ball.vel.y += WINGS_REPEL_ACCEL * (0.4 + factor) * dt;
+                ball.vel = ball.vel.normalize(effectiveSpeed);
+            }
+        }
 
         ball.pos = ball.pos.add(ball.vel.scale(dt));
         const r = ball.size / 2;
@@ -1004,6 +1192,18 @@ function updateBalls(dt)
         if (ball.pos.x - r < 0) { ball.pos.x = r; ball.vel.x = abs(ball.vel.x); sfxBounce.play(); }
         else if (ball.pos.x + r > levelSize.x) { ball.pos.x = levelSize.x - r; ball.vel.x = -abs(ball.vel.x); sfxBounce.play(); }
         if (ball.pos.y + r > levelSize.y) { ball.pos.y = levelSize.y - r; ball.vel.y = -abs(ball.vel.y); sfxBounce.play(); }
+
+        // bot paddle beneath player (recharges slightly on save)
+        if (bot.active && ball.vel.y < 0
+            && isOverlapping(ball.pos, vec2(ball.size), vec2(bot.x, bot.y), bot.size))
+        {
+            ball.pos.y = bot.y + bot.size.y / 2 + r + .001;
+            const offset = clamp((ball.pos.x - bot.x) / (bot.size.x / 2), -1, 1);
+            ball.vel = vec2(offset * 1.1, 1).normalize(effectiveSpeed);
+            bot.battery = min(maxBotBattery(), bot.battery + BOT_HIT_RECHARGE);
+            combo = 0;
+            sfxBounce.play();
+        }
 
         // paddle (only if moving down)
         if (ball.vel.y < 0 && isOverlapping(ball.pos, vec2(ball.size), paddlePos, paddleSize))
@@ -1189,6 +1389,21 @@ function gameRender()
             1,
         );
     }
+    if (wingsTimer > 0)
+        drawRect(vec2(levelSize.x / 2, .25), vec2(levelSize.x, .35), hsl(.53, .95, .75, .28 + .1 * sin(time * 10)));
+
+    if (bot.active)
+    {
+        const bPos = vec2(bot.x, bot.y);
+        const pct = clamp(bot.battery / maxBotBattery(), 0, 1);
+        drawBeveled(bPos, bot.size, pct > 0 ? hsl(.55, .65, .6) : hsl(0, 0, .35));
+        drawRect(
+            bPos.add(vec2(-(bot.size.x - .6) * (1 - pct) / 2, 0)),
+            vec2((bot.size.x - .6) * pct, .1),
+            pct > .25 ? hsl(.36, .95, .6) : hsl(0, .95, .6),
+        );
+    }
+
     drawBeveled(paddlePos, paddleSize, paddleCol);
     // accent stripe across the paddle
     drawRect(paddlePos, vec2(paddleSize.x - .8, .06), shade(paddleCol, 1.35));
@@ -1256,6 +1471,10 @@ function gameRenderPost()
         if (laserTimer  > 0) status += `LASER ${laserTimer.toFixed(0)}s   `;
         if (fireballTimer > 0) status += `FIRE ${fireballTimer.toFixed(0)}s   `;
         if (slowTimer   > 0) status += `SLOW ${slowTimer.toFixed(0)}s   `;
+        if (wingsTimer  > 0) status += `WINGS ${wingsTimer.toFixed(0)}s   `;
+        if (virusTimer  > 0) status += `VIRUS ARMED   `;
+        if (bot.active)      status += `BOT ${Math.round(bot.battery)}%   `;
+        if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
         if (balls.length > 1) status += `BALLS ${balls.length}`;
         if (status)
             drawTextScreen(status, vec2(mainCanvasSize.x / 2, 42), 22, hsl(0, 0, .95), 4, hsl(0, 0, 0));
