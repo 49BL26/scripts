@@ -154,12 +154,20 @@ const BOT_LAZY_SPEED = 7.5;
 const BOT_LAZY_DEADZONE = 1.4;
 const MULTIBALL_BASE_CAP = 5;
 const VIRUS_SPREAD_DELAY = 0.14;
-const VIRUS_DIAG_CHANCE = 0.35;
+const VIRUS_DIAG_CHANCE = 0.4;
+const HIDE_BONUS_TIME = 8; // extra seconds added to a hidden timed powerup
 
 // game state
 let paddlePos, paddleSize;
 let paddleExtra = 0; // extra width from W powerup
 let stackCapBonus = 0; // incremented by U (⛓️‍💥)
+let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
+let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
+let hiddenPowerups = []; // ids kept across resets/levels until a guard wipes them
+let hidePicksRemaining = 0;
+let hideMenu = null;
+
+
 
 let bot = { active: false, x: levelSize.x / 2, y: 0.45, size: vec2(4.6, 0.45), battery: 0 };
 let virusQueue = []; // { brick, timer, depth }
@@ -309,6 +317,9 @@ function powerupColor(type)
         case 'A': return hsl(.53, .95, .78); // sky white (wings)
         case 'U': return hsl(.78, .85, .66); // violet (uncap stacks)
         case 'V': return hsl(.28, .9, .5);   // bio green (monoculture virus)
+        case 'H': return hsl(.72, .45, .36); // deep slate (hidey hole)
+        case 'C': return hsl(.13, .85, .52); // champagne gold (bribe bottle)
+        case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
         case '1': return hsl(.85, .9, .65);  // pink (1UP)
         default:  return hsl(0, 0, .8);
     }
@@ -326,8 +337,12 @@ const POWERUP_EMOJI = {
     A: '🪽', // Bottom magnetic repulsion wings
     U: '⛓️‍💥', // Increment powerup stack limits by +1
     V: '🦠', // Monoculture vulnerability
+    H: '🕳',  // Hidey hole (+1 item you can hide)
+    C: '🍾', // Bribe bottle (cancels 1 guard)
+    G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
     '1': '❤️', // 1UP
 };
+
 
 function drawPowerLetter(pos, type, scale = 1)
 {
@@ -503,17 +518,21 @@ function buildLevel()
         b.special = true;
         const r = rand(100);
         b.dropType =
-            r < 20 ? 'W' :
-            r < 34 ? 'M' :
-            r < 45 ? 'T' :
-            r < 56 ? 'L' :
-            r < 64 ? 'F' :
-            r < 72 ? 'S' :
-            r < 80 ? 'B' :
-            r < 87 ? 'A' :
-            r < 92 ? 'U' :
-            r < 97 ? 'V' :
+            r < 17 ? 'W' :
+            r < 29 ? 'M' :
+            r < 38 ? 'T' :
+            r < 47 ? 'L' :
+            r < 54 ? 'F' :
+            r < 61 ? 'S' :
+            r < 68 ? 'B' :
+            r < 74 ? 'A' :
+            r < 79 ? 'U' :
+            r < 84 ? 'V' :
+            r < 89 ? 'H' :
+            r < 94 ? 'C' :
+            r < 98 ? 'G' :
                     '1';
+
     }
 }
 
@@ -716,29 +735,108 @@ function applyPowerup(type)
     {
         virusTimer = 15;
     }
+    else if (type === 'H')
+    {
+        hideyHoleBonus++;
+    }
+    else if (type === 'C')
+    {
+        bribeBottles++;
+    }
+    else if (type === 'G')
+    {
+        if (bribeBottles > 0)
+        {
+            bribeBottles--;
+            floatTexts.push({
+                pos: paddlePos.add(vec2(0, 1.4)),
+                vel: vec2(0, 3),
+                text: 'BRIBED! 🍾',
+                color: hsl(.14, .95, .68),
+                life: 0,
+                maxLife: 1.0,
+            });
+        }
+        else
+        {
+            // Confiscate everything, including previously hidden items.
+            hiddenPowerups.length = 0;
+            hideyHoleBonus = 0;
+            paddleExtra = 0;
+            stackCapBonus = 0;
+            applyPaddleWidth();
+            stickyTimer = 0;
+            laserTimer = 0;
+            laserCooldown = 0;
+            fireballTimer = 0;
+            slowTimer = 0;
+            wingsTimer = 0;
+            virusTimer = 0;
+            virusQueue.length = 0;
+            bot.active = false;
+            bot.battery = 0;
+            sfxLose.play();
+            addScreenShake(.2, .25);
+            floatTexts.push({
+                pos: paddlePos.add(vec2(0, 1.4)),
+                vel: vec2(0, 3),
+                text: 'CONFISCATED! 👮‍♂️',
+                color: hsl(0, .95, .65),
+                life: 0,
+                maxLife: 1.1,
+            });
+        }
+    }
     else if (type === '1') lives++;
 }
 
-function resetRunState()
+function getActivePowerupEntries()
 {
+    const list = [];
+    if (stickyTimer > 0)   list.push({ id: 'T', label: `🧲 Sticky — ${stickyTimer.toFixed(1)}s` });
+    if (laserTimer > 0)    list.push({ id: 'L', label: `🔫 Laser — ${laserTimer.toFixed(1)}s` });
+    if (fireballTimer > 0) list.push({ id: 'F', label: `🔥 Fireball — ${fireballTimer.toFixed(1)}s` });
+    if (slowTimer > 0)     list.push({ id: 'S', label: `🐌 Slow — ${slowTimer.toFixed(1)}s` });
+    if (wingsTimer > 0)    list.push({ id: 'A', label: `🪽 Wings — ${wingsTimer.toFixed(1)}s` });
+    if (virusTimer > 0)    list.push({ id: 'V', label: `🦠 Virus — ${virusTimer.toFixed(1)}s` });
+    if (paddleExtra > 0)   list.push({ id: 'W', label: `🏓 Wide +${paddleExtra.toFixed(0)} (persistent)` });
+    if (bot.active)        list.push({ id: 'B', label: `🤖 Bot — ${Math.round(bot.battery)}% battery` });
+    if (stackCapBonus > 0) list.push({ id: 'U', label: `⛓️‍💥 Stack Cap +${stackCapBonus} (persistent)` });
+    return list;
+}
+
+function extendHiddenPowerup(id)
+{
+    if (id === 'T') stickyTimer += HIDE_BONUS_TIME;
+    else if (id === 'L') laserTimer += HIDE_BONUS_TIME;
+    else if (id === 'F') fireballTimer += HIDE_BONUS_TIME;
+    else if (id === 'S') slowTimer += HIDE_BONUS_TIME;
+    else if (id === 'A') wingsTimer += HIDE_BONUS_TIME;
+    else if (id === 'V') virusTimer += HIDE_BONUS_TIME;
+    else if (id === 'W') { paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
+    else if (id === 'B') bot.battery = min(maxBotBattery(), bot.battery + 30);
+    else if (id === 'U') { stackCapBonus++; applyPaddleWidth(); }
+}
+
+function resetRunState(preserveHidden = false)
+{
+    const keep = new Set(preserveHidden ? hiddenPowerups : []);
     powerups.length = 0;
     bullets.length = 0;
     floatTexts.length = 0;
     shatter.length = 0;
     virusQueue.length = 0;
     paddleFlash = 0;
-    stickyTimer = 0;
-    laserTimer = 0;
-    laserCooldown = 0;
-    fireballTimer = 0;
-    slowTimer = 0;
-    wingsTimer = 0;
-    virusTimer = 0;
-    bot.active = false;
-    bot.battery = 0;
+    if (!keep.has('T')) stickyTimer = 0;
+    if (!keep.has('L')) { laserTimer = 0; laserCooldown = 0; }
+    if (!keep.has('F')) fireballTimer = 0;
+    if (!keep.has('S')) slowTimer = 0;
+    if (!keep.has('A')) wingsTimer = 0;
+    if (!keep.has('V')) virusTimer = 0;
+    if (!keep.has('B')) { bot.active = false; bot.battery = 0; }
 }
 
-function advanceLevel()
+function finishAdvanceLevel()
 {
     level++;
     if (level > LEVELS.length)
@@ -747,18 +845,108 @@ function advanceLevel()
         wave++;
     }
 
-    // Speed scales by wave only; resets to base when wave=1.
     ballSpeed = BALL_BASE_SPEED * Math.pow(1.10, wave - 1);
-
     combo = 0;
-    resetRunState();
-    // Keep paddleExtra and lives; new level should feel like progress, not reset.
+    resetRunState(true);
     buildLevel();
     resetBall();
 }
 
+function openHidePickerPage()
+{
+    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
+    const entries = getActivePowerupEntries().filter(e => !hiddenPowerups.includes(e.id));
+    if (!entries.length || hidePicksRemaining <= 0)
+    {
+        finishAdvanceLevel();
+        return;
+    }
+
+    const items = [
+        { type: 'text', text: `Slots left: ${hidePicksRemaining} (selected items stay longer and survive resets)` },
+        { type: 'separator' },
+    ];
+    for (const entry of entries)
+    {
+        items.push({
+            type: 'button',
+            label: entry.label,
+            onClick: () =>
+            {
+                hiddenPowerups.push(entry.id);
+                extendHiddenPowerup(entry.id);
+                hidePicksRemaining--;
+                hideMenu.destroy();
+                hideMenu = null;
+                if (hidePicksRemaining > 0)
+                    openHidePickerPage();
+                else
+                    finishAdvanceLevel();
+            },
+        });
+    }
+    items.push({ type: 'separator' });
+    items.push({
+        type: 'button',
+        label: 'SKIP',
+        onClick: () =>
+        {
+            hideMenu.destroy();
+            hideMenu = null;
+            finishAdvanceLevel();
+        },
+    });
+
+    hideMenu = createMenu({
+        id: 'hidePicker',
+        title: 'HIDEY HOLE',
+        subtitle: 'Active powerups & remaining timers',
+        dismissable: false,
+        items,
+    });
+    hideMenu.show();
+}
+
+function advanceLevel()
+{
+    const active = getActivePowerupEntries();
+    if (!isPlaying() || !active.length)
+    {
+        finishAdvanceLevel();
+        return;
+    }
+
+    hidePicksRemaining = 1 + hideyHoleBonus;
+    hiddenPowerups.length = 0;
+    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
+    hideMenu = createMenu({
+        id: 'hidePrompt',
+        title: 'WORK DAY COMPLETE',
+        subtitle: `Hide slots: ${hidePicksRemaining}`,
+        dismissable: false,
+        items: [
+            {
+                type: 'text',
+                text: 'You can hide one powerup from this work day. Which will it be?',
+            },
+            {
+                type: 'button',
+                label: 'CHOOSE POWERUP',
+                onClick: () =>
+                {
+                    hideMenu.destroy();
+                    hideMenu = null;
+                    openHidePickerPage();
+                },
+            },
+        ],
+    });
+    hideMenu.show();
+}
+
 function resetGame()
 {
+    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
     score = 0;
     lives = 3;
     level = 1;
@@ -767,11 +955,15 @@ function resetGame()
     ballSpeed = BALL_BASE_SPEED;
     combo = 0;
     stackCapBonus = 0;
+    hideyHoleBonus = 0;
+    bribeBottles = 0;
+    hiddenPowerups.length = 0;
+    hidePicksRemaining = 0;
     demoRestartTimer = 0;
     demoServeTimer = 0;
 
     resetPaddle();
-    resetRunState();
+    resetRunState(false);
     buildLevel();
     resetBall();
 }
@@ -854,9 +1046,9 @@ async function gameInit()
     setMenuTheme({accent:'#22d3ee'});
     createTitleMenu({
         id: 'title',
-        title: 'BRICKOUT',
-        titleFx: {fill:'rainbow', motion:'float'},
-        subtitle: 'Clear all 5 levels, then loop with rising speed',
+        title: 'VYRV',
+        titleFx: {fill:'gray', motion:'float'},
+        subtitle: 'You must work. You cannot break out. Nilzya!',
         revealOnClick: false,
         canReveal: () => !isPlaying(),
         showBest: true,
@@ -883,8 +1075,7 @@ async function gameInit()
         onHide: popMenu,
         items: [
             {type:'text', text:'Bounce the ball off your paddle to smash every brick — don\'t let the ball fall. ' +
-                'Catch power-ups to widen your paddle, add balls, go sticky, fire lasers, and more. ' +
-                'Clear all 5 levels, then loop with rising speed.'},
+                'Catch power-ups to widen your paddle, add balls, go sticky, fire lasers, and more. '},
             {type:'text', text:'Mouse or Arrows / WASD move paddle · Space / click launch ball'},
             {type:'separator'},
             {type:'button', label:'BACK', onClick: () => hideMenu('help')},
@@ -1299,11 +1490,13 @@ function updateBalls(dt)
             return;
         }
 
-        // death resets paddle size + temporary powers
-        paddleExtra = 0;
+        // death resets paddle size + unhidden temporary powers
+        if (!hiddenPowerups.includes('W'))
+            paddleExtra = 0;
         applyPaddleWidth();
-        resetRunState();
+        resetRunState(true);
         resetBall();
+
     }
 }
 
@@ -1486,6 +1679,9 @@ function gameRenderPost()
         if (virusTimer  > 0) status += `VIRUS ARMED   `;
         if (bot.active)      status += `BOT ${Math.round(bot.battery)}%   `;
         if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
+        if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
+        if (bribeBottles > 0) status += `🍾 ${bribeBottles}   `;
+        if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(id => POWERUP_EMOJI[id] || id).join('')}   `;
         if (balls.length > 1) status += `BALLS ${balls.length}`;
         if (status)
             drawTextScreen(status, vec2(mainCanvasSize.x / 2, 42), 22, hsl(0, 0, .95), 4, hsl(0, 0, 0));
