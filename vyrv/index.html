@@ -143,6 +143,7 @@ const WINGS_DURATION = 10;
 const WINGS_REPEL_HEIGHT = 4.2;
 const WINGS_REPEL_ACCEL = 58;
 const WINGS_DOWN_BYPASS_RATIO = 0.88; // |vy| / speed >= this punches straight down
+const WINGS_MIN_UP_SIN = Math.sin(5 * PI / 180); // 5° minimum climb after recovery
 const BOT_MAX_BATTERY_BASE = 100;
 const BOT_MOVE_COST_PER_UNIT = 3.2;
 const BOT_HIT_RECHARGE = 8;
@@ -1181,7 +1182,15 @@ function updateBalls(dt)
             {
                 const factor = 1 - clamp(ball.pos.y / WINGS_REPEL_HEIGHT, 0, 1);
                 ball.vel.y += WINGS_REPEL_ACCEL * (0.4 + factor) * dt;
-                ball.vel = ball.vel.normalize(effectiveSpeed);
+                const minUp = effectiveSpeed * WINGS_MIN_UP_SIN;
+                if (ball.vel.y >= 0 && ball.vel.y < minUp)
+                {
+                    const sx = sign(ball.vel.x) || 1;
+                    ball.vel = vec2(sx * Math.sqrt(1 - WINGS_MIN_UP_SIN * WINGS_MIN_UP_SIN), WINGS_MIN_UP_SIN)
+                        .scale(effectiveSpeed);
+                }
+                else
+                    ball.vel = ball.vel.normalize(effectiveSpeed);
             }
         }
 
