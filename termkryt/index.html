@@ -1336,6 +1336,8 @@ async function makePlayerHost(playerId) {
 function syncLiveSpymasterControls() {
   const isLiveSpymaster =
     !!liveRoomId && liveRole === 'spymaster';
+  const canEditSetup =
+    !!liveRoomId && (liveIsHost || liveRole === 'spymaster');
 
   const mode = document.getElementById('mode-select');
   const spyTeam = document.getElementById('spy-team');
@@ -1343,9 +1345,14 @@ function syncLiveSpymasterControls() {
     document.querySelector('label[for="spy-team"]');
 
   if (mode) {
-    mode.value = isLiveSpymaster
-      ? 'spymaster'
-      : 'player';
+    const keepSetupMode =
+      canEditSetup &&
+      (mode.value === 'keyassist' || mode.value === 'color' || mode.value === 'text');
+    if (!keepSetupMode) {
+      mode.value = isLiveSpymaster
+        ? 'spymaster'
+        : 'player';
+    }
   }
 
   if (spyTeam) {
@@ -11795,7 +11802,20 @@ function keyCands() {
     });
 }
 
+function applyKeyLayoutToUnrevealed(g) {
+    const cells = [...board.getElementsByClassName('cell')];
+    cells.forEach((cell, i) => {
+        if (cell.classList.contains('play-active')) return;
+        cell.classList.remove('red', 'blue', 'black', 'white', 'think', 'key-fixed', 'key-hint');
+        cell.classList.add(KEY_CLS[g[i]]);
+        delete cell.dataset.seq;
+    });
+    updateStats();
+    saveCurrentState();
+}
+
 async function keyCellClick(cell) {
+    if (cell.classList.contains('play-active')) return;
     const i = +cell.dataset.index;
 
     // No assassin yet → this click IS the assassin (first expected action)
@@ -11875,21 +11895,12 @@ function renderKeyGallery(cands) {
         lbl.textContent = `${k.tag} · ${k.rot * 90}°`;
         btn.appendChild(lbl);
 
-        btn.addEventListener('click', () => {
-            const cells = [...board.getElementsByClassName('cell')];
-            cells.forEach((cell, i) => {
-                const wasRevealed = cell.classList.contains('play-active');
-                cell.className = 'cell ' + KEY_CLS[k.g[i]] + (wasRevealed ? ' play-active' : '');
-                delete cell.dataset.seq;
-            });
-            keyAssistActive = false;
-            keyReset();
-            document.getElementById('mode-select').value = 'text';
-            handleModeChange();
-            updateStats();
-            saveCurrentState();
-        });
-
+        renderKeyGallery(cands);
+        localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
+        updateStats();
+        saveCurrentState();
+        return;
+    }
         gallery.appendChild(btn);
     });
 }
@@ -12169,14 +12180,13 @@ function keyUpdate() {
                 ]
 			}).then(v => {
 	    		if (v !== 'lock') return;
-	    		for (let i = 0; i < 25; i++) keyFixed.set(i, k.g[i]);
+	    		applyKeyLayoutToUnrevealed(k.g);
 	    		board.querySelectorAll('.cell').forEach(c => c.classList.remove('key-fixed'));
-	
+
 	    		// Stay in Setup, leave Key Assist cleanly
-	    		//keyAssistActive = false;
+	    		keyAssistActive = false;
 	    		document.getElementById('mode-select').value = 'text';
 	    		handleModeChange();
-	    		saveCurrentState();
 	    		keyReset();
 			});
         }
@@ -12189,7 +12199,6 @@ function keyUpdate() {
 
     localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
     updateStats();
-    saveCurrentState();
 }
 
 function keyEnter() {
@@ -12654,7 +12663,7 @@ function initBoard(cellsData) {
         cell.appendChild(textSpan);
 
 cell.addEventListener('click', (e) => {
-  if (window.liveRoomId && window.liveRole !== 'spymaster') {
+  if (window.liveRoomId && !(window.liveIsHost || window.liveRole === 'spymaster')) {
     e.preventDefault();
     e.stopPropagation();
     return;
@@ -12703,8 +12712,8 @@ document.addEventListener('keydown', e => {
    ============================================================ */
 
 async function handleCellClick(cell) {
-    // Only a live spymaster may edit or reveal board cells.
-    if (window.liveRoomId && window.liveRole !== 'spymaster') {
+    // Only a live host or spymaster may edit or reveal board cells.
+    if (window.liveRoomId && !(window.liveIsHost || window.liveRole === 'spymaster')) {
       return;
     }
 
@@ -12793,8 +12802,9 @@ async function handleCellClick(cell) {
         } else {
           saveCurrentState();
         }
-
+		
     } else if (mode === 'color') {
+        if (cell.classList.contains('play-active')) return;
         paintCell(cell, document.getElementById('color-select').value, false);
         updateStats(); saveCurrentState();
 
