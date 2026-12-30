@@ -11895,12 +11895,14 @@ function renderKeyGallery(cands) {
         lbl.textContent = `${k.tag} · ${k.rot * 90}°`;
         btn.appendChild(lbl);
 
-        renderKeyGallery(cands);
-        localStorage.setItem('keyFixed', JSON.stringify([...keyFixed]));
-        updateStats();
-        saveCurrentState();
-        return;
-    }
+        btn.addEventListener('click', () => {
+            applyKeyLayoutToUnrevealed(k.g);
+            keyAssistActive = false;
+            keyReset();
+            document.getElementById('mode-select').value = 'text';
+            handleModeChange();
+        });
+
         gallery.appendChild(btn);
     });
 }
@@ -12178,17 +12180,17 @@ function keyUpdate() {
                     { label:'Keep editing', value:null },
                     { label:'Lock in', value:'lock', primary:true }
                 ]
-			}).then(v => {
-	    		if (v !== 'lock') return;
-	    		applyKeyLayoutToUnrevealed(k.g);
-	    		board.querySelectorAll('.cell').forEach(c => c.classList.remove('key-fixed'));
+            }).then(v => {
+                if (v !== 'lock') return;
+                applyKeyLayoutToUnrevealed(k.g);
+                board.querySelectorAll('.cell').forEach(c => c.classList.remove('key-fixed'));
 
-	    		// Stay in Setup, leave Key Assist cleanly
-	    		keyAssistActive = false;
-	    		document.getElementById('mode-select').value = 'text';
-	    		handleModeChange();
-	    		keyReset();
-			});
+                // Stay in Setup, leave Key Assist cleanly
+                keyAssistActive = false;
+                document.getElementById('mode-select').value = 'text';
+                handleModeChange();
+                keyReset();
+            });
         }
     } else {
         const settled = cons.filter(Boolean).length;
