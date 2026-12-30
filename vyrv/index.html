@@ -165,9 +165,7 @@ let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let hiddenPowerups = []; // ids kept across resets/levels until a guard wipes them
 let hidePicksRemaining = 0;
-let hideMenu = null;
-
-
+let hideDialog = null;
 
 let bot = { active: false, x: levelSize.x / 2, y: 0.45, size: vec2(4.6, 0.45), battery: 0 };
 let virusQueue = []; // { brick, timer, depth }
@@ -854,7 +852,7 @@ function finishAdvanceLevel()
 
 function openHidePickerPage()
 {
-    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
+    if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
     const entries = getActivePowerupEntries().filter(e => !hiddenPowerups.includes(e.id));
     if (!entries.length || hidePicksRemaining <= 0)
     {
@@ -876,8 +874,8 @@ function openHidePickerPage()
                 hiddenPowerups.push(entry.id);
                 extendHiddenPowerup(entry.id);
                 hidePicksRemaining--;
-                hideMenu.destroy();
-                hideMenu = null;
+                hideDialog.destroy();
+                hideDialog = null;
                 if (hidePicksRemaining > 0)
                     openHidePickerPage();
                 else
@@ -891,20 +889,20 @@ function openHidePickerPage()
         label: 'SKIP',
         onClick: () =>
         {
-            hideMenu.destroy();
-            hideMenu = null;
+            hideDialog.destroy();
+            hideDialog = null;
             finishAdvanceLevel();
         },
     });
 
-    hideMenu = createMenu({
+    hideDialog = createMenu({
         id: 'hidePicker',
         title: 'HIDEY HOLE',
         subtitle: 'Active powerups & remaining timers',
         dismissable: false,
         items,
     });
-    hideMenu.show();
+    hideDialog.show();
 }
 
 function advanceLevel()
@@ -918,8 +916,8 @@ function advanceLevel()
 
     hidePicksRemaining = 1 + hideyHoleBonus;
     hiddenPowerups.length = 0;
-    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
-    hideMenu = createMenu({
+    if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
+    hideDialog = createMenu({
         id: 'hidePrompt',
         title: 'WORK DAY COMPLETE',
         subtitle: `Hide slots: ${hidePicksRemaining}`,
@@ -934,19 +932,19 @@ function advanceLevel()
                 label: 'CHOOSE POWERUP',
                 onClick: () =>
                 {
-                    hideMenu.destroy();
-                    hideMenu = null;
+                    hideDialog.destroy();
+                    hideDialog = null;
                     openHidePickerPage();
                 },
             },
         ],
     });
-    hideMenu.show();
+    hideDialog.show();
 }
 
 function resetGame()
 {
-    if (hideMenu) { hideMenu.destroy(); hideMenu = null; }
+    if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
     score = 0;
     lives = 3;
     level = 1;
