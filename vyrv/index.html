@@ -133,8 +133,11 @@ const LEVELS = [
 // tuning
 const SPECIAL_BRICKS_PER_LEVEL = 8; // only these drop powerups
 const PADDLE_BASE = vec2(6, .7);
-const PADDLE_WIDEN_STEP = 1;
-const PADDLE_WIDEN_MAX = 12;
+const PADDLE_WIDEN_STEP = 1.6;
+const PADDLE_WIDEN_MAX = levelSize.x * (2 / 5); // 2/5ths of playfield width (15.2)
+const PADDLE_WIDEN_EXP = 1.6; // higher = steeper decay near the 2/5 cap
+const NUDGE_COOLDOWN = 2.0;
+const MAX_CAMPAIGN_LEVELS = 100;
 
 const STICKY_DURATION = 10;
 const LASER_DURATION = 10;
@@ -201,6 +204,9 @@ let fireballTimer = 0;
 let slowTimer = 0;
 let wingsTimer = 0;
 let virusTimer = 0; // next hit arms monoculture spread
+let nudgeCooldown = 0;
+let campaignIndex = Math.max(1, parseInt(new URLSearchParams(location.search).get('campaign') || '1', 10) || 1);
+let activeLevels = LEVELS.slice();
 
 
 // demo/attract mode: counts down after game over before auto-restarting,
@@ -280,8 +286,19 @@ let icons;
 
 function maxPaddleWidth()
 {
-    return PADDLE_WIDEN_MAX + stackCapBonus * PADDLE_WIDEN_STEP;
+    // Uncap ('U') nudges the ceiling slightly past 2/5 while keeping diminishing returns
+    return min(levelSize.x * 0.55, PADDLE_WIDEN_MAX + stackCapBonus * 0.5);
 }
+
+function nextWideGain()
+{
+    const cap = maxPaddleWidth();
+    const span = max(0.001, cap - PADDLE_BASE.x);
+    const remaining = max(0, cap - (PADDLE_BASE.x + paddleExtra));
+    const ratio = remaining / span;
+    return PADDLE_WIDEN_STEP * Math.pow(ratio, PADDLE_WIDEN_EXP);
+}
+
 
 function maxBotBattery()
 {
@@ -350,6 +367,30 @@ function fireLaser()
 
     laserCooldown = .14;
     sfxLaser.play();
+}
+
+function nudgeBalls()
+{
+    let moved = false;
+    for (const b of balls)
+    {
+        if (b.stuck || b.vel.lengthSquared() <= 0)
+            continue;
+        const dir = rand() < 0.5 ? -1 : 1;
+        const angle = dir * rand(0.22, 0.55);
+        b.vel = b.vel.rotate(angle);
+        // Ensure a nudge never leaves the ball dead-flat horizontally
+        if (abs(b.vel.y) < ballSpeed * 0.2)
+            b.vel.y = (sign(b.vel.y) || 1) * ballSpeed * 0.25;
+        b.vel = b.vel.normalize(ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1));
+        moved = true;
+    }
+    if (moved)
+    {
+        nudgeCooldown = NUDGE_COOLDOWN;
+        addScreenShake(.08, .1);
+        sfxBounce.play();
+    }
 }
 
 // Resolve ball (AABB) vs rect (AABB). Mutates ball pos/vel.
@@ -540,13 +581,32 @@ function generateGauntletLayout()
     return grid.map(row => row.join(''));
 }
 
+async function loadCampaignLevels(num = campaignIndex)
+{
+    try
+    {
+        const res = await fetch(`campaign${num}.json`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const raw = Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : []);
+        const parsed = raw
+            .slice(0, MAX_CAMPAIGN_LEVELS)
+            .map(entry => Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : null))
+            .filter(rows => rows && rows.length > 0);
+        if (parsed.length)
+            activeLevels = parsed;
+    }
+    catch (_)
+    {
+        // Keep built-in LEVELS when campaignN.json is absent
+    }
+}
+
 function buildLevel()
 {
     bricks.length = 0;
 
-    const layout = level === LEVELS.length
-        ? generateGauntletLayout()
-        : LEVELS[(level - 1) % LEVELS.length];
+    const layout = activeLevels[(level - 1) % activeLevels.length];
     const rows = layout.length;
     const brickSize = vec2(2, 1);
 
@@ -764,7 +824,7 @@ function applyPowerup(type)
 
     if (type === 'W')
     {
-        paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x);
+        paddleExtra = min(paddleExtra + nextWideGain(), maxPaddleWidth() - PADDLE_BASE.x);
         applyPaddleWidth();
     }
     else if (type === 'M')
@@ -860,9 +920,12 @@ function applyPowerup(type)
         }
         else
         {
-            // Confiscate everything, including previously hidden items.
-            hiddenPowerups.length = 0;
-            hideyHoleBonus = 0;
+            // Confiscate all active gameplay powerups, plus half of hidey-hole items & slots.
+            const dropHidden = Math.ceil(hiddenPowerups.length / 2);
+            for (let i = 0; i < dropHidden; ++i)
+                hiddenPowerups.splice(randInt(hiddenPowerups.length), 1);
+            hideyHoleBonus = Math.floor(hideyHoleBonus / 2);
+
             paddleExtra = 0;
             stackCapBonus = 0;
             strengthStacks = 0;
@@ -882,7 +945,7 @@ function applyPowerup(type)
             floatTexts.push({
                 pos: paddlePos.add(vec2(0, 1.4)),
                 vel: vec2(0, 3),
-                text: 'CONFISCATED! 👮‍♂️',
+                text: 'SHAKEDOWN! HALF STASH LOST 👮‍♂️',
                 color: hsl(0, .95, .65),
                 life: 0,
                 maxLife: 1.1,
@@ -921,7 +984,7 @@ function extendHiddenPowerup(id)
     else if (id === 'S') slowTimer += HIDE_BONUS_TIME;
     else if (id === 'A') wingsTimer += HIDE_BONUS_TIME;
     else if (id === 'V') virusTimer += HIDE_BONUS_TIME;
-    else if (id === 'W') { paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
+    else if (id === 'W') { paddleExtra = min(paddleExtra + nextWideGain(), maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
     else if (id === 'M') savedBallCount = min(max(savedBallCount, balls.length) + 1, maxBallStack());
     else if (id === 'B')
     {
@@ -954,7 +1017,7 @@ function resetRunState(preserveHidden = false)
 function finishAdvanceLevel()
 {
     level++;
-    if (level > LEVELS.length)
+    if (level > activeLevels.length)
     {
         level = 1;
         wave++;
@@ -1162,18 +1225,20 @@ async function gameInit()
     // still play. Auto-unmutes once a real game starts.
     setSilentAttract(true);
 
-    setMenuTheme({accent:'#22d3ee'});
+    await loadCampaignLevels(campaignIndex);
+
+    setMenuTheme({accent:'#b45309'});
     createTitleMenu({
         id: 'title',
         title: 'VYRV',
         titleFx: {fill:'gray', motion:'float'},
-        subtitle: 'You must work. You cannot break out. Nilzya!',
+        subtitle: `Katorga Sector ${campaignIndex} — Meet the quota. Smuggle contraband. Nilzya!`,
         revealOnClick: false,
         canReveal: () => !isPlaying(),
         showBest: true,
         items: [
             {type:'button', label:'OPTIONS', onClick: () => pushMenu('options')},
-            {type:'button', label:'HELP',    onClick: () => pushMenu('help')},
+            {type:'button', label:'RULES',   onClick: () => pushMenu('help')},
         ],
         onPlay: startNewGame,
     });
@@ -1195,7 +1260,7 @@ async function gameInit()
         items: [
             {type:'text', text:'Bounce the ball off your paddle to smash every brick — don\'t let the ball fall. ' +
                 'Catch power-ups to widen your paddle, add balls, go sticky, fire lasers, and more. '},
-            {type:'text', text:'Mouse or Arrows / WASD move paddle · Space / click launch ball'},
+            {type:'text', text:'Mouse or Arrows / WASD move · Space / Click launch & fire · Q / Right-Click nudge ball'},
             {type:'separator'},
             {type:'button', label:'BACK', onClick: () => hideMenu('help')},
         ],
@@ -1283,6 +1348,7 @@ function gameUpdate()
     if (slowTimer     > 0) slowTimer     = max(0, slowTimer     - dt);
     if (wingsTimer    > 0) wingsTimer    = max(0, wingsTimer    - dt);
     if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
+    if (nudgeCooldown > 0) nudgeCooldown = max(0, nudgeCooldown - dt);
 
     updateAnthem(dt);
     updateVirusQueue(dt);
@@ -1323,6 +1389,9 @@ function gameUpdate()
     // demo: release stuck balls promptly, and keep the laser firing when held
     if (demo && (anyStuckBalls() || laserTimer > 0))
         actionPressed = true;
+    if (!demo && nudgeCooldown <= 0 && (keyWasPressed('KeyQ') || mouseWasPressed(2)))
+        nudgeBalls();
+
     if (actionPressed && anyStuckBalls())
         releaseStuckBalls();
     else if (actionPressed)
@@ -1816,10 +1885,10 @@ function gameRenderPost()
 
     if (isPlaying())
     {
-        drawTextScreen(`Score ${score}`, vec2(16, 16), 28, hsl(0, 0, 1), 4, hsl(0, 0, 0), 'left');
-        drawTextScreen(`Wave ${wave}  Level ${level}/${LEVELS.length}`,
-            vec2(mainCanvasSize.x / 2, 16), 24, hsl(0, 0, 1), 4, hsl(0, 0, 0));
-        drawTextScreen(`Lives ${lives}`, vec2(mainCanvasSize.x - 16, 16), 28, hsl(0, 0, 1), 4, hsl(0, 0, 0), 'right');
+        drawTextScreen(`Quota ${score}`, vec2(16, 16), 28, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
+        drawTextScreen(`Sector ${campaignIndex}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
+            vec2(mainCanvasSize.x / 2, 16), 24, hsl(0, 0, .92), 4, hsl(0, 0, 0));
+        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 16, 16), 28, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
 
         if (combo >= 2)
         {
