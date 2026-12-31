@@ -1289,14 +1289,21 @@ function openHideAmountPrompt(entry, skippedIds)
     hideDialog.show();
 }
 
+function usedHideBudget()
+{
+    return hiddenPowerups.reduce((sum, h) => sum + hideCostForLevel(h.level), 0);
+}
+
 function openHidePickerPage(skippedIds = new Set())
 {
     ensureWideShiftMenuStyle();
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
+    hideBudgetRemaining = max(0, (1 + hideyHoleBonus) - usedHideBudget());
+
     const entries = getActivePowerupEntries().filter(
         e => !hiddenPowerups.some(h => h.id === e.id) && !skippedIds.has(e.id),
     );
-    if (!entries.length || hideBudgetRemaining < 1 - 1e-6)
+    if (!entries.length && !hiddenPowerups.length)
     {
         finishAdvanceLevel();
         return;
@@ -1321,6 +1328,31 @@ function openHidePickerPage(skippedIds = new Set())
             },
         },
     ];
+
+    for (const saved of hiddenPowerups)
+    {
+        const icon = POWERUP_EMOJI[saved.id] || saved.id;
+        const cost = hideCostForLevel(saved.level);
+        items.push({
+            type: 'button',
+            label: `Stashed ${icon} Lv.${saved.level} — Keep stashed (already using ${cost.toFixed(1)})`,
+            onClick: () => openHidePickerPage(skippedIds),
+        });
+        items.push({
+            type: 'button',
+            label: `Drop stashed ${icon} Lv.${saved.level} (free ${cost.toFixed(1)})`,
+            onClick: () =>
+            {
+                hiddenPowerups = hiddenPowerups.filter(h => h.id !== saved.id);
+                if (saved.id === 'U')
+                {
+                    stackCapBonus = 0;
+                    applyPaddleWidth();
+                }
+                openHidePickerPage(skippedIds);
+            },
+        });
+    }
 
     for (const entry of entries)
     {
@@ -1367,7 +1399,7 @@ function openHidePickerPage(skippedIds = new Set())
     hideDialog = createMenu({
         id: 'hidePicker',
         title: 'HIDEY HOLE',
-        subtitle: 'Pick what to keep; anything else is dropped',
+        subtitle: 'Stashed items stay kept across cells until dropped or taken',
         dismissable: false,
         items,
     });
@@ -1410,8 +1442,8 @@ function advanceLevel()
     const nextWave = level + 1 > activeLevels.length ? wave + 1 : wave;
 
     ensureWideShiftMenuStyle();
-    hideBudgetRemaining = 1 + hideyHoleBonus;
-    hiddenPowerups.length = 0;
+    hideBudgetRemaining = max(0, (1 + hideyHoleBonus) - usedHideBudget());
+    const hasStashChoices = active.length > 0 || hiddenPowerups.length > 0;
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
 
     hideDialog = createMenu({
@@ -1422,16 +1454,16 @@ function advanceLevel()
         items: [
             {
                 type: 'text',
-                text: formatShiftNotice(nextLevel, nextWave, active.length),
+                text: formatShiftNotice(nextLevel, nextWave, active.length + hiddenPowerups.length),
             },
             {
                 type: 'button',
-                label: active.length ? 'STASH CONTRABAND' : 'BEGIN NEXT CELL',
+                label: hasStashChoices ? 'STASH CONTRABAND' : 'BEGIN NEXT CELL',
                 onClick: () =>
                 {
                     hideDialog.destroy();
                     hideDialog = null;
-                    if (active.length)
+                    if (hasStashChoices)
                         openHidePickerPage();
                     else
                         finishAdvanceLevel();
@@ -1656,8 +1688,11 @@ function gameUpdate()
         paddlePos.x = mousePos.x;
     else
         paddlePos.x += dir * 24 * dt;
-
-    paddlePos.x = clamp(paddlePos.x, PLAY_LEFT + paddleSize.x / 2, PLAY_RIGHT - paddleSize.x / 2);
+  
+    const halfViewW = (mainCanvasSize.x / max(1, cameraScale)) * 0.5;
+    const winLeft = cameraPos.x - halfViewW;
+    const winRight = cameraPos.x + halfViewW;
+    paddlePos.x = clamp(paddlePos.x, winLeft + paddleSize.x / 2, winRight - paddleSize.x / 2);
 
     // timers
     if (stickyTimer > 0) stickyTimer = max(0, stickyTimer - dt);
@@ -2086,34 +2121,59 @@ const HUD_BAR_HEIGHT = 76;
 
 function gameUpdatePost()
 {
-    // Keep any shake delta relative to playfield center, then shift cameraPos.y up
-    // so [0, levelSize.y] sits strictly below the black HUD_BAR_HEIGHT strip.
+    // Stretch horizontally across the full window width so PLAY_LEFT (c=0 center)
+    // and PLAY_RIGHT (c=17 center) sit flush on the left/right edges of the window,
+    // leaving outer border bricks halfway outside while keeping [0, levelSize.y] below HUD_BAR_HEIGHT.
     const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
-    const topFrac = clamp(HUD_BAR_HEIGHT / max(1, mainCanvasSize.y), 0, 0.25);
-    const totalH = levelSize.y / (1 - topFrac);
-    const extraTop = totalH - levelSize.y;
-    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (levelSize.y + extraTop) * .5);
-    const viewSize = vec2(PLAY_RIGHT - PLAY_LEFT, totalH);
-    cameraFit(viewCenter, viewSize);
+    const playablePxH = max(1, mainCanvasSize.y - HUD_BAR_HEIGHT);
+    cameraScale = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
+    const visibleWorldH = mainCanvasSize.y / cameraScale;
+    const belowBarWorldH = playablePxH / cameraScale;
+    const worldYScale = levelSize.y / max(0.001, belowBarWorldH);
+    cameraScale = cameraScale / max(1, worldYScale);
+    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (mainCanvasSize.y / cameraScale) * .5);
     cameraPos = viewCenter.add(shakeOffset);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 function gameRender()
 {
-    // background
-    drawRect(cameraPos, levelSize.scale(3), rgb(.05, .05, .07));
-    drawRect(cameraPos, levelSize, rgb(.08, .08, .11));
-    const bgBrickSize = vec2(2, 1);
-    const bgDarkGray = hsl(0, 0, .14);
-    const bgBlack = hsl(0, 0, .06);
-    for (let r = 0; r < levelSize.y; ++r)
-        for (let c = 0; c < levelSize.x / 2; ++c)
-            drawBeveled(
-                vec2(1 + c * 2, .5 + r),
-                bgBrickSize,
-                (r + c) % 2 ? bgDarkGray : bgBlack,
-            );
+    // katorga / gulag poured-concrete cell wall, iron stanchions, barred slit, and wire
+    const wallCenterX = (PLAY_LEFT + PLAY_RIGHT) * .5;
+    const wallSpanW = (PLAY_RIGHT - PLAY_LEFT) + 4;
+    drawRect(cameraPos, vec2(wallSpanW * 2, levelSize.y * 2), rgb(.035, .033, .03));
+    drawRect(vec2(wallCenterX, levelSize.y * .5), vec2(wallSpanW, levelSize.y), rgb(.068, .063, .055));
+
+    // Horizontal concrete pour seams & grime bands
+    for (let y = 2; y < levelSize.y; y += 2.5)
+    {
+        drawRect(vec2(wallCenterX, y), vec2(wallSpanW, .08), rgb(.038, .034, .03));
+        drawRect(vec2(wallCenterX, y - .12), vec2(wallSpanW, .14), rgb(.052, .046, .038, .55));
+    }
+
+    // Vertical riveted iron wall stanchions
+    for (let x = PLAY_LEFT + 4; x < PLAY_RIGHT; x += 6)
+    {
+        drawRect(vec2(x, levelSize.y * .5), vec2(.36, levelSize.y), rgb(.045, .038, .033));
+        drawRect(vec2(x - .12, levelSize.y * .5), vec2(.05, levelSize.y), rgb(.11, .075, .05, .45));
+    }
+
+    // High barred watchtower slit with muted searchlight cone
+    const slitPos = vec2(wallCenterX, levelSize.y * .44);
+    drawRect(slitPos, vec2(9.2, 2.5), rgb(.028, .026, .024));
+    drawRect(slitPos, vec2(8.6, 1.9), regime === 'gulag' ? hsl(.56, .28, .18) : hsl(.09, .38, .17));
+    drawRect(slitPos.add(vec2(0, -2.4)), vec2(11.5, 3.2), hsl(.09, .35, .24, .06));
+    for (let bx = -3.2; bx <= 3.2; bx += 1.6)
+        drawRect(slitPos.add(vec2(bx, 0)), vec2(.14, 2.1), rgb(.03, .026, .024));
+
+    // Strung barbed wire line across the lower cell wall
+    const wireY = 4.2;
+    drawRect(vec2(wallCenterX, wireY), vec2(wallSpanW, .04), rgb(.16, .12, .09, .55));
+    for (let wx = PLAY_LEFT + 1; wx < PLAY_RIGHT; wx += 2.2)
+    {
+        drawRect(vec2(wx, wireY), vec2(.24, .04), rgb(.22, .14, .1, .65), .65);
+        drawRect(vec2(wx, wireY), vec2(.24, .04), rgb(.22, .14, .1, .65), -.65);
+    }
 
     // bricks
     for (const b of bricks)
