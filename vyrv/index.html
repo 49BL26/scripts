@@ -146,7 +146,7 @@ const PADDLE_BASE = vec2(6, .7);
 const PADDLE_WIDEN_STEP = 1.6;
 const PADDLE_WIDEN_MAX = levelSize.x * (2 / 5); // 2/5ths of playfield width (15.2)
 const PADDLE_WIDEN_EXP = 1.6; // higher = steeper decay near the 2/5 cap
-const NUDGE_COOLDOWN = 2.0;
+const NUDGE_COOLDOWN = 20.0;
 const MAX_CAMPAIGN_LEVELS = 100;
 const G_BREAK_STRENGTH = 3; // strengthStacks needed to crack 'g' border iron
 const STACK_HIDE_COST = 0.2; // 1/5th of a hidey hole per extra stacked level
@@ -182,6 +182,7 @@ let paddlePos, paddleSize;
 let paddleExtra = 0; // extra width from W powerup
 let stackCapBonus = 0; // incremented by U (⛓️‍💥)
 let strengthStacks = 0; // incremented by P (💪)
+let brainUpgrade = 0; // 0 or 1 from N (🧠); max +1, affects bots and balls
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let hiddenPowerups = []; // [{ id, level }] kept across resets/levels until a guard wipes them
@@ -394,7 +395,7 @@ function nudgeBalls()
         if (b.stuck || b.vel.lengthSquared() <= 0)
             continue;
         const dir = rand() < 0.5 ? -1 : 1;
-        const angle = dir * rand(0.22, 0.55);
+        const angle = dir * rand(0.073, 0.183);
         b.vel = b.vel.rotate(angle);
         // Ensure a nudge never leaves the ball dead-flat horizontally
         if (abs(b.vel.y) < ballSpeed * 0.2)
@@ -405,7 +406,7 @@ function nudgeBalls()
     if (moved)
     {
         nudgeCooldown = NUDGE_COOLDOWN;
-        addScreenShake(.08, .1);
+        addScreenShake(.05, .08);
         sfxBounce.play();
     }
 }
@@ -455,6 +456,7 @@ function powerupColor(type)
         case 'H': return hsl(.72, .45, .36); // deep slate (hidey hole)
         case 'C': return hsl(.13, .85, .52); // champagne gold (bribe bottle)
         case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
+        case 'N': return hsl(.88, .78, .72); // brain pink-violet (bot + ball AI)
         case '1': return hsl(.85, .9, .65);  // pink (1UP)
         default:  return hsl(0, 0, .8);
     }
@@ -476,7 +478,9 @@ const POWERUP_EMOJI = {
     H: '🕳',  // Hidey hole (+1 item you can hide)
     C: '🍾', // Bribe bottle (cancels 1 guard)
     G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
+    N: '🧠', // +1 AI upgrade: adjacent smart bot + ball repelled from falling G
     '1': '❤️', // 1UP
+
 };
 
 
@@ -621,7 +625,7 @@ async function loadCampaignLevels(num = campaignIndex)
 const ALL_DROP_WEIGHTS = [
     ['W', 17], ['M', 12], ['T', 9], ['L', 9], ['F', 7],
     ['S', 7],  ['B', 7],  ['A', 6], ['U', 5], ['V', 4],
-    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['1', 1],
+    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['1', 1],
 ];
 
 function splitLevelAndAllowedDrops(rawLayout)
@@ -678,7 +682,7 @@ function buildLevel()
 
                 const startCol = c - leftSteps;
                 const endCol = c;
-                const x = PLAY_LEFT + c * 2;
+                const x = (PLAY_LEFT - 1) + c * 2;
                 let type = BRICK_NORMAL, hp = 1;
                 if (bch === 's') { type = BRICK_TOUGH; hp = 2; }
                 else if (bch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
@@ -694,8 +698,8 @@ function buildLevel()
                     type,
                     hp,
                     maxHp: hp,
-                    moveMinX: PLAY_LEFT + startCol * 2,
-                    moveMaxX: PLAY_LEFT + endCol * 2,
+                    moveMinX: (PLAY_LEFT - 1) + startCol * 2,
+                    moveMaxX: (PLAY_LEFT - 1) + endCol * 2,
                     moveDir: -1,
                 });
                 c++;
@@ -708,7 +712,7 @@ function buildLevel()
             while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
                 rightSteps++;
             const endCol = startCol + rightSteps;
-            const x = PLAY_LEFT + startCol * 2;
+            const x = (PLAY_LEFT - 1) + startCol * 2;
 
             let type = BRICK_NORMAL, hp = 1;
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
@@ -725,8 +729,8 @@ function buildLevel()
                 type,
                 hp,
                 maxHp: hp,
-                moveMinX: PLAY_LEFT + startCol * 2,
-                moveMaxX: PLAY_LEFT + endCol * 2,
+                moveMinX: (PLAY_LEFT - 1) + startCol * 2,
+                moveMaxX: (PLAY_LEFT - 1) + endCol * 2,
                 moveDir: rightSteps > 0 ? 1 : 0,
             });
             c = endCol + 1;
@@ -794,7 +798,7 @@ function addShatter(brick)
 
 function enqueueVirusNeighbors(origin, seedChain)
 {
-    const col = Math.round((origin.pos.x - PLAY_LEFT) / 2);
+    const col = Math.round((origin.pos.x - (PLAY_LEFT - 1)) / 2);
     const row = Math.round(levelSize.y - origin.pos.y);
 
     for (const b of bricks)
@@ -804,7 +808,7 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (virusQueue.some(q => q.brick === b))
             continue;
 
-        const bc = Math.round((b.pos.x - PLAY_LEFT) / 2);
+        const bc = Math.round((b.pos.x - (PLAY_LEFT - 1)) / 2);
         const br = Math.round(levelSize.y - b.pos.y);
         const dc = abs(bc - col);
         const dr = abs(br - row);
@@ -993,6 +997,10 @@ function applyPowerup(type)
     {
         bribeBottles++;
     }
+    else if (type === 'N')
+    {
+        brainUpgrade = 1;
+    }
     else if (type === 'G')
     {
         if (bribeBottles > 0)
@@ -1018,6 +1026,7 @@ function applyPowerup(type)
             paddleExtra = 0;
             stackCapBonus = 0;
             strengthStacks = 0;
+            brainUpgrade = 0;
             applyPaddleWidth();
             stickyTimer = 0;
             laserTimer = 0;
@@ -1067,6 +1076,7 @@ function getActivePowerupEntries()
     if (bots.length > 0)    list.push({ id: 'B', maxLevel: bots.length, label: `🤖 Bot Lv.${bots.length}` });
     if (strengthStacks > 0) list.push({ id: 'P', maxLevel: strengthStacks, label: `💪 Strength Lv.${strengthStacks}` });
     if (stackCapBonus > 0)  list.push({ id: 'U', maxLevel: stackCapBonus, label: `⛓️‍💥 Stack Cap Lv.${stackCapBonus}` });
+    if (brainUpgrade > 0)   list.push({ id: 'N', maxLevel: 1, label: `🧠 Smart AI +1` });
     return list;
 }
 
@@ -1095,7 +1105,9 @@ function applyStowedPowerup(id, keptLevel)
     }
     else if (id === 'P') strengthStacks = min(lvl, maxStrengthStack());
     else if (id === 'U') { stackCapBonus = lvl; applyPaddleWidth(); }
+    else if (id === 'N') brainUpgrade = 1;
 }
+
 
 function resetRunState(preserveHidden = false)
 {
@@ -1126,6 +1138,8 @@ function resetRunState(preserveHidden = false)
         strengthStacks = min(keptMap.get('P'), maxStrengthStack());
     else
         strengthStacks = 0;
+
+    brainUpgrade = keptMap.has('N') ? 1 : 0;
 
     if (keptMap.has('W'))
     {
@@ -1486,6 +1500,7 @@ function resetGame()
     combo = 0;
     stackCapBonus = 0;
     strengthStacks = 0;
+    brainUpgrade = 0;
     hideyHoleBonus = 0;
     bribeBottles = 0;
     hiddenPowerups.length = 0;
@@ -1835,10 +1850,54 @@ function updateBot(dt)
     const count = bots.length;
     if (!count) return;
 
+    if (brainUpgrade > 0)
+    {
+        for (let i = 0; i < count; ++i)
+        {
+            const bot = bots[i];
+            bot.y = lerp(bot.y, paddlePos.y, clamp(dt * 8, 0, 1));
+
+            // Pick the lowest descending ball, and flank whichever side of the paddle it threatens
+            let threat = null;
+            for (const b of balls)
+            {
+                if (b.stuck || b.vel.y >= 0) continue;
+                if (!threat || b.pos.y < threat.pos.y)
+                    threat = b;
+            }
+
+            const side = threat
+                ? (threat.pos.x >= paddlePos.x ? 1 : -1)
+                : (i % 2 === 0 ? 1 : -1);
+            const flankOffset = paddleSize.x / 2 + bot.size.x / 2 + 0.35 + Math.floor(i / 2) * (bot.size.x + 0.3);
+            const desiredX = threat && abs(threat.pos.x - paddlePos.x) > paddleSize.x * 0.45
+                ? threat.pos.x
+                : paddlePos.x + side * flankOffset;
+
+            if (bot.battery > 0)
+            {
+                const diff = desiredX - bot.x;
+                if (abs(diff) > 0.45)
+                {
+                    const speed = 11.5;
+                    const step = clamp(diff, -speed * dt, speed * dt);
+                    const cost = abs(step) * BOT_MOVE_COST_PER_UNIT;
+                    const actualStep = cost <= bot.battery ? step : sign(step) * (bot.battery / BOT_MOVE_COST_PER_UNIT);
+                    bot.x += actualStep;
+                    bot.battery = max(0, bot.battery - abs(actualStep) * BOT_MOVE_COST_PER_UNIT);
+                }
+            }
+
+            bot.x = clamp(bot.x, PLAY_LEFT + bot.size.x / 2, PLAY_RIGHT - bot.size.x / 2);
+        }
+        return;
+    }
+
     const laneW = levelSize.x / count;
     for (let i = 0; i < count; ++i)
     {
         const bot = bots[i];
+        bot.y = lerp(bot.y, 0.45, clamp(dt * 8, 0, 1));
         const laneMin = i * laneW;
         const laneMax = laneMin + laneW;
         const minX = laneMin + min(bot.size.x / 2, laneW / 2);
@@ -1946,6 +2005,20 @@ function updateBalls(dt)
         }
 
         const effectiveSpeed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
+        if (brainUpgrade > 0)
+        {
+            for (const p of powerups)
+            {
+                if (p.type !== 'G') continue;
+                const away = ball.pos.subtract(p.pos);
+                const dist = away.length();
+                if (dist > 0.001 && dist < 5.5)
+                {
+                    const push = (1 - dist / 5.5) * 42 * dt;
+                    ball.vel = ball.vel.add(away.normalize(push));
+                }
+            }
+        }
         if (ball.vel.length() > 0)
             ball.vel = ball.vel.normalize(effectiveSpeed);
 
@@ -2158,8 +2231,15 @@ function gameRender()
         drawRect(vec2(x - .12, levelSize.y * .5), vec2(.05, levelSize.y), rgb(.11, .075, .05, .45));
     }
 
-    // High barred watchtower slit with muted searchlight cone
+    // High barred watchtower slit with slowly sweeping searchlight beam behind the bricks
     const slitPos = vec2(wallCenterX, levelSize.y * .44);
+    const sweepAngle = sin(time * 0.34) * 0.58;
+    const beamColor = regime === 'gulag' ? hsl(.56, .34, .42, .055) : hsl(.10, .48, .44, .06);
+    const beamCore = regime === 'gulag' ? hsl(.56, .38, .54, .04) : hsl(.10, .55, .56, .045);
+    const beamOrigin = slitPos.add(vec2(sin(sweepAngle) * 5.2, -3.5));
+    drawRect(beamOrigin, vec2(6.8, levelSize.y * 1.15), beamColor, -sweepAngle);
+    drawRect(beamOrigin, vec2(2.9, levelSize.y * 1.15), beamCore, -sweepAngle);
+
     drawRect(slitPos, vec2(9.2, 2.5), rgb(.028, .026, .024));
     drawRect(slitPos, vec2(8.6, 1.9), regime === 'gulag' ? hsl(.56, .28, .18) : hsl(.09, .38, .17));
     drawRect(slitPos.add(vec2(0, -2.4)), vec2(11.5, 3.2), hsl(.09, .35, .24, .06));
@@ -2351,6 +2431,7 @@ function gameRenderPost()
         if (wingsTimer  > 0) status += `WINGS ${wingsTimer.toFixed(0)}s   `;
         if (virusTimer  > 0) status += `VIRUS ${virusTimer.toFixed(0)}s   `;
         if (strengthStacks > 0) status += `💪 ×${strengthStacks}   `;
+        if (brainUpgrade > 0) status += `🧠 +1   `;
         if (bots.length > 0)
         {
             const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
