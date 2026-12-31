@@ -2193,11 +2193,12 @@ const HUD_BAR_HEIGHT = 76;
 
 function gameUpdatePost()
 {
-    // Pin PLAY_LEFT (c=0 center) to pixel x=0 and PLAY_RIGHT (c=17 center) to
-    // pixel x=mainCanvasSize.x so outer bricks are cut exactly in half by the screen edges.
+    // Keep horizontal scale locked so left/right border bricks stay half off-screen,
+    // and place y = levelSize.y (center of row 0) flush with the bottom of HUD_BAR_HEIGHT.
     const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
     cameraScale = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
-    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (mainCanvasSize.y / cameraScale) * .5);
+    const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - HUD_BAR_HEIGHT) / cameraScale;
+    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, viewCenterY);
     cameraPos = viewCenter.add(shakeOffset);
 }
 
