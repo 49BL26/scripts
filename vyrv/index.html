@@ -77,27 +77,29 @@ const BRICK_COLOR_MAP = {
 // Grid is 18 wide (2-unit bricks across a 38-unit field with 1-unit walls).
 // Up to 8 rows fit comfortably (top brick row at y=19, bottom at y=12).
 const LEVELS = [
-    // 1: Wall (7 rows of normal bricks)
+    // Cherno-zhelto-belyy
     [
         '                  ',
-        '..b.b.b.b.b.b.b.b.',
-        '.b.b.b.b.b.b.b.b..',
-        '..b.b.b.b.b.b.b.b.',
-        '.b.b.b.b.b.b.b.b..',
-        '..b.b.b.b.b.b.b.b.',
-        '.b.b.b.b.b.b.b.b..',
-        '..b.b.b.b.b.b.b.b.',
-        '.b.b.b.b.b.b.b.b..',
+        'gggggggggggggggggg',
+        'gccccccccccccccccg',
+        'gccccccccccccccccg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gwwwwwwwwwwwwwwwwg',
+        'gwwwwwwwwwwwwwwwwg',
+        'g................g',
     ],
     // 2: Pyramid (narrows to a point)
     [
-        '.nnnnnnnnnnnnnnnn.',
-        '..nnnnnnnnnnnnnn..',
-        '...nnnnnnnnnnnn...',
-        '....nnnnnnnnnn....',
-        '.....nnnnnnnn.....',
-        '......nnnnnn......',
-        '.......nnnn.......',
+        '                  ',
+        'gggggggggggggggggg',
+        'gccccccccccccccccg',
+        'gccccccccccccccccg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gwwwwwwwwwwwwwwwwg',
+        'gwwwwwwwwwwwwwwwwg',
+        'g................g',
     ],
     // 3: Castle (gold battlements frame normal interior; floor has two gates)
     [
@@ -1085,36 +1087,66 @@ function openHidePickerPage()
     hideDialog.show();
 }
 
+const SHIFT_NOTICES = [
+    'Bell rung. Count matches the ledger. Next cell unlocks at dawn.',
+    'Timber tally stamped by the clerk. Sweep sawdust before inspection.',
+    'Watchtower lanterns rotate. Keep tools out of sight during roll call.',
+    'Iron cart hauled out. Guard boots echo down the north gallery.',
+    'Soup kettle scraped clean. Double quota awaits in the next drift.',
+];
+
+function formatShiftNotice(nextLevel, nextWave, activeCount)
+{
+    const line = SHIFT_NOTICES[(level + wave - 2) % SHIFT_NOTICES.length];
+    const rollover = nextWave > wave
+        ? `Shift ${wave} closed — reassigning to Shift ${nextWave}, Cell ${nextLevel}.`
+        : `Proceeding to Shift ${nextWave}, Cell ${nextLevel}/${activeLevels.length}.`;
+    const bribeNote = bribeBottles > 0
+        ? `Contraband bottle ready (${bribeBottles}) to wave off the next shakedown.`
+        : 'No bribe bottle on hand — guard shakedowns cut your stash in half.';
+    const stashNote = activeCount > 0
+        ? `Hide slots available: ${1 + hideyHoleBonus}.`
+        : 'No active contraband to stash before roll call.';
+    return `${line}\n\n${rollover}\n${stashNote} ${bribeNote}`;
+}
+
 function advanceLevel()
 {
-    const active = getActivePowerupEntries();
-    if (!isPlaying() || !active.length)
+    if (!isPlaying())
     {
         finishAdvanceLevel();
         return;
     }
 
+    const active = getActivePowerupEntries();
+    const nextLevel = level + 1 > activeLevels.length ? 1 : level + 1;
+    const nextWave = level + 1 > activeLevels.length ? wave + 1 : wave;
+
     hidePicksRemaining = 1 + hideyHoleBonus;
     hiddenPowerups.length = 0;
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
+
     hideDialog = createMenu({
         id: 'hidePrompt',
-        title: 'WORK DAY COMPLETE',
-        subtitle: `Hide slots: ${hidePicksRemaining}`,
+        title: `SHIFT ${wave} · CELL ${level} CLOSED`,
+        subtitle: `Sector ${campaignIndex} · Quota ${score}`,
         dismissable: false,
         items: [
             {
                 type: 'text',
-                text: 'You can hide one powerup from this work day. Which will it be?',
+                text: formatShiftNotice(nextLevel, nextWave, active.length),
             },
             {
                 type: 'button',
-                label: 'CHOOSE POWERUP',
+                label: active.length ? 'STASH CONTRABAND' : 'BEGIN NEXT CELL',
                 onClick: () =>
                 {
                     hideDialog.destroy();
                     hideDialog = null;
-                    openHidePickerPage();
+                    if (active.length)
+                        openHidePickerPage();
+                    else
+                        finishAdvanceLevel();
                 },
             },
         ],
