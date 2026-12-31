@@ -96,7 +96,8 @@ const LEVELS = [
         'gyyyyyyyyyyyyyyyyg',
         'gwwwwwwwwwwwwwwwwg',
         'gwwwwwwwwwwwwwwwwg',
-        'g................g',
+        'gg>>>>>>>g>>>>>>>g',
+        'g<<<<<<<g<<<<<<<gg',
     ],
     // 2: Pyramid (narrows to a point)
     [
@@ -750,7 +751,7 @@ function buildLevel()
     {
         const j = randInt(i + 1);
         const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
-    
+    }
 
     const pool = allowedDrops === null
         ? ALL_DROP_WEIGHTS
