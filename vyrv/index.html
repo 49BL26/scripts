@@ -242,7 +242,7 @@ let anthemAudioCtx = null;
 
 function playAnthemNote(midi, durSec)
 {
-    const vol = (typeof soundVolume === 'number' ? soundVolume : 0.3) * 0.08;
+    const vol = (typeof soundVolume === 'number' ? soundVolume : 0.3) * 0.14;
     if (vol <= 0 || !isPlaying()) return;
 
     const ctx = anthemAudioCtx
@@ -1144,10 +1144,93 @@ function stowEntry(entry, chosenLevel, remember)
     return true;
 }
 
-function openHidePickerPage(draftLevels = {}, draftAlways = {})
+function ensureWideShiftMenuStyle()
 {
+    if (document.getElementById('vyrvShiftUiStyle')) return;
+    const style = document.createElement('style');
+    style.id = 'vyrvShiftUiStyle';
+    style.textContent = `
+        #hidePrompt, #hidePicker, #hideAmountPrompt {
+            width: min(760px, 92vw) !important;
+            max-width: 92vw !important;
+            padding: 20px 28px !important;
+            line-height: 1.45;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+function openHideAmountPrompt(entry, skippedIds)
+{
+    ensureWideShiftMenuStyle();
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
-    const entries = getActivePowerupEntries().filter(e => !hiddenPowerups.some(h => h.id === e.id));
+
+    const isCount = entry.id === 'B' || entry.id === 'M';
+    const pref = autoStowPrefs[entry.id];
+    let remember = Boolean(pref && pref.enabled);
+    const items = [
+        {
+            type: 'checkbox',
+            id: `always_${entry.id}`,
+            label: 'Always stow this powerup to this level?',
+            value: remember,
+            onChange: v => { remember = v; },
+        },
+    ];
+
+    for (let amt = 1; amt <= entry.maxLevel; ++amt)
+    {
+        const cost = hideCostForLevel(amt);
+        const dropCount = entry.maxLevel - amt;
+        const unitLabel = isCount ? `Keep ${amt}` : `Keep Lv.${amt}`;
+        const dropNote = dropCount > 0 ? ` (drop ${dropCount})` : ' (keep all)';
+        if (cost > hideBudgetRemaining + 1e-6) continue;
+
+        items.push({
+            type: 'button',
+            label: `${unitLabel}${dropNote} — cost ${cost.toFixed(1)}`,
+            onClick: () =>
+            {
+                stowEntry(entry, amt, remember);
+                openHidePickerPage(skippedIds);
+            },
+        });
+    }
+
+    items.push({
+        type: 'button',
+        label: isCount ? `Drop all (${entry.maxLevel})` : `Drop all (Lv.${entry.maxLevel})`,
+        onClick: () =>
+        {
+            if (remember && autoStowPrefs[entry.id])
+                autoStowPrefs[entry.id].enabled = false;
+            skippedIds.add(entry.id);
+            openHidePickerPage(skippedIds);
+        },
+    });
+    items.push({
+        type: 'button',
+        label: 'BACK',
+        onClick: () => openHidePickerPage(skippedIds),
+    });
+
+    hideDialog = createMenu({
+        id: 'hideAmountPrompt',
+        title: isCount ? 'How many?' : 'What level?',
+        subtitle: `${entry.label} · Slots left: ${hideBudgetRemaining.toFixed(1)}`,
+        dismissable: false,
+        items,
+    });
+    hideDialog.show();
+}
+
+function openHidePickerPage(skippedIds = new Set())
+{
+    ensureWideShiftMenuStyle();
+    if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
+    const entries = getActivePowerupEntries().filter(
+        e => !hiddenPowerups.some(h => h.id === e.id) && !skippedIds.has(e.id),
+    );
     if (!entries.length || hideBudgetRemaining < 1 - 1e-6)
     {
         finishAdvanceLevel();
@@ -1155,7 +1238,7 @@ function openHidePickerPage(draftLevels = {}, draftAlways = {})
     }
 
     const items = [
-        { type: 'text', text: `Hidey holes left: ${hideBudgetRemaining.toFixed(1)} (1 slot + 0.2 per extra stacked level; unstowed items are lost)` },
+        { type: 'text', text: `Hide slots left: ${hideBudgetRemaining.toFixed(1)}` },
         {
             type: 'button',
             label: "Don't touch your contraband",
@@ -1172,64 +1255,42 @@ function openHidePickerPage(draftLevels = {}, draftAlways = {})
                 finishAdvanceLevel();
             },
         },
-        { type: 'separator' },
     ];
 
     for (const entry of entries)
     {
         const pref = autoStowPrefs[entry.id];
-        if (draftLevels[entry.id] === undefined)
-            draftLevels[entry.id] = pref ? clamp(pref.level, 1, entry.maxLevel) : entry.maxLevel;
-        if (draftAlways[entry.id] === undefined)
-            draftAlways[entry.id] = false; // unchecked by default
-
-        const chosen = draftLevels[entry.id];
-        const cost = hideCostForLevel(chosen);
-
         items.push({
             type: 'button',
-            label: `${entry.label} — Keep Lv.${chosen}/${entry.maxLevel} (cost ${cost.toFixed(1)})`,
+            label: entry.maxLevel > 1 ? `${entry.label} — Choose amount` : `${entry.label} — Keep (1.0)`,
             onClick: () =>
             {
-                if (stowEntry(entry, chosen, draftAlways[entry.id]))
-                    openHidePickerPage(draftLevels, draftAlways);
+                if (entry.maxLevel > 1)
+                    openHideAmountPrompt(entry, skippedIds);
+                else
+                {
+                    stowEntry(entry, 1, Boolean(pref && pref.enabled));
+                    openHidePickerPage(skippedIds);
+                }
             },
         });
-        if (entry.maxLevel > 1)
+        if (pref && pref.enabled)
         {
             items.push({
                 type: 'button',
-                label: `Cycle level for ${POWERUP_EMOJI[entry.id] || entry.id} (Lv.${chosen})`,
+                label: `Don't touch your ${POWERUP_EMOJI[entry.id] || entry.id} (saved ${pref.level})`,
                 onClick: () =>
                 {
-                    draftLevels[entry.id] = chosen >= entry.maxLevel ? 1 : chosen + 1;
-                    openHidePickerPage(draftLevels, draftAlways);
+                    stowEntry(entry, pref.level, true);
+                    openHidePickerPage(skippedIds);
                 },
             });
         }
-        items.push({
-            type: 'checkbox',
-            id: `always_${entry.id}`,
-            label: 'Always stow this powerup to this level?',
-            value: draftAlways[entry.id],
-            onChange: v => { draftAlways[entry.id] = v; },
-        });
-        items.push({
-            type: 'button',
-            label: `Don't touch your ${POWERUP_EMOJI[entry.id] || entry.id}`,
-            onClick: () =>
-            {
-                const targetLvl = pref ? pref.level : chosen;
-                stowEntry(entry, targetLvl, Boolean(pref && pref.enabled));
-                openHidePickerPage(draftLevels, draftAlways);
-            },
-        });
-        items.push({ type: 'separator' });
     }
 
     items.push({
         type: 'button',
-        label: 'FINISH SHIFT',
+        label: 'START NEXT CELL',
         onClick: () =>
         {
             hideDialog.destroy();
@@ -1241,7 +1302,7 @@ function openHidePickerPage(draftLevels = {}, draftAlways = {})
     hideDialog = createMenu({
         id: 'hidePicker',
         title: 'HIDEY HOLE',
-        subtitle: 'Choose levels to keep before cell lock',
+        subtitle: 'Pick what to keep; anything else is dropped',
         dismissable: false,
         items,
     });
@@ -1283,6 +1344,7 @@ function advanceLevel()
     const nextLevel = level + 1 > activeLevels.length ? 1 : level + 1;
     const nextWave = level + 1 > activeLevels.length ? wave + 1 : wave;
 
+    ensureWideShiftMenuStyle();
     hideBudgetRemaining = 1 + hideyHoleBonus;
     hiddenPowerups.length = 0;
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
@@ -1933,13 +1995,17 @@ function updateBalls(dt)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+const HUD_BAR_HEIGHT = 76;
+
 function gameUpdatePost()
 {
-    // Frame strictly across [PLAY_LEFT, PLAY_RIGHT] x [0, levelSize.y] so the
-    // outer half of c=0, c=17, and r=0 border bricks sits outside the screen.
+    // Reserve world space above levelSize.y matching the black top HUD strip.
     const camPos = cameraPos;
-    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5);
-    const viewSize = vec2(PLAY_RIGHT - PLAY_LEFT, levelSize.y);
+    const topFrac = clamp(HUD_BAR_HEIGHT / max(1, mainCanvasSize.y), 0, 0.25);
+    const totalH = levelSize.y / (1 - topFrac);
+    const extraTop = totalH - levelSize.y;
+    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (levelSize.y + extraTop) * .5);
+    const viewSize = vec2(PLAY_RIGHT - PLAY_LEFT, totalH);
     cameraFit(viewCenter, viewSize);
     cameraPos = camPos;
 }
@@ -2111,10 +2177,15 @@ function gameRenderPost()
 
     if (isPlaying())
     {
-        drawTextScreen(`Quota ${score}`, vec2(16, 16), 28, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
+        mainContext.fillStyle = '#000';
+        mainContext.fillRect(0, 0, mainCanvasSize.x, HUD_BAR_HEIGHT);
+        mainContext.fillStyle = '#26211c';
+        mainContext.fillRect(0, HUD_BAR_HEIGHT - 2, mainCanvasSize.x, 2);
+
+        drawTextScreen(`Quota ${score}`, vec2(16, 20), 26, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
         drawTextScreen(`Sector ${campaignIndex}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
-            vec2(mainCanvasSize.x / 2, 16), 24, hsl(0, 0, .92), 4, hsl(0, 0, 0));
-        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 16, 16), 28, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
+            vec2(mainCanvasSize.x / 2, 20), 23, hsl(0, 0, .92), 4, hsl(0, 0, 0));
+        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 16, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
 
         if (combo >= 2)
         {
@@ -2143,7 +2214,7 @@ function gameRenderPost()
         if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(h => `${POWERUP_EMOJI[h.id] || h.id}${h.level > 1 ? h.level : ''}`).join('')}   `;
         if (balls.length > 1) status += `BALLS ${balls.length}`;
         if (status)
-            drawTextScreen(status, vec2(mainCanvasSize.x / 2, 42), 22, hsl(0, 0, .95), 4, hsl(0, 0, 0));
+            drawTextScreen(status, vec2(mainCanvasSize.x / 2, 54), 20, hsl(0, 0, .95), 4, hsl(0, 0, 0));
 
         if (laserTimer > 0)
             drawTextScreen(`Laser: Click/Space to shoot`, vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 40), 18,
