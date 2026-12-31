@@ -749,7 +749,7 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (isOrtho && sameType)
             virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY, chain: true });
     }
-}f
+}
 
 // Returns true if the brick was destroyed this call.
 function damageBrick(brick, fromVirus = false, virusChain = false)
@@ -1330,7 +1330,7 @@ function resetGame()
     hideyHoleBonus = 0;
     bribeBottles = 0;
     hiddenPowerups.length = 0;
-    hidePicksRemaining = 0;
+    hideBudgetRemaining = 0;
     savedBallCount = 0;
     demoRestartTimer = 0;
     demoServeTimer = 0;
