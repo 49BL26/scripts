@@ -141,7 +141,7 @@ const MAX_CAMPAIGN_LEVELS = 100;
 const G_BREAK_STRENGTH = 3; // strengthStacks needed to crack 'g' border iron
 const STACK_HIDE_COST = 0.2; // 1/5th of a hidey hole per extra stacked level
 const PLAY_LEFT = 1;
-const PLAY_RIGHT = levelSize.x - 1;
+const PLAY_RIGHT = PLAY_LEFT + 17 * 2; // 35: c=0 center sits at x=1, c=17 center sits at x=35
 
 const STICKY_DURATION = 10;
 const LASER_DURATION = 10;
@@ -642,8 +642,8 @@ function buildLevel()
             const ch = row[c];
             if (ch === '.' || ch === ' ') continue;
 
-            const x = PLAY_LEFT + 1 + c * 2; // c=0 spans, c=17 spans [35, 37]
-            const y = levelSize.y - 0.5 - r; // r=0 spans [19, 20] flush with ceiling
+            const x = PLAY_LEFT + c * 2; // c=0 spans [0, 2] (half past x=1), c=17 spans [34, 36] (half past x=35)
+            const y = levelSize.y - r;   // r=0 spans [19.5, 20.5] (half past y=20)
 
             let type = BRICK_NORMAL, hp = 1;
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
@@ -729,8 +729,8 @@ function addShatter(brick)
 
 function enqueueVirusNeighbors(origin, seedChain)
 {
-    const col = Math.round((origin.pos.x - (PLAY_LEFT + 1)) / 2);
-    const row = Math.round(levelSize.y - 0.5 - origin.pos.y);
+    const col = Math.round((origin.pos.x - PLAY_LEFT) / 2);
+    const row = Math.round(levelSize.y - origin.pos.y);
 
     for (const b of bricks)
     {
@@ -739,8 +739,8 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (virusQueue.some(q => q.brick === b))
             continue;
 
-        const bc = Math.round((b.pos.x - (PLAY_LEFT + 1)) / 2);
-        const br = Math.round(levelSize.y - 0.5 - b.pos.y);
+        const bc = Math.round((b.pos.x - PLAY_LEFT) / 2);
+        const br = Math.round(levelSize.y - b.pos.y);
         const dc = abs(bc - col);
         const dr = abs(br - row);
 
@@ -1480,9 +1480,8 @@ function gameUpdate()
 {
     const dt = timeDelta;
 
-    // Reset camera to playfield center each frame so the gameFx screen-shake
-    // plugin (which adds to cameraPos after gameUpdate) can nudge cleanly.
-    cameraPos = levelSize.scale(.5);
+    // Reset camera to the inner border center so screen-shake nudges around it.
+    cameraPos = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5);
 
     // Attract demo: while at the title (!isPlaying()) the auto-player drives
     // the game behind the menu — same AI as before, just gated on !isPlaying()
@@ -1936,11 +1935,12 @@ function updateBalls(dt)
 ///////////////////////////////////////////////////////////////////////////////
 function gameUpdatePost()
 {
-    // cameraFit sets cameraPos too, but the gameFx shake plugin already nudged
-    // it before this post-update — keep the shaken position, take only the scale.
-    // Framed size is inflated by 1/.95 to leave a ~5% border around the level.
+    // Frame strictly across [PLAY_LEFT, PLAY_RIGHT] x [0, levelSize.y] so the
+    // outer half of c=0, c=17, and r=0 border bricks sits outside the screen.
     const camPos = cameraPos;
-    cameraFit(levelSize.scale(.5), levelSize.scale(1/.95));
+    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5);
+    const viewSize = vec2(PLAY_RIGHT - PLAY_LEFT, levelSize.y);
+    cameraFit(viewCenter, viewSize);
     cameraPos = camPos;
 }
 
