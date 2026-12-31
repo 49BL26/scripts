@@ -682,7 +682,7 @@ function buildLevel()
 
                 const startCol = c - leftSteps;
                 const endCol = c;
-                const x = (PLAY_LEFT - 1) + c * 2;
+                const x = PLAY_LEFT + c * 2;
                 let type = BRICK_NORMAL, hp = 1;
                 if (bch === 's') { type = BRICK_TOUGH; hp = 2; }
                 else if (bch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
@@ -698,8 +698,8 @@ function buildLevel()
                     type,
                     hp,
                     maxHp: hp,
-                    moveMinX: (PLAY_LEFT - 1) + startCol * 2,
-                    moveMaxX: (PLAY_LEFT - 1) + endCol * 2,
+                    moveMinX: PLAY_LEFT + startCol * 2,
+                    moveMaxX: PLAY_LEFT + endCol * 2,
                     moveDir: -1,
                 });
                 c++;
@@ -712,7 +712,7 @@ function buildLevel()
             while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
                 rightSteps++;
             const endCol = startCol + rightSteps;
-            const x = (PLAY_LEFT - 1) + startCol * 2;
+            const x = PLAY_LEFT + startCol * 2;
 
             let type = BRICK_NORMAL, hp = 1;
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
@@ -729,8 +729,9 @@ function buildLevel()
                 type,
                 hp,
                 maxHp: hp,
-                moveMinX: (PLAY_LEFT - 1) + startCol * 2,
-                moveMaxX: (PLAY_LEFT - 1) + endCol * 2,
+                moveMinX: PLAY_LEFT + startCol * 2,
+                moveMaxX: PLAY_LEFT + endCol * 2,
+
                 moveDir: rightSteps > 0 ? 1 : 0,
             });
             c = endCol + 1;
@@ -749,7 +750,7 @@ function buildLevel()
     {
         const j = randInt(i + 1);
         const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
-    }
+    
 
     const pool = allowedDrops === null
         ? ALL_DROP_WEIGHTS
@@ -798,7 +799,7 @@ function addShatter(brick)
 
 function enqueueVirusNeighbors(origin, seedChain)
 {
-    const col = Math.round((origin.pos.x - (PLAY_LEFT - 1)) / 2);
+    const col = Math.round((origin.pos.x - PLAY_LEFT) / 2);
     const row = Math.round(levelSize.y - origin.pos.y);
 
     for (const b of bricks)
@@ -808,7 +809,7 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (virusQueue.some(q => q.brick === b))
             continue;
 
-        const bc = Math.round((b.pos.x - (PLAY_LEFT - 1)) / 2);
+        const bc = Math.round((b.pos.x - PLAY_LEFT) / 2);
         const br = Math.round(levelSize.y - b.pos.y);
         const dc = abs(bc - col);
         const dr = abs(br - row);
@@ -1704,10 +1705,7 @@ function gameUpdate()
     else
         paddlePos.x += dir * 24 * dt;
   
-    const halfViewW = (mainCanvasSize.x / max(1, cameraScale)) * 0.5;
-    const winLeft = cameraPos.x - halfViewW;
-    const winRight = cameraPos.x + halfViewW;
-    paddlePos.x = clamp(paddlePos.x, winLeft + paddleSize.x / 2, winRight - paddleSize.x / 2);
+    paddlePos.x = clamp(paddlePos.x, PLAY_LEFT + paddleSize.x / 2, PLAY_RIGHT - paddleSize.x / 2);
 
     // timers
     if (stickyTimer > 0) stickyTimer = max(0, stickyTimer - dt);
@@ -2194,16 +2192,10 @@ const HUD_BAR_HEIGHT = 76;
 
 function gameUpdatePost()
 {
-    // Stretch horizontally across the full window width so PLAY_LEFT (c=0 center)
-    // and PLAY_RIGHT (c=17 center) sit flush on the left/right edges of the window,
-    // leaving outer border bricks halfway outside while keeping [0, levelSize.y] below HUD_BAR_HEIGHT.
+    // Pin PLAY_LEFT (c=0 center) to pixel x=0 and PLAY_RIGHT (c=17 center) to
+    // pixel x=mainCanvasSize.x so outer bricks are cut exactly in half by the screen edges.
     const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
-    const playablePxH = max(1, mainCanvasSize.y - HUD_BAR_HEIGHT);
     cameraScale = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
-    const visibleWorldH = mainCanvasSize.y / cameraScale;
-    const belowBarWorldH = playablePxH / cameraScale;
-    const worldYScale = levelSize.y / max(0.001, belowBarWorldH);
-    cameraScale = cameraScale / max(1, worldYScale);
     const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (mainCanvasSize.y / cameraScale) * .5);
     cameraPos = viewCenter.add(shakeOffset);
 }
@@ -2413,7 +2405,7 @@ function gameRenderPost()
         drawTextScreen(`Quota ${score}`, vec2(16, 20), 26, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
         drawTextScreen(`Sector ${campaignIndex}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
             vec2(mainCanvasSize.x / 2, 20), 23, hsl(0, 0, .92), 4, hsl(0, 0, 0));
-        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 16, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
+        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 150, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
 
         if (combo >= 2)
         {
