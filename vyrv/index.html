@@ -77,6 +77,16 @@ const BRICK_COLOR_MAP = {
 // Grid is 18 wide (2-unit bricks across a 38-unit field with 1-unit walls).
 // Up to 8 rows fit comfortably (top brick row at y=19, bottom at y=12).
 const LEVELS = [
+      [
+        'gggggggggggggggggg',
+        'gccccccccccccccccg',
+        'gccccccccccccccccg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gyyyyyyyyyyyyyyyyg',
+        'gwwwwwwwwwwwwwwwwg',
+        'gwwwwwwwwwwwwwwwwg',
+        'gg>>>>>>>>>>>>>>>g',
+    ],
     // Cherno-zhelto-belyy
     [
         'gggggggggggggggggg',
@@ -142,6 +152,7 @@ const G_BREAK_STRENGTH = 3; // strengthStacks needed to crack 'g' border iron
 const STACK_HIDE_COST = 0.2; // 1/5th of a hidey hole per extra stacked level
 const PLAY_LEFT = 1;
 const PLAY_RIGHT = PLAY_LEFT + 17 * 2; // 35: c=0 center sits at x=1, c=17 center sits at x=35
+const MOVING_BRICK_SPEED = 4.5; // world units/sec along '>' or '<' tracks
 
 const STICKY_DURATION = 10;
 const LASER_DURATION = 10;
@@ -637,26 +648,76 @@ function buildLevel()
     for (let r = 0; r < rows; ++r)
     {
         const row = layout[r];
-        for (let c = 0; c < row.length; ++c)
+        const y = levelSize.y - r; // r=0 spans [19.5, 20.5] (half past y=20)
+        const t = percent(r, 0, rows - 1);
+
+        let c = 0;
+        while (c < row.length)
         {
             const ch = row[c];
-            if (ch === '.' || ch === ' ') continue;
+            if (ch === '.' || ch === ' ' || ch === '>')
+            {
+                c++;
+                continue;
+            }
 
-            const x = PLAY_LEFT + c * 2; // c=0 spans [0, 2] (half past x=1), c=17 spans [34, 36] (half past x=35)
-            const y = levelSize.y - r;   // r=0 spans [19.5, 20.5] (half past y=20)
+            // Leading '<' markers slide the brick immediately to their right across all '<' cells + its own cell
+            let leftSteps = 0;
+            while (c < row.length && row[c] === '<')
+            {
+                leftSteps++;
+                c++;
+            }
+            if (leftSteps > 0)
+            {
+                if (c >= row.length)
+                    break;
+                const bch = row[c];
+                if (bch === '.' || bch === ' ' || bch === '>')
+                    continue;
+
+                const startCol = c - leftSteps;
+                const endCol = c;
+                const x = PLAY_LEFT + c * 2;
+                let type = BRICK_NORMAL, hp = 1;
+                if (bch === 's') { type = BRICK_TOUGH; hp = 2; }
+                else if (bch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
+
+                bricks.push({
+                    pos: vec2(x, y),
+                    size: brickSize,
+                    color: BRICK_COLOR_MAP[bch] || hsl(lerp(.1, .6, t), .9, .6),
+                    ch: bch,
+                    alive: true,
+                    special: false,
+                    dropType: '',
+                    type,
+                    hp,
+                    maxHp: hp,
+                    moveMinX: PLAY_LEFT + startCol * 2,
+                    moveMaxX: PLAY_LEFT + endCol * 2,
+                    moveDir: -1,
+                });
+                c++;
+                continue;
+            }
+
+            // Trailing '>' markers slide this brick across its own cell + all contiguous '>' cells
+            const startCol = c;
+            let rightSteps = 0;
+            while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
+                rightSteps++;
+            const endCol = startCol + rightSteps;
+            const x = PLAY_LEFT + startCol * 2;
 
             let type = BRICK_NORMAL, hp = 1;
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
             else if (ch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
 
-            // Color: explicit map entries override the default row hue ramp.
-            const t = percent(r, 0, rows - 1);
-            const color = BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, t), .9, .6);
-
             bricks.push({
                 pos: vec2(x, y),
                 size: brickSize,
-                color,
+                color: BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, t), .9, .6),
                 ch,
                 alive: true,
                 special: false,
@@ -664,7 +725,11 @@ function buildLevel()
                 type,
                 hp,
                 maxHp: hp,
+                moveMinX: PLAY_LEFT + startCol * 2,
+                moveMaxX: PLAY_LEFT + endCol * 2,
+                moveDir: rightSteps > 0 ? 1 : 0,
             });
+            c = endCol + 1;
         }
     }
 
@@ -1605,6 +1670,7 @@ function gameUpdate()
     if (nudgeCooldown > 0) nudgeCooldown = max(0, nudgeCooldown - dt);
 
     updateAnthem(dt);
+    updateMovingBricks(dt);
     updateVirusQueue(dt);
     updateBot(dt);
 
@@ -1690,6 +1756,27 @@ function updateJuice(dt)
         s.life += dt;
         if (s.life >= s.maxLife)
             shatter.splice(i, 1);
+    }
+}
+
+function updateMovingBricks(dt)
+{
+    for (const b of bricks)
+    {
+        if (!b.alive || !b.moveDir || b.moveMaxX <= b.moveMinX)
+            continue;
+
+        b.pos.x += b.moveDir * MOVING_BRICK_SPEED * dt;
+        if (b.pos.x >= b.moveMaxX)
+        {
+            b.pos.x = b.moveMaxX;
+            b.moveDir = -1;
+        }
+        else if (b.pos.x <= b.moveMinX)
+        {
+            b.pos.x = b.moveMinX;
+            b.moveDir = 1;
+        }
     }
 }
 
@@ -1999,15 +2086,16 @@ const HUD_BAR_HEIGHT = 76;
 
 function gameUpdatePost()
 {
-    // Reserve world space above levelSize.y matching the black top HUD strip.
-    const camPos = cameraPos;
+    // Keep any shake delta relative to playfield center, then shift cameraPos.y up
+    // so [0, levelSize.y] sits strictly below the black HUD_BAR_HEIGHT strip.
+    const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
     const topFrac = clamp(HUD_BAR_HEIGHT / max(1, mainCanvasSize.y), 0, 0.25);
     const totalH = levelSize.y / (1 - topFrac);
     const extraTop = totalH - levelSize.y;
     const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, (levelSize.y + extraTop) * .5);
     const viewSize = vec2(PLAY_RIGHT - PLAY_LEFT, totalH);
     cameraFit(viewCenter, viewSize);
-    cameraPos = camPos;
+    cameraPos = viewCenter.add(shakeOffset);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
