@@ -147,20 +147,22 @@ const WINGS_REPEL_ACCEL = 58;
 const WINGS_DOWN_BYPASS_RATIO = 0.88; // |vy| / speed >= this punches straight down
 const WINGS_MIN_UP_SIN = Math.sin(5 * PI / 180); // 5° minimum climb after recovery
 const BOT_MAX_BATTERY_BASE = 100;
-const BOT_MOVE_COST_PER_UNIT = 3.2;
-const BOT_HIT_RECHARGE = 8;
+const BOT_MOVE_COST_PER_UNIT = 0.32;
+const BOT_HIT_RECHARGE = 40;
 const BOT_BATTERY_REFILL = 55;
 const BOT_LAZY_SPEED = 7.5;
 const BOT_LAZY_DEADZONE = 1.4;
 const MULTIBALL_BASE_CAP = 5;
+const STRENGTH_BASE_CAP = 2;
+const VIRUS_DURATION = 45;
 const VIRUS_SPREAD_DELAY = 0.14;
-const VIRUS_DIAG_CHANCE = 0.4;
 const HIDE_BONUS_TIME = 8; // extra seconds added to a hidden timed powerup
 
 // game state
 let paddlePos, paddleSize;
 let paddleExtra = 0; // extra width from W powerup
 let stackCapBonus = 0; // incremented by U (⛓️‍💥)
+let strengthStacks = 0; // incremented by P (💪)
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let hiddenPowerups = []; // ids kept across resets/levels until a guard wipes them
@@ -225,6 +227,11 @@ function maxBallStack()
     return MULTIBALL_BASE_CAP + stackCapBonus;
 }
 
+function maxStrengthStack()
+{
+    return STRENGTH_BASE_CAP + stackCapBonus;
+}
+
 function applyPaddleWidth()
 {
     const w = clamp(PADDLE_BASE.x + paddleExtra, PADDLE_BASE.x, maxPaddleWidth());
@@ -233,7 +240,7 @@ function applyPaddleWidth()
 
 function makeBall(pos, vel, size = .8)
 {
-    return { pos: pos.copy(), vel: vel.copy(), size, stuck: false, stuckOffsetX: 0, trail: [] };
+    return { pos: pos.copy(), vel: vel.copy(), size, stuck: false, stuckOffsetX: 0, pierceLeft: strengthStacks, trail: [] };
 }
 
 function anyStuckBalls()
@@ -315,6 +322,7 @@ function powerupColor(type)
         case 'A': return hsl(.53, .95, .78); // sky white (wings)
         case 'U': return hsl(.78, .85, .66); // violet (uncap stacks)
         case 'V': return hsl(.28, .9, .5);   // bio green (monoculture virus)
+        case 'P': return hsl(.04, .92, .56); // strength crimson-orange
         case 'H': return hsl(.72, .45, .36); // deep slate (hidey hole)
         case 'C': return hsl(.13, .85, .52); // champagne gold (bribe bottle)
         case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
@@ -335,6 +343,7 @@ const POWERUP_EMOJI = {
     A: '🪽', // Bottom magnetic repulsion wings
     U: '⛓️‍💥', // Increment powerup stack limits by +1
     V: '🦠', // Monoculture vulnerability
+    P: '💪', // Strength (break through +1 extra brick after bouncing)
     H: '🕳',  // Hidey hole (+1 item you can hide)
     C: '🍾', // Bribe bottle (cancels 1 guard)
     G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
@@ -485,6 +494,7 @@ function buildLevel()
                 pos: vec2(x, y),
                 size: brickSize,
                 color,
+                ch,
                 alive: true,
                 special: false,
                 dropType: '',
@@ -525,10 +535,11 @@ function buildLevel()
             r < 68 ? 'B' :
             r < 74 ? 'A' :
             r < 79 ? 'U' :
-            r < 84 ? 'V' :
-            r < 89 ? 'H' :
-            r < 94 ? 'C' :
-            r < 98 ? 'G' :
+            r < 83 ? 'V' :
+            r < 89 ? 'P' :
+            r < 93 ? 'H' :
+            r < 96 ? 'C' :
+            r < 99 ? 'G' :
                     '1';
 
     }
@@ -576,11 +587,9 @@ function enqueueVirusNeighbors(origin, seedChain)
         const dr = abs(br - row);
 
         const isOrtho = (dc + dr === 1);
-        const isDiag  = (dc === 1 && dr === 1);
-        if (isOrtho)
-            virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY, chain: false });
-        else if (isDiag && seedChain && rand() < VIRUS_DIAG_CHANCE)
-            virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY * 1.4, chain: true });
+        const sameType = (b.type === origin.type && b.ch === origin.ch);
+        if (isOrtho && sameType)
+            virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY, chain: true });
     }
 }
 
@@ -603,10 +612,7 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     brick.alive = false;
 
     if (!fromVirus && virusTimer > 0)
-    {
-        virusTimer = 0;
         enqueueVirusNeighbors(brick, true);
-    }
     else if (fromVirus && virusChain)
     {
         enqueueVirusNeighbors(brick, true);
@@ -731,7 +737,11 @@ function applyPowerup(type)
     }
     else if (type === 'V')
     {
-        virusTimer = 15;
+        virusTimer = VIRUS_DURATION;
+    }
+    else if (type === 'P')
+    {
+        strengthStacks = min(strengthStacks + 1, maxStrengthStack());
     }
     else if (type === 'H')
     {
@@ -762,6 +772,7 @@ function applyPowerup(type)
             hideyHoleBonus = 0;
             paddleExtra = 0;
             stackCapBonus = 0;
+            strengthStacks = 0;
             applyPaddleWidth();
             stickyTimer = 0;
             laserTimer = 0;
@@ -799,6 +810,7 @@ function getActivePowerupEntries()
     if (virusTimer > 0)    list.push({ id: 'V', label: `🦠 Virus — ${virusTimer.toFixed(1)}s` });
     if (paddleExtra > 0)   list.push({ id: 'W', label: `🏓 Wide +${paddleExtra.toFixed(0)} (persistent)` });
     if (bot.active)        list.push({ id: 'B', label: `🤖 Bot — ${Math.round(bot.battery)}% battery` });
+    if (strengthStacks > 0) list.push({ id: 'P', label: `💪 Strength ×${strengthStacks} (persistent)` });
     if (stackCapBonus > 0) list.push({ id: 'U', label: `⛓️‍💥 Stack Cap +${stackCapBonus} (persistent)` });
     return list;
 }
@@ -813,6 +825,7 @@ function extendHiddenPowerup(id)
     else if (id === 'V') virusTimer += HIDE_BONUS_TIME;
     else if (id === 'W') { paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
     else if (id === 'B') bot.battery = min(maxBotBattery(), bot.battery + 30);
+    else if (id === 'P') strengthStacks = min(strengthStacks + 1, maxStrengthStack());
     else if (id === 'U') { stackCapBonus++; applyPaddleWidth(); }
 }
 
@@ -953,6 +966,7 @@ function resetGame()
     ballSpeed = BALL_BASE_SPEED;
     combo = 0;
     stackCapBonus = 0;
+    strengthStacks = 0;
     hideyHoleBonus = 0;
     bribeBottles = 0;
     hiddenPowerups.length = 0;
@@ -1389,17 +1403,18 @@ function updateBalls(dt)
         const r = ball.size / 2;
 
         // walls
-        if (ball.pos.x - r < 0) { ball.pos.x = r; ball.vel.x = abs(ball.vel.x); sfxBounce.play(); }
-        else if (ball.pos.x + r > levelSize.x) { ball.pos.x = levelSize.x - r; ball.vel.x = -abs(ball.vel.x); sfxBounce.play(); }
-        if (ball.pos.y + r > levelSize.y) { ball.pos.y = levelSize.y - r; ball.vel.y = -abs(ball.vel.y); sfxBounce.play(); }
+        if (ball.pos.x - r < 0) { ball.pos.x = r; ball.vel.x = abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
+        else if (ball.pos.x + r > levelSize.x) { ball.pos.x = levelSize.x - r; ball.vel.x = -abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
+        if (ball.pos.y + r > levelSize.y) { ball.pos.y = levelSize.y - r; ball.vel.y = -abs(ball.vel.y); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
 
-        // bot paddle beneath player (recharges slightly on save)
+        // bot paddle beneath player (recharges on save)
         if (bot.active && ball.vel.y < 0
             && isOverlapping(ball.pos, vec2(ball.size), vec2(bot.x, bot.y), bot.size))
         {
             ball.pos.y = bot.y + bot.size.y / 2 + r + .001;
             const offset = clamp((ball.pos.x - bot.x) / (bot.size.x / 2), -1, 1);
             ball.vel = vec2(offset * 1.1, 1).normalize(effectiveSpeed);
+            ball.pierceLeft = strengthStacks;
             bot.battery = min(maxBotBattery(), bot.battery + BOT_HIT_RECHARGE);
             combo = 0;
             sfxBounce.play();
@@ -1408,6 +1423,7 @@ function updateBalls(dt)
         // paddle (only if moving down)
         if (ball.vel.y < 0 && isOverlapping(ball.pos, vec2(ball.size), paddlePos, paddleSize))
         {
+            ball.pierceLeft = strengthStacks;
             if (stickyTimer > 0)
             {
                 ball.stuck = true;
@@ -1446,8 +1462,16 @@ function updateBalls(dt)
                 continue;     // keep flying through the row
             }
 
+            if (ball.pierceLeft > 0 && b.type !== BRICK_UNBREAKABLE)
+            {
+                ball.pierceLeft--;
+                damageBrick(b);
+                continue;
+            }
+
             resolveBallRect(ball, b.pos, b.size);
             damageBrick(b);
+            ball.pierceLeft = strengthStacks;
             ball.vel = ball.vel.normalize(effectiveSpeed);
             break;
         }
@@ -1487,10 +1511,11 @@ function updateBalls(dt)
             });
             return;
         }
-
         // death resets paddle size + unhidden temporary powers
         if (!hiddenPowerups.includes('W'))
             paddleExtra = 0;
+        if (!hiddenPowerups.includes('P'))
+            strengthStacks = 0;
         applyPaddleWidth();
         resetRunState(true);
         resetBall();
@@ -1674,7 +1699,8 @@ function gameRenderPost()
         if (fireballTimer > 0) status += `FIRE ${fireballTimer.toFixed(0)}s   `;
         if (slowTimer   > 0) status += `SLOW ${slowTimer.toFixed(0)}s   `;
         if (wingsTimer  > 0) status += `WINGS ${wingsTimer.toFixed(0)}s   `;
-        if (virusTimer  > 0) status += `VIRUS ARMED   `;
+        if (virusTimer  > 0) status += `VIRUS ${virusTimer.toFixed(0)}s   `;
+        if (strengthStacks > 0) status += `💪 ×${strengthStacks}   `;
         if (bot.active)      status += `BOT ${Math.round(bot.battery)}%   `;
         if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
         if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
