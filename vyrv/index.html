@@ -138,6 +138,10 @@ const PADDLE_WIDEN_MAX = levelSize.x * (2 / 5); // 2/5ths of playfield width (15
 const PADDLE_WIDEN_EXP = 1.6; // higher = steeper decay near the 2/5 cap
 const NUDGE_COOLDOWN = 2.0;
 const MAX_CAMPAIGN_LEVELS = 100;
+const G_BREAK_STRENGTH = 3; // strengthStacks needed to crack 'g' border iron
+const STACK_HIDE_COST = 0.2; // 1/5th of a hidey hole per extra stacked level
+const PLAY_LEFT = 1;
+const PLAY_RIGHT = levelSize.x - 1;
 
 const STICKY_DURATION = 10;
 const LASER_DURATION = 10;
@@ -169,9 +173,11 @@ let stackCapBonus = 0; // incremented by U (⛓️‍💥)
 let strengthStacks = 0; // incremented by P (💪)
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
-let hiddenPowerups = []; // ids kept across resets/levels until a guard wipes them
-let hidePicksRemaining = 0;
+let hiddenPowerups = []; // [{ id, level }] kept across resets/levels until a guard wipes them
+let autoStowPrefs = {}; // { [id]: { enabled: bool, level: number } }
+let hideBudgetRemaining = 0;
 let hideDialog = null;
+let regime = 'katorga'; // 'katorga' | 'gulag'
   
 let bots = []; // [{ x, y, size, battery }]
 let savedBallCount = 0; // extra balls carried via hidey hole ('M')
@@ -601,12 +607,30 @@ async function loadCampaignLevels(num = campaignIndex)
         // Keep built-in LEVELS when campaignN.json is absent
     }
 }
+const ALL_DROP_WEIGHTS = [
+    ['W', 17], ['M', 12], ['T', 9], ['L', 9], ['F', 7],
+    ['S', 7],  ['B', 7],  ['A', 6], ['U', 5], ['V', 4],
+    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['1', 1],
+];
+
+function splitLevelAndAllowedDrops(rawLayout)
+{
+    const last = rawLayout[rawLayout.length - 1];
+    if (typeof last === 'string' && last.trimStart().startsWith('!'))
+    {
+        const body = last.trimStart().slice(1).trim().toUpperCase();
+        const allowed = new Set(body.split('').filter(ch => /[A-Z0-9]/.test(ch)));
+        return { rowsLayout: rawLayout.slice(0, -1), allowedDrops: allowed };
+    }
+    return { rowsLayout: rawLayout, allowedDrops: null };
+}
 
 function buildLevel()
 {
     bricks.length = 0;
 
-    const layout = activeLevels[(level - 1) % activeLevels.length];
+    const rawLayout = activeLevels[(level - 1) % activeLevels.length];
+    const { rowsLayout: layout, allowedDrops } = splitLevelAndAllowedDrops(rawLayout);
     const rows = layout.length;
     const brickSize = vec2(2, 1);
 
@@ -618,8 +642,8 @@ function buildLevel()
             const ch = row[c];
             if (ch === '.' || ch === ' ') continue;
 
-            const x = 2 + c * 2;            // 1-unit left margin + half brick offset
-            const y = levelSize.y - 1 - r;  // top row at y=19, descending
+            const x = PLAY_LEFT + 1 + c * 2; // c=0 spans, c=17 spans [35, 37]
+            const y = levelSize.y - 0.5 - r; // r=0 spans [19, 20] flush with ceiling
 
             let type = BRICK_NORMAL, hp = 1;
             if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
@@ -658,29 +682,24 @@ function buildLevel()
         const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
     }
 
-    const n = min(targetSpecials, idx.length);
+    const pool = allowedDrops === null
+        ? ALL_DROP_WEIGHTS
+        : ALL_DROP_WEIGHTS.filter(([id]) => allowedDrops.has(id));
+    const totalWeight = pool.reduce((sum, [, w]) => sum + w, 0);
+
+    const n = totalWeight > 0 ? min(targetSpecials, idx.length) : 0;
     for (let k = 0; k < n; ++k)
     {
         const b = bricks[idx[k]];
         b.special = true;
-        const r = rand(100);
-        b.dropType =
-            r < 17 ? 'W' :
-            r < 29 ? 'M' :
-            r < 38 ? 'T' :
-            r < 47 ? 'L' :
-            r < 54 ? 'F' :
-            r < 61 ? 'S' :
-            r < 68 ? 'B' :
-            r < 74 ? 'A' :
-            r < 79 ? 'U' :
-            r < 83 ? 'V' :
-            r < 89 ? 'P' :
-            r < 93 ? 'H' :
-            r < 96 ? 'C' :
-            r < 99 ? 'G' :
-                    '1';
-
+        let roll = rand(totalWeight);
+        let chosen = pool[pool.length - 1][0];
+        for (const [id, w] of pool)
+        {
+            roll -= w;
+            if (roll <= 0) { chosen = id; break; }
+        }
+        b.dropType = chosen;
     }
 }
 
@@ -710,8 +729,8 @@ function addShatter(brick)
 
 function enqueueVirusNeighbors(origin, seedChain)
 {
-    const col = Math.round((origin.pos.x - 2) / 2);
-    const row = Math.round(levelSize.y - 1 - origin.pos.y);
+    const col = Math.round((origin.pos.x - (PLAY_LEFT + 1)) / 2);
+    const row = Math.round(levelSize.y - 0.5 - origin.pos.y);
 
     for (const b of bricks)
     {
@@ -720,8 +739,8 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (virusQueue.some(q => q.brick === b))
             continue;
 
-        const bc = Math.round((b.pos.x - 2) / 2);
-        const br = Math.round(levelSize.y - 1 - b.pos.y);
+        const bc = Math.round((b.pos.x - (PLAY_LEFT + 1)) / 2);
+        const br = Math.round(levelSize.y - 0.5 - b.pos.y);
         const dc = abs(bc - col);
         const dr = abs(br - row);
 
@@ -730,15 +749,20 @@ function enqueueVirusNeighbors(origin, seedChain)
         if (isOrtho && sameType)
             virusQueue.push({ brick: b, timer: VIRUS_SPREAD_DELAY, chain: true });
     }
-}
+}f
 
 // Returns true if the brick was destroyed this call.
 function damageBrick(brick, fromVirus = false, virusChain = false)
 {
-    if (brick.type === BRICK_UNBREAKABLE)
+    if (brick.type === BRICK_UNBREAKABLE && strengthStacks < G_BREAK_STRENGTH)
     {
         sfxBounce.play();
         return false;
+    }
+    if (brick.type === BRICK_UNBREAKABLE && brick.hp === Infinity)
+    {
+        brick.hp = 2;
+        brick.maxHp = 2;
     }
 
     brick.hp--;
@@ -955,63 +979,99 @@ function applyPowerup(type)
     else if (type === '1') lives++;
 }
 
+function hideCostForLevel(lvl)
+{
+    return 1 + max(0, lvl - 1) * STACK_HIDE_COST;
+}
+
 function getActivePowerupEntries()
 {
     const list = [];
-    if (stickyTimer > 0)   list.push({ id: 'T', label: `🧲 Sticky — ${stickyTimer.toFixed(1)}s` });
-    if (laserTimer > 0)    list.push({ id: 'L', label: `🔫 Laser — ${laserTimer.toFixed(1)}s` });
-    if (fireballTimer > 0) list.push({ id: 'F', label: `🔥 Fireball — ${fireballTimer.toFixed(1)}s` });
-    if (slowTimer > 0)     list.push({ id: 'S', label: `🐌 Slow — ${slowTimer.toFixed(1)}s` });
-    if (wingsTimer > 0)    list.push({ id: 'A', label: `🪽 Wings — ${wingsTimer.toFixed(1)}s` });
-    if (virusTimer > 0)    list.push({ id: 'V', label: `🦠 Virus — ${virusTimer.toFixed(1)}s` });
-    if (paddleExtra > 0)   list.push({ id: 'W', label: `🏓 Wide +${paddleExtra.toFixed(0)} (persistent)` });
-    if (balls.length > 1)  list.push({ id: 'M', label: `🔱 Multiball — ${balls.length} balls` });
-    if (bots.length > 0)
+    if (stickyTimer > 0)    list.push({ id: 'T', maxLevel: 1, label: `🧲 Sticky — ${stickyTimer.toFixed(1)}s` });
+    if (laserTimer > 0)     list.push({ id: 'L', maxLevel: 1, label: `🔫 Laser — ${laserTimer.toFixed(1)}s` });
+    if (fireballTimer > 0)  list.push({ id: 'F', maxLevel: 1, label: `🔥 Fireball — ${fireballTimer.toFixed(1)}s` });
+    if (slowTimer > 0)      list.push({ id: 'S', maxLevel: 1, label: `🐌 Slow — ${slowTimer.toFixed(1)}s` });
+    if (wingsTimer > 0)     list.push({ id: 'A', maxLevel: 1, label: `🪽 Wings — ${wingsTimer.toFixed(1)}s` });
+    if (virusTimer > 0)     list.push({ id: 'V', maxLevel: 1, label: `🦠 Virus — ${virusTimer.toFixed(1)}s` });
+    if (paddleExtra > 0)
     {
-        const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
-        list.push({ id: 'B', label: `🤖 Bot ×${bots.length} — ${avgBat}% battery` });
+        const wLvl = max(1, Math.round(paddleExtra / PADDLE_WIDEN_STEP));
+        list.push({ id: 'W', maxLevel: wLvl, label: `🏓 Wide Lv.${wLvl}` });
     }
-    if (strengthStacks > 0) list.push({ id: 'P', label: `💪 Strength ×${strengthStacks} (persistent)` });
-    if (stackCapBonus > 0) list.push({ id: 'U', label: `⛓️‍💥 Stack Cap +${stackCapBonus} (persistent)` });
+    if (balls.length > 1)   list.push({ id: 'M', maxLevel: balls.length, label: `🔱 Multiball Lv.${balls.length}` });
+    if (bots.length > 0)    list.push({ id: 'B', maxLevel: bots.length, label: `🤖 Bot Lv.${bots.length}` });
+    if (strengthStacks > 0) list.push({ id: 'P', maxLevel: strengthStacks, label: `💪 Strength Lv.${strengthStacks}` });
+    if (stackCapBonus > 0)  list.push({ id: 'U', maxLevel: stackCapBonus, label: `⛓️‍💥 Stack Cap Lv.${stackCapBonus}` });
     return list;
 }
 
-function extendHiddenPowerup(id)
+function applyStowedPowerup(id, keptLevel)
 {
+    const lvl = max(1, keptLevel);
     if (id === 'T') stickyTimer += HIDE_BONUS_TIME;
     else if (id === 'L') laserTimer += HIDE_BONUS_TIME;
     else if (id === 'F') fireballTimer += HIDE_BONUS_TIME;
     else if (id === 'S') slowTimer += HIDE_BONUS_TIME;
     else if (id === 'A') wingsTimer += HIDE_BONUS_TIME;
     else if (id === 'V') virusTimer += HIDE_BONUS_TIME;
-    else if (id === 'W') { paddleExtra = min(paddleExtra + nextWideGain(), maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
-    else if (id === 'M') savedBallCount = min(max(savedBallCount, balls.length) + 1, maxBallStack());
+    else if (id === 'W')
+    {
+        paddleExtra = 0;
+        for (let i = 0; i < lvl; ++i)
+            paddleExtra = min(paddleExtra + nextWideGain(), maxPaddleWidth() - PADDLE_BASE.x);
+        applyPaddleWidth();
+    }
+    else if (id === 'M') savedBallCount = min(lvl, maxBallStack());
     else if (id === 'B')
     {
+        bots.length = min(lvl, maxBotCount());
         for (const b of bots)
             b.battery = min(maxBotBattery(), b.battery + 30);
     }
-    else if (id === 'P') strengthStacks = min(strengthStacks + 1, maxStrengthStack());
-    else if (id === 'U') { stackCapBonus++; applyPaddleWidth(); }
+    else if (id === 'P') strengthStacks = min(lvl, maxStrengthStack());
+    else if (id === 'U') { stackCapBonus = lvl; applyPaddleWidth(); }
 }
 
 function resetRunState(preserveHidden = false)
 {
-    const keep = new Set(preserveHidden ? hiddenPowerups : []);
+    const keptMap = new Map(preserveHidden ? hiddenPowerups.map(h => [h.id, h.level]) : []);
     powerups.length = 0;
     bullets.length = 0;
     floatTexts.length = 0;
     shatter.length = 0;
     virusQueue.length = 0;
     paddleFlash = 0;
-    if (!keep.has('T')) stickyTimer = 0;
-    if (!keep.has('L')) { laserTimer = 0; laserCooldown = 0; }
-    if (!keep.has('F')) fireballTimer = 0;
-    if (!keep.has('S')) slowTimer = 0;
-    if (!keep.has('A')) wingsTimer = 0;
-    if (!keep.has('V')) virusTimer = 0;
-    if (!keep.has('M')) savedBallCount = 0;
-    if (!keep.has('B')) bots.length = 0;
+
+    if (!keptMap.has('T')) stickyTimer = 0;
+    if (!keptMap.has('L')) { laserTimer = 0; laserCooldown = 0; }
+    if (!keptMap.has('F')) fireballTimer = 0;
+    if (!keptMap.has('S')) slowTimer = 0;
+    if (!keptMap.has('A')) wingsTimer = 0;
+    if (!keptMap.has('V')) virusTimer = 0;
+    if (!keptMap.has('M')) savedBallCount = 0;
+    if (!keptMap.has('B')) bots.length = 0;
+
+    // Unstowed wide, strength, and stack-cap bonuses are cleared between levels/resets.
+    if (keptMap.has('U'))
+        stackCapBonus = keptMap.get('U');
+    else
+        stackCapBonus = 0;
+
+    if (keptMap.has('P'))
+        strengthStacks = min(keptMap.get('P'), maxStrengthStack());
+    else
+        strengthStacks = 0;
+
+    if (keptMap.has('W'))
+    {
+        paddleExtra = 0;
+        const wCount = keptMap.get('W');
+        for (let i = 0; i < wCount; ++i)
+            paddleExtra = min(paddleExtra + nextWideGain(), maxPaddleWidth() - PADDLE_BASE.x);
+    }
+    else
+        paddleExtra = 0;
+    applyPaddleWidth();
 }
 
 function finishAdvanceLevel()
@@ -1030,43 +1090,146 @@ function finishAdvanceLevel()
     resetBall();
 }
 
-function openHidePickerPage()
+async function triggerGulagEscape()
+{
+    regime = 'gulag';
+    campaignIndex++;
+    await loadCampaignLevels(campaignIndex);
+    level = 1;
+    wave = 1;
+    combo = 0;
+    sfxWin.play();
+    addScreenShake(.25, .3);
+    resetRunState(true);
+    buildLevel();
+    resetBall();
+    if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
+    hideDialog = createMenu({
+        id: 'escapeNotice',
+        title: 'BREACH — ESCAPE REGIME',
+        subtitle: `Transferred to Gulag Sector ${campaignIndex}`,
+        dismissable: false,
+        items: [
+            {
+                type: 'text',
+                text: 'Ceiling iron shattered. Escort detail captured you past the wire and transferred your file to a Gulag.',
+            },
+            {
+                type: 'button',
+                label: 'ENTER GULAG',
+                onClick: () =>
+                {
+                    hideDialog.destroy();
+                    hideDialog = null;
+                },
+            },
+        ],
+    });
+    hideDialog.show();
+}
+
+function stowEntry(entry, chosenLevel, remember)
+{
+    const clamped = clamp(chosenLevel, 1, entry.maxLevel);
+    const cost = hideCostForLevel(clamped);
+    if (cost > hideBudgetRemaining + 1e-6)
+        return false;
+    if (remember)
+        autoStowPrefs[entry.id] = { enabled: true, level: clamped };
+    else if (autoStowPrefs[entry.id])
+        autoStowPrefs[entry.id].enabled = false;
+    hiddenPowerups.push({ id: entry.id, level: clamped });
+    applyStowedPowerup(entry.id, clamped);
+    hideBudgetRemaining = max(0, hideBudgetRemaining - cost);
+    return true;
+}
+
+function openHidePickerPage(draftLevels = {}, draftAlways = {})
 {
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
-    const entries = getActivePowerupEntries().filter(e => !hiddenPowerups.includes(e.id));
-    if (!entries.length || hidePicksRemaining <= 0)
+    const entries = getActivePowerupEntries().filter(e => !hiddenPowerups.some(h => h.id === e.id));
+    if (!entries.length || hideBudgetRemaining < 1 - 1e-6)
     {
         finishAdvanceLevel();
         return;
     }
 
     const items = [
-        { type: 'text', text: `Slots left: ${hidePicksRemaining} (selected items stay longer and survive resets)` },
-        { type: 'separator' },
-    ];
-    for (const entry of entries)
-    {
-        items.push({
+        { type: 'text', text: `Hidey holes left: ${hideBudgetRemaining.toFixed(1)} (1 slot + 0.2 per extra stacked level; unstowed items are lost)` },
+        {
             type: 'button',
-            label: entry.label,
+            label: "Don't touch your contraband",
             onClick: () =>
             {
-                hiddenPowerups.push(entry.id);
-                extendHiddenPowerup(entry.id);
-                hidePicksRemaining--;
+                for (const entry of entries)
+                {
+                    const pref = autoStowPrefs[entry.id];
+                    if (pref && pref.enabled)
+                        stowEntry(entry, pref.level, true);
+                }
                 hideDialog.destroy();
                 hideDialog = null;
-                if (hidePicksRemaining > 0)
-                    openHidePickerPage();
-                else
-                    finishAdvanceLevel();
+                finishAdvanceLevel();
+            },
+        },
+        { type: 'separator' },
+    ];
+
+    for (const entry of entries)
+    {
+        const pref = autoStowPrefs[entry.id];
+        if (draftLevels[entry.id] === undefined)
+            draftLevels[entry.id] = pref ? clamp(pref.level, 1, entry.maxLevel) : entry.maxLevel;
+        if (draftAlways[entry.id] === undefined)
+            draftAlways[entry.id] = false; // unchecked by default
+
+        const chosen = draftLevels[entry.id];
+        const cost = hideCostForLevel(chosen);
+
+        items.push({
+            type: 'button',
+            label: `${entry.label} — Keep Lv.${chosen}/${entry.maxLevel} (cost ${cost.toFixed(1)})`,
+            onClick: () =>
+            {
+                if (stowEntry(entry, chosen, draftAlways[entry.id]))
+                    openHidePickerPage(draftLevels, draftAlways);
             },
         });
+        if (entry.maxLevel > 1)
+        {
+            items.push({
+                type: 'button',
+                label: `Cycle level for ${POWERUP_EMOJI[entry.id] || entry.id} (Lv.${chosen})`,
+                onClick: () =>
+                {
+                    draftLevels[entry.id] = chosen >= entry.maxLevel ? 1 : chosen + 1;
+                    openHidePickerPage(draftLevels, draftAlways);
+                },
+            });
+        }
+        items.push({
+            type: 'checkbox',
+            id: `always_${entry.id}`,
+            label: 'Always stow this powerup to this level?',
+            value: draftAlways[entry.id],
+            onChange: v => { draftAlways[entry.id] = v; },
+        });
+        items.push({
+            type: 'button',
+            label: `Don't touch your ${POWERUP_EMOJI[entry.id] || entry.id}`,
+            onClick: () =>
+            {
+                const targetLvl = pref ? pref.level : chosen;
+                stowEntry(entry, targetLvl, Boolean(pref && pref.enabled));
+                openHidePickerPage(draftLevels, draftAlways);
+            },
+        });
+        items.push({ type: 'separator' });
     }
-    items.push({ type: 'separator' });
+
     items.push({
         type: 'button',
-        label: 'SKIP',
+        label: 'FINISH SHIFT',
         onClick: () =>
         {
             hideDialog.destroy();
@@ -1078,7 +1241,7 @@ function openHidePickerPage()
     hideDialog = createMenu({
         id: 'hidePicker',
         title: 'HIDEY HOLE',
-        subtitle: 'Active powerups & remaining timers',
+        subtitle: 'Choose levels to keep before cell lock',
         dismissable: false,
         items,
     });
@@ -1120,7 +1283,7 @@ function advanceLevel()
     const nextLevel = level + 1 > activeLevels.length ? 1 : level + 1;
     const nextWave = level + 1 > activeLevels.length ? wave + 1 : wave;
 
-    hidePicksRemaining = 1 + hideyHoleBonus;
+    hideBudgetRemaining = 1 + hideyHoleBonus;
     hiddenPowerups.length = 0;
     if (hideDialog) { hideDialog.destroy(); hideDialog = null; }
 
@@ -1368,7 +1531,7 @@ function gameUpdate()
     else
         paddlePos.x += dir * 24 * dt;
 
-    paddlePos.x = clamp(paddlePos.x, paddleSize.x / 2, levelSize.x - paddleSize.x / 2);
+    paddlePos.x = clamp(paddlePos.x, PLAY_LEFT + paddleSize.x / 2, PLAY_RIGHT - paddleSize.x / 2);
 
     // timers
     if (stickyTimer > 0) stickyTimer = max(0, stickyTimer - dt);
@@ -1630,10 +1793,22 @@ function updateBalls(dt)
         ball.pos = ball.pos.add(ball.vel.scale(dt));
         const r = ball.size / 2;
 
-        // walls
-        if (ball.pos.x - r < 0) { ball.pos.x = r; ball.vel.x = abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
-        else if (ball.pos.x + r > levelSize.x) { ball.pos.x = levelSize.x - r; ball.vel.x = -abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
-        if (ball.pos.y + r > levelSize.y) { ball.pos.y = levelSize.y - r; ball.vel.y = -abs(ball.vel.y); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
+        // walls (aligned to the outer ring of bricks)
+        if (ball.pos.x - r < PLAY_LEFT) { ball.pos.x = PLAY_LEFT + r; ball.vel.x = abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
+        else if (ball.pos.x + r > PLAY_RIGHT) { ball.pos.x = PLAY_RIGHT - r; ball.vel.x = -abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
+        if (ball.pos.y + r > levelSize.y)
+        {
+            const ceilingOpen = bricks.some(b => !b.alive && b.type === BRICK_UNBREAKABLE && b.pos.y >= levelSize.y - 1);
+            if (ceilingOpen && isPlaying())
+            {
+                triggerGulagEscape();
+                return;
+            }
+            ball.pos.y = levelSize.y - r;
+            ball.vel.y = -abs(ball.vel.y);
+            ball.pierceLeft = strengthStacks;
+            sfxBounce.play();
+        }
 
         // bot paddles beneath player (each recharges on save)
         for (const bot of bots)
@@ -1854,21 +2029,42 @@ function gameRender()
     if (wingsTimer > 0)
         drawRect(vec2(levelSize.x / 2, .25), vec2(levelSize.x, .35), hsl(.53, .95, .75, .28 + .1 * sin(time * 10)));
 
+    // Chain-link rail bots
     for (const bot of bots)
     {
         const bPos = vec2(bot.x, bot.y);
         const pct = clamp(bot.battery / maxBotBattery(), 0, 1);
-        drawBeveled(bPos, bot.size, pct > 0 ? hsl(.55, .65, .6) : hsl(0, 0, .35));
+        const links = Math.max(4, Math.floor(bot.size.x / .55));
+        const linkStep = (bot.size.x - .4) / links;
+        const ironCol = pct > 0 ? hsl(.05, .36, .34) : hsl(.04, .18, .22);
+        const rustCol = hsl(.04, .66, .28);
+        for (let i = 0; i <= links; ++i)
+        {
+            const lx = bPos.x - (bot.size.x - .4) / 2 + i * linkStep;
+            drawRect(vec2(lx, bPos.y), vec2(.44, .34), i % 2 ? ironCol : rustCol);
+            drawRect(vec2(lx, bPos.y), vec2(.24, .14), rgb(.05, .045, .04));
+        }
         drawRect(
             bPos.add(vec2(-(bot.size.x - .6) * (1 - pct) / 2, 0)),
-            vec2((bot.size.x - .6) * pct, .1),
+            vec2((bot.size.x - .6) * pct, .09),
             pct > .25 ? hsl(.36, .95, .6) : hsl(0, .95, .6),
         );
     }
 
+    // Timber-core paddle with rusted-iron end-caps and rivets
     drawBeveled(paddlePos, paddleSize, paddleCol);
-    // accent stripe across the paddle
-    drawRect(paddlePos, vec2(paddleSize.x - .8, .06), shade(paddleCol, 1.35));
+    drawRect(paddlePos, vec2(paddleSize.x - 1.1, .06), shade(paddleCol, 1.35));
+    const capW = .52;
+    const capColor = hsl(.05, .42, .28);
+    const capRust = hsl(.04, .68, .33);
+    for (const side of [-1, 1])
+    {
+        const capPos = paddlePos.add(vec2(side * (paddleSize.x / 2 - capW / 2), 0));
+        drawRect(capPos, vec2(capW, paddleSize.y + .06), shade(capColor, .45));
+        drawRect(capPos, vec2(capW - .1, paddleSize.y - .06), capColor);
+        drawRect(capPos.add(vec2(0, .1)), vec2(capW - .16, .09), capRust);
+        drawRect(capPos.add(vec2(0, -.14)), vec2(.09, .09), shade(capColor, .3));
+    }
 
     // balls
     for (const b of balls)
@@ -1944,7 +2140,7 @@ function gameRenderPost()
         if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
         if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
         if (bribeBottles > 0) status += `🍾 ${bribeBottles}   `;
-        if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(id => POWERUP_EMOJI[id] || id).join('')}   `;
+        if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(h => `${POWERUP_EMOJI[h.id] || h.id}${h.level > 1 ? h.level : ''}`).join('')}   `;
         if (balls.length > 1) status += `BALLS ${balls.length}`;
         if (status)
             drawTextScreen(status, vec2(mainCanvasSize.x / 2, 42), 22, hsl(0, 0, .95), 4, hsl(0, 0, 0));
