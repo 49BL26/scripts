@@ -1337,6 +1337,9 @@ function gameUpdate()
         if (b.alive && b.type !== BRICK_UNBREAKABLE)
             return;
 
+    if (hasPowerupsAbovePaddle())
+        return;
+
     sfxWin.play();
     advanceLevel();
 }
@@ -1420,6 +1423,12 @@ function updateBot(dt)
 
         bot.x = clamp(bot.x, minX, maxX);
     }
+}
+
+function hasPowerupsAbovePaddle()
+{
+    const cutoff = paddlePos.y - paddleSize.y / 2;
+    return powerups.some(p => p.pos.y >= cutoff);
 }
 
 function updatePowerups(dt)
@@ -1606,9 +1615,12 @@ function updateBalls(dt)
         if (!balls[i].stuck && balls[i].pos.y + balls[i].size / 2 < 0)
             balls.splice(i, 1);
 
-    // lose life if no balls remain
+    // lose life if no balls remain (wait if losing the last life while drops remain)
     if (!balls.length)
     {
+        if (lives <= 1 && hasPowerupsAbovePaddle())
+            return;
+
         lives--;
         combo = 0;
         sfxLose.play();
