@@ -211,6 +211,69 @@ let demoServeTimer = 0;
 // sounds
 let sfxBounce, sfxBrick, sfxLose, sfxWin, sfxPower, sfxLaser;
 
+// Public-domain melody: "God Save the Tsar!" (Aleksey Lvov, 1833) in F major
+// Each entry is [MIDI note, duration in beats] at 88 BPM.
+const ANTHEM_BPM = 88;
+const ANTHEM_NOTES = [
+    [65, 2], [65, 1], [64, 1], [65, 1.5], [67, 0.5], [69, 2],
+    [70, 2], [69, 1], [67, 1], [65, 4],
+    [69, 2], [69, 1], [67, 1], [69, 1.5], [70, 0.5], [72, 2],
+    [74, 2], [72, 1], [70, 1], [69, 4],
+    [72, 2], [70, 1], [69, 1], [67, 1.5], [65, 0.5], [64, 2],
+    [65, 2], [67, 1], [69, 1], [70, 4],
+    [72, 2], [69, 1], [65, 1], [70, 1.5], [69, 0.5], [67, 2],
+    [69, 2], [67, 1], [64, 1], [65, 4],
+];
+let anthemIdx = 0;
+let anthemTimer = 0;
+let anthemAudioCtx = null;
+
+function playAnthemNote(midi, durSec)
+{
+    const vol = (typeof soundVolume === 'number' ? soundVolume : 0.3) * 0.08;
+    if (vol <= 0 || !isPlaying()) return;
+
+    const ctx = anthemAudioCtx
+        || (typeof audioContext !== 'undefined' && audioContext)
+        || (anthemAudioCtx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === 'suspended')
+        ctx.resume().catch(() => {});
+
+    const now = ctx.currentTime;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(950, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + max(0.08, durSec * 0.94));
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + durSec);
+}
+
+function updateAnthem(dt)
+{
+    if (!isPlaying()) return;
+    anthemTimer -= dt;
+    if (anthemTimer > 0) return;
+
+    const [midi, beats] = ANTHEM_NOTES[anthemIdx];
+    const durSec = beats * (60 / ANTHEM_BPM);
+    playAnthemNote(midi, durSec);
+    anthemTimer = durSec;
+    anthemIdx = (anthemIdx + 1) % ANTHEM_NOTES.length;
+}
+
 // default-atlas icon map (name -> TileInfo), tinted per draw
 let icons;
 
@@ -1015,6 +1078,8 @@ function resetGame()
     savedBallCount = 0;
     demoRestartTimer = 0;
     demoServeTimer = 0;
+    anthemIdx = 0;
+    anthemTimer = 0;
 
     resetPaddle();
     resetRunState(false);
@@ -1219,6 +1284,7 @@ function gameUpdate()
     if (wingsTimer    > 0) wingsTimer    = max(0, wingsTimer    - dt);
     if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
 
+    updateAnthem(dt);
     updateVirusQueue(dt);
     updateBot(dt);
 
