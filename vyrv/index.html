@@ -152,6 +152,7 @@ const BOT_HIT_RECHARGE = 40;
 const BOT_BATTERY_REFILL = 55;
 const BOT_LAZY_SPEED = 7.5;
 const BOT_LAZY_DEADZONE = 1.4;
+const BOT_BASE_CAP = 1;
 const MULTIBALL_BASE_CAP = 5;
 const STRENGTH_BASE_CAP = 2;
 const VIRUS_DURATION = 45;
@@ -168,8 +169,10 @@ let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let hiddenPowerups = []; // ids kept across resets/levels until a guard wipes them
 let hidePicksRemaining = 0;
 let hideDialog = null;
-
-let bot = { active: false, x: levelSize.x / 2, y: 0.45, size: vec2(4.6, 0.45), battery: 0 };
+  
+let bots = []; // [{ x, y, size, battery }]
+let savedBallCount = 0; // extra balls carried via hidey hole ('M')
+  
 let virusQueue = []; // { brick, timer, depth }
 
 let balls = [];      // {pos, vel, size, stuck, stuckOffsetX}
@@ -220,6 +223,11 @@ function maxPaddleWidth()
 function maxBotBattery()
 {
     return BOT_MAX_BATTERY_BASE + stackCapBonus * 25;
+}
+
+function maxBotCount()
+{
+    return BOT_BASE_CAP + stackCapBonus;
 }
 
 function maxBallStack()
@@ -397,6 +405,14 @@ function resetBall()
     const size = .8;
     const pos = paddlePos.add(vec2(0, paddleSize.y / 2 + size / 2 + .2));
     balls.push(makeBall(pos, vec2(0, 0), size));
+    const extra = min(savedBallCount, maxBallStack()) - 1;
+    for (let i = 0; i < extra; ++i)
+    {
+        const b = makeBall(pos, vec2(0, 0), size);
+        b.stuck = true;
+        b.stuckOffsetX = clamp((i - (extra - 1) / 2) * 0.9, -paddleSize.x / 2 + size / 2, paddleSize.x / 2 - size / 2);
+        balls.push(b);
+    }
 
     state = 'serve';
 }
@@ -617,9 +633,8 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     {
         enqueueVirusNeighbors(brick, true);
     }
-
-    // Rare battery drop while bot is active
-    if (bot.active && rand() < 0.045)
+    // Rare battery drop while any bot is active
+    if (bots.length > 0 && rand() < 0.045)
     {
         powerups.push({
             pos: brick.pos.copy(),
@@ -715,14 +730,29 @@ function applyPowerup(type)
     else if (type === 'S') slowTimer = SLOW_DURATION;
     else if (type === 'B')
     {
-        bot.active = true;
-        bot.x = paddlePos.x;
-        bot.battery = min(maxBotBattery(), bot.battery + BOT_MAX_BATTERY_BASE * 0.75);
+        if (bots.length < maxBotCount())
+        {
+            bots.push({
+                x: paddlePos.x,
+                y: 0.45,
+                size: vec2(4.6, 0.45),
+                battery: min(maxBotBattery(), BOT_MAX_BATTERY_BASE * 0.75),
+            });
+            // Re-center bots into their even horizontal lanes
+            const laneW = levelSize.x / bots.length;
+            for (let i = 0; i < bots.length; ++i)
+                bots[i].x = laneW * (i + 0.5);
+        }
+        else
+        {
+            for (const b of bots)
+                b.battery = min(maxBotBattery(), b.battery + BOT_MAX_BATTERY_BASE * 0.75);
+        }
     }
     else if (type === 'E')
     {
-        if (bot.active)
-            bot.battery = min(maxBotBattery(), bot.battery + BOT_BATTERY_REFILL);
+        for (const b of bots)
+            b.battery = min(maxBotBattery(), b.battery + BOT_BATTERY_REFILL);
     }
     else if (type === 'A')
     {
@@ -732,8 +762,8 @@ function applyPowerup(type)
     {
         stackCapBonus++;
         applyPaddleWidth();
-        if (bot.active)
-            bot.battery = min(maxBotBattery(), bot.battery + 15);
+        for (const b of bots)
+            b.battery = min(maxBotBattery(), b.battery + 15);
     }
     else if (type === 'V')
     {
@@ -782,8 +812,8 @@ function applyPowerup(type)
             wingsTimer = 0;
             virusTimer = 0;
             virusQueue.length = 0;
-            bot.active = false;
-            bot.battery = 0;
+            bots.length = 0;
+            savedBallCount = 0;
             sfxLose.play();
             addScreenShake(.2, .25);
             floatTexts.push({
@@ -809,7 +839,12 @@ function getActivePowerupEntries()
     if (wingsTimer > 0)    list.push({ id: 'A', label: `🪽 Wings — ${wingsTimer.toFixed(1)}s` });
     if (virusTimer > 0)    list.push({ id: 'V', label: `🦠 Virus — ${virusTimer.toFixed(1)}s` });
     if (paddleExtra > 0)   list.push({ id: 'W', label: `🏓 Wide +${paddleExtra.toFixed(0)} (persistent)` });
-    if (bot.active)        list.push({ id: 'B', label: `🤖 Bot — ${Math.round(bot.battery)}% battery` });
+    if (balls.length > 1)  list.push({ id: 'M', label: `🔱 Multiball — ${balls.length} balls` });
+    if (bots.length > 0)
+    {
+        const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
+        list.push({ id: 'B', label: `🤖 Bot ×${bots.length} — ${avgBat}% battery` });
+    }
     if (strengthStacks > 0) list.push({ id: 'P', label: `💪 Strength ×${strengthStacks} (persistent)` });
     if (stackCapBonus > 0) list.push({ id: 'U', label: `⛓️‍💥 Stack Cap +${stackCapBonus} (persistent)` });
     return list;
@@ -824,7 +859,12 @@ function extendHiddenPowerup(id)
     else if (id === 'A') wingsTimer += HIDE_BONUS_TIME;
     else if (id === 'V') virusTimer += HIDE_BONUS_TIME;
     else if (id === 'W') { paddleExtra = min(paddleExtra + PADDLE_WIDEN_STEP, maxPaddleWidth() - PADDLE_BASE.x); applyPaddleWidth(); }
-    else if (id === 'B') bot.battery = min(maxBotBattery(), bot.battery + 30);
+    else if (id === 'M') savedBallCount = min(max(savedBallCount, balls.length) + 1, maxBallStack());
+    else if (id === 'B')
+    {
+        for (const b of bots)
+            b.battery = min(maxBotBattery(), b.battery + 30);
+    }
     else if (id === 'P') strengthStacks = min(strengthStacks + 1, maxStrengthStack());
     else if (id === 'U') { stackCapBonus++; applyPaddleWidth(); }
 }
@@ -844,7 +884,8 @@ function resetRunState(preserveHidden = false)
     if (!keep.has('S')) slowTimer = 0;
     if (!keep.has('A')) wingsTimer = 0;
     if (!keep.has('V')) virusTimer = 0;
-    if (!keep.has('B')) { bot.active = false; bot.battery = 0; }
+    if (!keep.has('M')) savedBallCount = 0;
+    if (!keep.has('B')) bots.length = 0;
 }
 
 function finishAdvanceLevel()
@@ -971,6 +1012,7 @@ function resetGame()
     bribeBottles = 0;
     hiddenPowerups.length = 0;
     hidePicksRemaining = 0;
+    savedBallCount = 0;
     demoRestartTimer = 0;
     demoServeTimer = 0;
 
@@ -1276,30 +1318,42 @@ function updateVirusQueue(dt)
 
 function updateBot(dt)
 {
-    if (!bot.active) return;
+    const count = bots.length;
+    if (!count) return;
 
-    let target = null;
-    for (const b of balls)
+    const laneW = levelSize.x / count;
+    for (let i = 0; i < count; ++i)
     {
-        if (b.stuck || b.vel.y >= 0) continue;
-        if (!target || b.pos.y < target.pos.y)
-            target = b;
-    }
+        const bot = bots[i];
+        const laneMin = i * laneW;
+        const laneMax = laneMin + laneW;
+        const minX = laneMin + min(bot.size.x / 2, laneW / 2);
+        const maxX = laneMax - min(bot.size.x / 2, laneW / 2);
 
-    if (target && bot.battery > 0)
-    {
-        const diff = target.pos.x - bot.x;
-        if (abs(diff) > BOT_LAZY_DEADZONE)
+        let target = null;
+        for (const b of balls)
         {
-            const step = clamp(diff, -BOT_LAZY_SPEED * dt, BOT_LAZY_SPEED * dt);
-            const cost = abs(step) * BOT_MOVE_COST_PER_UNIT;
-            const actualStep = cost <= bot.battery ? step : sign(step) * (bot.battery / BOT_MOVE_COST_PER_UNIT);
-            bot.x += actualStep;
-            bot.battery = max(0, bot.battery - abs(actualStep) * BOT_MOVE_COST_PER_UNIT);
+            if (b.stuck || b.vel.y >= 0) continue;
+            if (b.pos.x < laneMin || b.pos.x > laneMax) continue;
+            if (!target || b.pos.y < target.pos.y)
+                target = b;
         }
-    }
 
-    bot.x = clamp(bot.x, bot.size.x / 2, levelSize.x - bot.size.x / 2);
+        if (target && bot.battery > 0)
+        {
+            const diff = target.pos.x - bot.x;
+            if (abs(diff) > BOT_LAZY_DEADZONE)
+            {
+                const step = clamp(diff, -BOT_LAZY_SPEED * dt, BOT_LAZY_SPEED * dt);
+                const cost = abs(step) * BOT_MOVE_COST_PER_UNIT;
+                const actualStep = cost <= bot.battery ? step : sign(step) * (bot.battery / BOT_MOVE_COST_PER_UNIT);
+                bot.x += actualStep;
+                bot.battery = max(0, bot.battery - abs(actualStep) * BOT_MOVE_COST_PER_UNIT);
+            }
+        }
+
+        bot.x = clamp(bot.x, minX, maxX);
+    }
 }
 
 function updatePowerups(dt)
@@ -1407,17 +1461,21 @@ function updateBalls(dt)
         else if (ball.pos.x + r > levelSize.x) { ball.pos.x = levelSize.x - r; ball.vel.x = -abs(ball.vel.x); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
         if (ball.pos.y + r > levelSize.y) { ball.pos.y = levelSize.y - r; ball.vel.y = -abs(ball.vel.y); ball.pierceLeft = strengthStacks; sfxBounce.play(); }
 
-        // bot paddle beneath player (recharges on save)
-        if (bot.active && ball.vel.y < 0
-            && isOverlapping(ball.pos, vec2(ball.size), vec2(bot.x, bot.y), bot.size))
+        // bot paddles beneath player (each recharges on save)
+        for (const bot of bots)
         {
-            ball.pos.y = bot.y + bot.size.y / 2 + r + .001;
-            const offset = clamp((ball.pos.x - bot.x) / (bot.size.x / 2), -1, 1);
-            ball.vel = vec2(offset * 1.1, 1).normalize(effectiveSpeed);
-            ball.pierceLeft = strengthStacks;
-            bot.battery = min(maxBotBattery(), bot.battery + BOT_HIT_RECHARGE);
-            combo = 0;
-            sfxBounce.play();
+            if (ball.vel.y < 0
+                && isOverlapping(ball.pos, vec2(ball.size), vec2(bot.x, bot.y), bot.size))
+            {
+                ball.pos.y = bot.y + bot.size.y / 2 + r + .001;
+                const offset = clamp((ball.pos.x - bot.x) / (bot.size.x / 2), -1, 1);
+                ball.vel = vec2(offset * 1.1, 1).normalize(effectiveSpeed);
+                ball.pierceLeft = strengthStacks;
+                bot.battery = min(maxBotBattery(), bot.battery + BOT_HIT_RECHARGE);
+                combo = 0;
+                sfxBounce.play();
+                break;
+            }
         }
 
         // paddle (only if moving down)
@@ -1619,7 +1677,7 @@ function gameRender()
     if (wingsTimer > 0)
         drawRect(vec2(levelSize.x / 2, .25), vec2(levelSize.x, .35), hsl(.53, .95, .75, .28 + .1 * sin(time * 10)));
 
-    if (bot.active)
+    for (const bot of bots)
     {
         const bPos = vec2(bot.x, bot.y);
         const pct = clamp(bot.battery / maxBotBattery(), 0, 1);
@@ -1701,7 +1759,11 @@ function gameRenderPost()
         if (wingsTimer  > 0) status += `WINGS ${wingsTimer.toFixed(0)}s   `;
         if (virusTimer  > 0) status += `VIRUS ${virusTimer.toFixed(0)}s   `;
         if (strengthStacks > 0) status += `💪 ×${strengthStacks}   `;
-        if (bot.active)      status += `BOT ${Math.round(bot.battery)}%   `;
+        if (bots.length > 0)
+        {
+            const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
+            status += `BOT×${bots.length} ${avgBat}%   `;
+        }
         if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
         if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
         if (bribeBottles > 0) status += `🍾 ${bribeBottles}   `;
