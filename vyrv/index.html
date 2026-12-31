@@ -2193,10 +2193,12 @@ const HUD_BAR_HEIGHT = 76;
 
 function gameUpdatePost()
 {
-    // Keep horizontal scale locked so left/right border bricks stay half off-screen,
-    // and place y = levelSize.y (center of row 0) flush with the bottom of HUD_BAR_HEIGHT.
+    // Fit both [PLAY_LEFT, PLAY_RIGHT] horizontally and [0, levelSize.y] vertically
+    // between HUD_BAR_HEIGHT and the bottom of the canvas so the paddle is never cut off.
     const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
-    cameraScale = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
+    const scaleX = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
+    const scaleY = max(1, mainCanvasSize.y - HUD_BAR_HEIGHT) / levelSize.y;
+    cameraScale = min(scaleX, scaleY);
     const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - HUD_BAR_HEIGHT) / cameraScale;
     const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, viewCenterY);
     cameraPos = viewCenter.add(shakeOffset);
@@ -2390,6 +2392,16 @@ function gameRender()
 ///////////////////////////////////////////////////////////////////////////////
 function gameRenderPost()
 {
+    // Cover everything outside [PLAY_LEFT, PLAY_RIGHT] in solid black so the outer half
+    // of border bricks is masked and wider viewports get clean black lateral margins.
+    const leftEdgePx = Math.ceil(worldToScreen(vec2(PLAY_LEFT, 0)).x);
+    const rightEdgePx = Math.floor(worldToScreen(vec2(PLAY_RIGHT, 0)).x);
+    mainContext.fillStyle = '#000';
+    if (leftEdgePx > 0)
+        mainContext.fillRect(0, 0, leftEdgePx, mainCanvasSize.y);
+    if (rightEdgePx < mainCanvasSize.x)
+        mainContext.fillRect(rightEdgePx, 0, mainCanvasSize.x - rightEdgePx, mainCanvasSize.y);
+
     if (isPlaying() && state === 'serve')
     {
         drawTextScreen(`Click or Space to launch`,
