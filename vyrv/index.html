@@ -92,6 +92,10 @@ const BRICK_COLOR_MAP = {
     p: hsl(.77, .82, .60), // purple
     c: hsl(.00, .00, .14), // black (chorniy)
     k: hsl(.00, .00, .50), // gray (kulay-abo)
+    d: hsl(.06, .52, .30), // brown (dub)
+    f: hsl(.91, .82, .68), // pink
+    i: hsl(.68, .72, .45), // indigo
+    l: hsl(.24, .88, .52), // lime
 };
 
 // Levels: each row is a string in left-to-right order. Characters:
@@ -1901,7 +1905,7 @@ async function gameInit()
         items: [
             {type:'button', label:'OPTIONS', onClick: () => pushMenu('options')},
             {type:'button', label:'LOAD LEVEL / CAMPAIGN', onClick: promptLoadLevelOrCampaign},
-            {type:'button', label:'BUILD LEVELS OR CAMPAIGNS', onClick: () => { location.href = 'https://49bl26.github.io/scripts/vyrv/postroy.html'; }},
+            {type:'button', label:'BUILD LEVELS / CAMPAIGNS', onClick: () => { location.href = 'https://49bl26.github.io/scripts/vyrv/postroy.html'; }},
             {type:'button', label:'RULES',   onClick: () => pushMenu('help')},
         ],
         onPlay: startNewGame,
