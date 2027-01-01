@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Postroy — Vyrv Campaign Builder</title>
+<style>
+  :root {
+    --bg: #0c0b09;
+    --panel: #15120e;
+    --panel-alt: #1d1812;
+    --border: #3a2b1d;
+    --accent: #b45309;
+    --accent-hi: #d97706;
+    --text: #f3e6cc;
+    --muted: #a6957c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: #000;
+    border-bottom: 2px solid #26211c;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  header h1 {
+    margin: 0;
+    font-size: 18px;
+    letter-spacing: 2px;
+    color: #f5d08a;
+  }
+  .sub { color: var(--muted); font-size: 12px; }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px 1fr 270px;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 1080px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: #e7c07b;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button, select, input[type="text"], input[type="number"] {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 9px;
+    font-family: inherit;
+    font-size: 12px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent-hi); background: #261e15; }
+  button.active {
+    background: var(--accent);
+    border-color: #f59e0b;
+    color: #fff;
+    font-weight: 700;
+  }
+  .palette {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 5px;
+    max-height: 62vh;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .swatch-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    text-align: left;
+    padding: 5px 7px;
+  }
+  .chip {
+    width: 18px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid rgba(255,255,255,0.28);
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .stage-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  canvas {
+    border: 2px solid #2b2219;
+    background: #110f0d;
+    max-width: 100%;
+    cursor: crosshair;
+    user-select: none;
+    touch-action: none;
+  }
+  .level-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .level-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--panel-alt);
+    cursor: pointer;
+  }
+  .level-item.active {
+    border-color: #f59e0b;
+    background: #3d240b;
+  }
+  textarea {
+    width: 100%;
+    min-height: 120px;
+    background: #0a0907;
+    color: #f3e6cc;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px;
+    font-family: inherit;
+    font-size: 11px;
+    resize: vertical;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>POSTROY</h1>
+    <div class="sub">Katorga / Gulag Cell &amp; Campaign Builder (18 cols, up to 100 cells)</div>
+  </div>
+  <div class="row">
+    <label>Sector # <input id="campaignNum" type="number" min="1" max="99" value="1" style="width:58px"></label>
+    <button id="btnDownload">Download campaign1.json</button>
+    <button id="btnCopyJs">Copy JS Level</button>
+    <button id="btnImport">Import JSON</button>
+    <input id="fileInput" type="file" accept=".json,application/json" style="display:none">
+    <a href="index.html" style="color:#f5d08a;text-decoration:none;padding:6px 8px;border:1px solid var(--border);border-radius:4px;">Play Vyrv</a>
+  </div>
+</header>
+
+<div class="layout">
+  <section class="card">
+    <h2>Blocks &amp; Markers</h2>
+    <div id="palette" class="palette"></div>
+    <div class="sub">
+      Left drag: paint · Right drag: erase (<code>.</code>)<br>
+      <b>Shift + drag</b>: Fill square<br>
+      <b>Alt + drag</b> (or Ctrl + drag): Outline square
+    </div>
+  </section>
+
+  <section class="card stage-wrap">
+    <div class="row" style="width:100%;justify-content:space-between;">
+      <div class="row">
+        <button id="toolPaint" class="active">Paint</button>
+        <button id="toolLike">Fill Like</button>
+        <button id="toolRectFill">Rect Fill (Shift)</button>
+        <button id="toolRectOutline">Rect Outline (Alt)</button>
+      </div>
+      <div class="row">
+        <button id="btnFillAll">Fill All</button>
+        <button id="btnFillLikeCurrent">Fill Like Last</button>
+        <button id="btnMirror">Mirror X: Off</button>
+        <button id="btnUndo">Undo</button>
+        <button id="btnRedo">Redo</button>
+      </div>
+    </div>
+
+    <canvas id="gridCanvas" width="864" height="480"></canvas>
+
+    <div class="row" style="width:100%;justify-content:space-between;">
+      <span id="statusText" class="sub">Cell 1/1 · Brush: g (Iron)</span>
+      <div class="row">
+        <label>Rows <input id="rowCount" type="number" min="1" max="14" value="10" style="width:54px"></label>
+        <button id="btnApplyRows">Resize Rows</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Campaign Cells</h2>
+    <div class="row">
+      <button id="btnAddLevel">+ Cell</button>
+      <button id="btnDupLevel">Duplicate</button>
+      <button id="btnDelLevel">Delete</button>
+      <button id="btnMoveUp">Up</button>
+      <button id="btnMoveDown">Down</button>
+    </div>
+    <div id="levelList" class="level-list"></div>
+
+    <h2>Load Preset</h2>
+    <div class="row">
+      <select id="presetSelect" style="flex:1"></select>
+      <button id="btnLoadPreset">Load</button>
+    </div>
+
+    <h2>Allowed Drops (<code>!</code> line)</h2>
+    <input id="dropsInput" type="text" placeholder="Blank = all, ! = none, e.g. WMLPGC">
+    <div class="sub">Leave blank for default drops, type <code>!</code> for none, or letters like <code>WMLPGC</code>.</div>
+
+    <h2>Raw Cell Preview</h2>
+    <textarea id="rawPreview" readonly></textarea>
+  </section>
+</div>
+
+<script>
+'use strict';
+
+const COLS = 18;
+const MAX_LEVELS = 100;
+const CELL_W = 48;
+const CELL_H = 48;
+
+const BRUSHES = [
+  { ch: '.', label: 'Empty', color: '#14110e', text: '#6e6252' },
+  { ch: 'n', label: 'Row Gradient', color: '#4c99b8', text: '#fff' },
+  { ch: 'b', label: 'Blue', color: '#2673e6', text: '#fff' },
+  { ch: 'r', label: 'Red', color: '#e63333', text: '#fff' },
+  { ch: 'y', label: 'Yellow', color: '#f0cc28', text: '#111' },
+  { ch: 'o', label: 'Orange', color: '#ea751c', text: '#111' },
+  { ch: 'w', label: 'White', color: '#ebebeb', text: '#111' },
+  { ch: 't', label: 'Teal', color: '#14b8b0', text: '#111' },
+  { ch: 'v', label: 'Green', color: '#16a34a', text: '#fff' },
+  { ch: 'p', label: 'Purple', color: '#9c4ce6', text: '#fff' },
+  { ch: 'c', label: 'Black', color: '#242424', text: '#ddd' },
+  { ch: 'k', label: 'Gray', color: '#808080', text: '#111' },
+  { ch: 's', label: 'Tough (2 HP)', color: '#8f4739', text: '#fff' },
+  { ch: 'g', label: 'Iron Border', color: '#806c60', text: '#fff' },
+  { ch: 'h', label: 'Heal (3 HP)', color: '#22a07b', text: '#fff' },
+  { ch: '@', label: 'Bomb (3x3)', color: '#dc2626', text: '#fde047' },
+  { ch: '*', label: 'Gravity Well', color: '#6d28d9', text: '#f3e8ff' },
+  { ch: 'm', label: 'Creeping', color: '#4d7c0f', text: '#ecfccb' },
+  { ch: '{', label: 'Green Portal {', color: '#15803d', text: '#bbf7d0' },
+  { ch: '}', label: 'Green Portal }', color: '#15803d', text: '#bbf7d0' },
+  { ch: '[', label: 'Blue Portal [', color: '#1d4ed8', text: '#bfdbfe' },
+  { ch: ']', label: 'Blue Portal ]', color: '#1d4ed8', text: '#bfdbfe' },
+  { ch: '(', label: 'Yellow Portal (', color: '#ca8a04', text: '#fef9c3' },
+  { ch: ')', label: 'Yellow Portal )', color: '#ca8a04', text: '#fef9c3' },
+  { ch: '>', label: 'Slide Right >', color: '#44372c', text: '#f5d08a' },
+  { ch: '<', label: 'Slide Left <', color: '#44372c', text: '#f5d08a' },
+  { ch: '^', label: 'Slide Up ^', color: '#44372c', text: '#f5d08a' },
+  { ch: '|', label: 'Slide Down |', color: '#44372c', text: '#f5d08a' },
+];
+const BRUSH_MAP = Object.fromEntries(BRUSHES.map(b => [b.ch, b]));
+
+const PRESETS = {
+  'Portal & Gravity Cell': {
+    rows: [
+      'gggggggggggggggggg',
+      'g*cccccc@ccccccccg',
+      'gccccccccccccccccg',
+      'g...............)g',
+      'gggggggggggggggggg',
+      'g(...............g',
+      'g................g',
+      'g...............}g',
+      'gggggggggggggggggg',
+      '{{{{{{{{{{{{{{{{{{',
+    ],
+    drops: '',
+  },
+  'Cherno-zhelto-belyy': {
+    rows: [
+      'gggggggggggggggggg',
+      'gccccccccccccccccg',
+      'gccccccccccccccccg',
+      'gyyyyyyyyyyyyyyyyg',
+      'gyyyyyyyyyyyyyyyyg',
+      'gwwwwwwwwwwwwwwwwg',
+      'gwwwwwwwwwwwwwwwwg',
+      'gg>>>>>>>g>>>>>>>g',
+      'g<<<<<<<g<<<<<<<gg',
+    ],
+    drops: '',
+  },
+  'Castle Gate': {
+    rows: [
+      'gggggggggggggggggg',
+      'gnnnnnnnnnnnnnnnng',
+      'gnnnnnnnnnnnnnnnng',
+      'gnnnnnnnnnnnnnnnng',
+      'gnnnnnnnnnnnnnnnng',
+      'g.g.g.g.g..g.g.g.g',
+    ],
+    drops: '',
+  },
+  'Checkerboard': {
+    rows: [
+      'gggggggggggggggggg',
+      'snsnsnsnsnsnsnsnsn',
+      'nsnsnsnsnsnsnsnsns',
+      'snsnsnsnsnsnsnsnsn',
+      'nsnsnsnsnsnsnsnsns',
+      'snsnsnsnsnsnsnsnsn',
+      'nsnsnsnsnsnsnsnsn',
+    ],
+    drops: '',
+  },
+  'Creeping Moss Vault': {
+    rows: new Array(
+      'gggggggggggggggggg',
+      'gh..m........m..hg',
+      'g................g',
+      'g....@..**..@....g',
+      'g..s^..s||s..^s..g',
+      'g................g'
+    ),
+    drops: 'WMLPGCH',
+  },
+  'Empty Iron Frame': {
+    rows: new Array(
+      'gggggggggggggggggg',
+      'g................g',
+      'g................g',
+      'g................g',
+      'g................g',
+      'g................g',
+      'g................g',
+      'g................g'
+    ),
+    drops: '',
+  },
+};
+
+let levels = new Array(cloneLevel(PRESETS['Portal & Gravity Cell']));
+let activeIdx = 0;
+let brush = 'g';
+let tool = 'paint'; // 'paint' | 'like' | 'rectFill' | 'rectOutline'
+let mirrorX = false;
+let lastTargetChar = 'c';
+let undoStack = new Array();
+let redoStack = new Array();
+let dragState = null;
+
+const canvas = document.getElementById('gridCanvas');
+const ctx = canvas.getContext('2d');
+const statusText = document.getElementById('statusText');
+const rawPreview = document.getElementById('rawPreview');
+const dropsInput = document.getElementById('dropsInput');
+const rowCountInput = document.getElementById('rowCount');
+const campaignNumInput = document.getElementById('campaignNum');
+
+function cloneLevel(lv) {
+  return { rows: lv.rows.slice(), drops: lv.drops || '' };
+}
+
+function snapshot() {
+  undoStack.push(JSON.stringify({ levels, activeIdx }));
+  if (undoStack.length > 80) undoStack.shift();
+  redoStack.length = 0;
+}
+
+function normalizeRow(str) {
+  const clean = (str || '').slice(0, COLS);
+  return clean.padEnd(COLS, '.');
+}
+
+function currentLevel() {
+  return levels[activeIdx];
+}
+
+function getCell(r, c) {
+  const lv = currentLevel();
+  if (r < 0 || r >= lv.rows.length || c < 0 || c >= COLS) return '.';
+  return lv.rows[r].charAt(c);
+}
+
+function setCell(r, c, ch) {
+  const lv = currentLevel();
+  if (r < 0 || r >= lv.rows.length || c < 0 || c >= COLS) return;
+  const chars = lv.rows[r].split('');
+  chars[c] = ch;
+  if (mirrorX) chars[COLS - 1 - c] = ch;
+  lv.rows[r] = chars.join('');
+}
+
+function fillAllLike(targetCh, replacementCh) {
+  const lv = currentLevel();
+  for (let r = 0; r < lv.rows.length; r++) {
+    const chars = lv.rows[r].split('');
+    for (let c = 0; c < COLS; c++) {
+      if (chars[c] === targetCh) chars[c] = replacementCh;
+    }
+    lv.rows[r] = chars.join('');
+  }
+}
+
+function applyRect(r0, c0, r1, c1, ch, outlineOnly) {
+  const minR = Math.max(0, Math.min(r0, r1));
+  const maxR = Math.min(currentLevel().rows.length - 1, Math.max(r0, r1));
+  const minC = Math.max(0, Math.min(c0, c1));
+  const maxC = Math.min(COLS - 1, Math.max(c0, c1));
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      const onEdge = r === minR || r === maxR || c === minC || c === maxC;
+      if (!outlineOnly || onEdge) setCell(r, c, ch);
+    }
+  }
+}
+
+function exportLevelEntries(lv) {
+  const out = lv.rows.map(normalizeRow);
+  const d = (lv.drops || '').trim();
+  if (d === '!') out.push('!');
+  else if (d.length > 0) out.push('!' + d.replace(/^!+/, '').toUpperCase());
+  return out;
+}
+
+function render() {
+  const lv = currentLevel();
+  canvas.width = COLS * CELL_W;
+  canvas.height = lv.rows.length * CELL_H;
+  ctx.fillStyle = '#110f0d';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (let r = 0; r < lv.rows.length; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const ch = lv.rows[r].charAt(c);
+      const info = BRUSH_MAP[ch] || { color: '#555', text: '#fff' };
+      const x = c * CELL_W;
+      const y = r * CELL_H;
+
+      ctx.fillStyle = info.color;
+      ctx.fillRect(x + 1, y + 1, CELL_W - 2, CELL_H - 2);
+
+      if (c === 0 || c === COLS - 1 || r === 0) {
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 1.5, y + 1.5, CELL_W - 3, CELL_H - 3);
+      }
+
+      if (ch !== '.') {
+        ctx.fillStyle = info.text;
+        ctx.font = 'bold 16px ui-monospace, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ch, x + CELL_W / 2, y + CELL_H / 2 + 1);
+      }
+    }
+  }
+
+  if (dragState && (dragState.mode === 'rectFill' || dragState.mode === 'rectOutline')) {
+    const minR = Math.min(dragState.startR, dragState.curR);
+    const maxR = Math.max(dragState.startR, dragState.curR);
+    const minC = Math.min(dragState.startC, dragState.curC);
+    const maxC = Math.max(dragState.startC, dragState.curC);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+    ctx.lineWidth = 2;
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const onEdge = r === minR || r === maxR || c === minC || c === maxC;
+        if (dragState.mode === 'rectFill' || onEdge) {
+          ctx.fillRect(c * CELL_W + 2, r * CELL_H + 2, CELL_W - 4, CELL_H - 4);
+          ctx.strokeRect(c * CELL_W + 2, r * CELL_H + 2, CELL_W - 4, CELL_H - 4);
+        }
+      }
+    }
+  }
+
+  if (mirrorX) {
+    ctx.strokeStyle = 'rgba(245, 208, 138, 0.55)';
+    ctx.setLineDash(new Array(6, 4));
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 2, 0);
+    ctx.lineTo(canvas.width / 2, canvas.height);
+    ctx.stroke();
+    ctx.setLineDash(new Array());
+  }
+
+  const bInfo = BRUSH_MAP[brush];
+  statusText.textContent = `Cell ${activeIdx + 1}/${levels.length} · Brush: ${brush} (${bInfo ? bInfo.label : brush}) · Last cell: ${lastTargetChar}`;
+  dropsInput.value = lv.drops || '';
+  rowCountInput.value = lv.rows.length;
+  rawPreview.value = JSON.stringify(exportLevelEntries(lv), null, 2);
+  renderLevelList();
+}
+
+function renderLevelList() {
+  const list = document.getElementById('levelList');
+  list.innerHTML = '';
+  levels.forEach((lv, i) => {
+    const el = document.createElement('div');
+    el.className = 'level-item' + (i === activeIdx ? ' active' : '');
+    el.textContent = `Cell ${i + 1} (${lv.rows.length} rows${lv.drops ? ', !' + lv.drops.replace(/^!+/, '') : ''})`;
+    el.onclick = () => { activeIdx = i; render(); };
+    list.appendChild(el);
+  });
+}
+
+function pointerCell(e) {
+  const rect = canvas.getBoundingClientRect();
+  const sx = canvas.width / rect.width;
+  const sy = canvas.height / rect.height;
+  const c = Math.max(0, Math.min(COLS - 1, Math.floor(((e.clientX - rect.left) * sx) / CELL_W)));
+  const r = Math.max(0, Math.min(currentLevel().rows.length - 1, Math.floor(((e.clientY - rect.top) * sy) / CELL_H)));
+  return { r, c };
+}
+
+function activeModeFromEvent(e) {
+  if (e.shiftKey) return 'rectFill';
+  if (e.altKey || e.ctrlKey || e.metaKey) return 'rectOutline';
+  return tool;
+}
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+canvas.addEventListener('pointerdown', e => {
+  const { r, c } = pointerCell(e);
+  const paintChar = e.button === 2 ? '.' : brush;
+  const mode = e.button === 2 ? 'paint' : activeModeFromEvent(e);
+  lastTargetChar = getCell(r, c);
+
+  snapshot();
+  if (mode === 'like') {
+    fillAllLike(lastTargetChar, paintChar);
+    render();
+    return;
+  }
+  if (mode === 'paint') {
+    setCell(r, c, paintChar);
+    dragState = { mode: 'paint', paintChar, startR: r, startC: c, curR: r, curC: c };
+    render();
+    return;
+  }
+  dragState = { mode, paintChar, startR: r, startC: c, curR: r, curC: c };
+  render();
+});
+
+window.addEventListener('pointermove', e => {
+  if (!dragState) return;
+  const { r, c } = pointerCell(e);
+  dragState.curR = r;
+  dragState.curC = c;
+  if (dragState.mode === 'paint') setCell(r, c, dragState.paintChar);
+  render();
+});
+
+window.addEventListener('pointerup', () => {
+  if (!dragState) return;
+  if (dragState.mode === 'rectFill') {
+    applyRect(dragState.startR, dragState.startC, dragState.curR, dragState.curC, dragState.paintChar, false);
+  } else if (dragState.mode === 'rectOutline') {
+    applyRect(dragState.startR, dragState.startC, dragState.curR, dragState.curC, dragState.paintChar, true);
+  }
+  dragState = null;
+  render();
+});
+
+function setTool(next) {
+  tool = next;
+  new Array('toolPaint', 'toolLike', 'toolRectFill', 'toolRectOutline').forEach(id => {
+    document.getElementById(id).classList.remove('active');
+  });
+  const map = {
+    paint: 'toolPaint',
+    like: 'toolLike',
+    rectFill: 'toolRectFill',
+    rectOutline: 'toolRectOutline',
+  };
+  document.getElementById(map[next]).classList.add('active');
+}
+
+document.getElementById('toolPaint').onclick = () => setTool('paint');
+document.getElementById('toolLike').onclick = () => setTool('like');
+document.getElementById('toolRectFill').onclick = () => setTool('rectFill');
+document.getElementById('toolRectOutline').onclick = () => setTool('rectOutline');
+
+document.getElementById('btnFillAll').onclick = () => {
+  snapshot();
+  const lv = currentLevel();
+  lv.rows = lv.rows.map(() => brush.repeat(COLS));
+  render();
+};
+
+document.getElementById('btnFillLikeCurrent').onclick = () => {
+  snapshot();
+  fillAllLike(lastTargetChar, brush);
+  render();
+};
+
+document.getElementById('btnMirror').onclick = e => {
+  mirrorX = !mirrorX;
+  e.target.textContent = `Mirror X: ${mirrorX ? 'On' : 'Off'}`;
+  e.target.classList.toggle('active', mirrorX);
+  render();
+};
+
+function doUndo() {
+  if (!undoStack.length) return;
+  redoStack.push(JSON.stringify({ levels, activeIdx }));
+  const prev = JSON.parse(undoStack.pop());
+  levels = prev.levels;
+  activeIdx = Math.min(prev.activeIdx, levels.length - 1);
+  render();
+}
+
+function doRedo() {
+  if (!redoStack.length) return;
+  undoStack.push(JSON.stringify({ levels, activeIdx }));
+  const next = JSON.parse(redoStack.pop());
+  levels = next.levels;
+  activeIdx = Math.min(next.activeIdx, levels.length - 1);
+  render();
+}
+
+document.getElementById('btnUndo').onclick = doUndo;
+document.getElementById('btnRedo').onclick = doRedo;
+
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) doRedo();
+    else doUndo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    doRedo();
+  }
+});
+
+document.getElementById('btnApplyRows').onclick = () => {
+  const n = Math.max(1, Math.min(14, parseInt(rowCountInput.value, 10) || 10));
+  snapshot();
+  const lv = currentLevel();
+  while (lv.rows.length < n) lv.rows.push('.'.repeat(COLS));
+  if (lv.rows.length > n) lv.rows.length = n;
+  render();
+};
+
+dropsInput.addEventListener('input', () => {
+  currentLevel().drops = dropsInput.value.trim();
+  rawPreview.value = JSON.stringify(exportLevelEntries(currentLevel()), null, 2);
+  renderLevelList();
+});
+
+document.getElementById('btnAddLevel').onclick = () => {
+  if (levels.length >= MAX_LEVELS) return;
+  snapshot();
+  levels.push(cloneLevel(PRESETS['Empty Iron Frame']));
+  activeIdx = levels.length - 1;
+  render();
+};
+
+document.getElementById('btnDupLevel').onclick = () => {
+  if (levels.length >= MAX_LEVELS) return;
+  snapshot();
+  levels.splice(activeIdx + 1, 0, cloneLevel(currentLevel()));
+  activeIdx++;
+  render();
+};
+
+document.getElementById('btnDelLevel').onclick = () => {
+  if (levels.length <= 1) return;
+  snapshot();
+  levels.splice(activeIdx, 1);
+  activeIdx = Math.max(0, activeIdx - 1);
+  render();
+};
+
+function swapLevels(a, b) {
+  snapshot();
+  const tmp = levels[a];
+  levels[a] = levels[b];
+  levels[b] = tmp;
+  activeIdx = b;
+  render();
+}
+
+document.getElementById('btnMoveUp').onclick = () => {
+  if (activeIdx > 0) swapLevels(activeIdx, activeIdx - 1);
+};
+document.getElementById('btnMoveDown').onclick = () => {
+  if (activeIdx < levels.length - 1) swapLevels(activeIdx, activeIdx + 1);
+};
+
+const presetSelect = document.getElementById('presetSelect');
+Object.keys(PRESETS).forEach(name => {
+  const opt = document.createElement('option');
+  opt.value = name;
+  opt.textContent = name;
+  presetSelect.appendChild(opt);
+});
+
+document.getElementById('btnLoadPreset').onclick = () => {
+  const chosen = PRESETS[presetSelect.value];
+  if (!chosen) return;
+  snapshot();
+  levels[activeIdx] = cloneLevel(chosen);
+  render();
+};
+
+campaignNumInput.addEventListener('input', () => {
+  const num = Math.max(1, parseInt(campaignNumInput.value, 10) || 1);
+  document.getElementById('btnDownload').textContent = `Download campaign${num}.json`;
+});
+
+document.getElementById('btnDownload').onclick = () => {
+  const num = Math.max(1, parseInt(campaignNumInput.value, 10) || 1);
+  const payload = levels.map(exportLevelEntries);
+  const blob = new Blob(new Array(JSON.stringify(payload, null, 2)), { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `campaign${num}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+document.getElementById('btnCopyJs').onclick = () => {
+  navigator.clipboard?.writeText(rawPreview.value);
+};
+
+document.getElementById('btnImport').onclick = () => document.getElementById('fileInput').click();
+document.getElementById('fileInput').addEventListener('change', async e => {
+  const file = e.target.files.item(0);
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const raw = Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : new Array());
+    const imported = raw.slice(0, MAX_LEVELS).map(entry => {
+      const arr = Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : new Array());
+      const last = arr[arr.length - 1];
+      if (typeof last === 'string' && last.trimStart().startsWith('!')) {
+        return { rows: arr.slice(0, -1).map(normalizeRow), drops: last.trim() };
+      }
+      return { rows: arr.map(normalizeRow), drops: '' };
+    }).filter(lv => lv.rows.length > 0);
+    if (imported.length) {
+      snapshot();
+      levels = imported;
+      activeIdx = 0;
+      render();
+    }
+  } catch (_) {
+    alert('Invalid campaign JSON file.');
+  }
+  e.target.value = '';
+});
+
+const paletteEl = document.getElementById('palette');
+BRUSHES.forEach(item => {
+  const btn = document.createElement('button');
+  btn.className = 'swatch-btn' + (item.ch === brush ? ' active' : '');
+  btn.innerHTML = `<span class="chip" style="background:${item.color};color:${item.text}">${item.ch}</span><span>${item.label}</span>`;
+  btn.onclick = () => {
+    brush = item.ch;
+    paletteEl.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    render();
+  };
+  paletteEl.appendChild(btn);
+});
+
+render();
+</script>
+</body>
+</html>
