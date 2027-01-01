@@ -172,6 +172,7 @@
   </div>
   <div class="row">
     <label>Sector # <input id="campaignNum" type="number" min="1" max="99" value="1" style="width:58px"></label>
+    <button id="btnTestPlay">Test Play</button>
     <button id="btnDownload">Download campaign1.json</button>
     <button id="btnCopyJs">Copy JS Level</button>
     <button id="btnImport">Import JSON</button>
@@ -243,6 +244,10 @@
     <h2>Explicit Drops (<code>+</code> line)</h2>
     <input id="explicitDropsInput" type="text" placeholder="Guaranteed drops, e.g. PPPHD">
     <div class="sub">Repeats guarantee multiple copies (e.g. <code>PPPHD</code> adds 3 Strength, 1 Hidey Hole, 1 Shovel).</div>
+
+    <h2>Win Conditions (JSON)</h2>
+    <textarea id="winConditionsInput">[{"type":"complete"}]</textarea>
+    <div class="sub">Supports <code>breakout</code>, <code>complete</code>, <code>obtain</code>, <code>clean_stash</code>, <code>combo</code>, <code>quota</code>, <code>ration_hoard</code>, <code>no_nudge</code>, <code>purge</code>, <code>cycle</code>, <code>multiball</code>, <code>no_bot</code>, and <code>speed_clear</code>.</div>
 
     <h2>Raw Cell Preview</h2>
     <textarea id="rawPreview" readonly></textarea>
@@ -386,7 +391,38 @@ const canvas = document.getElementById('gridCanvas');
 const ctx = canvas.getContext('2d');
 const statusText = document.getElementById('statusText');
 const rawPreview = document.getElementById('rawPreview');
+const winConditionsInput = document.getElementById('winConditionsInput');
 const dropsInput = document.getElementById('dropsInput');
+
+function encodeBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function readWinConditions() {
+  const raw = (winConditionsInput.value || '').trim();
+  if (!raw) return new Array({ type: 'complete' });
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed) || !parsed.length) {
+    throw new Error('Win conditions must be a non-empty JSON array.');
+  }
+  return parsed;
+}
+
+function buildCampaignPayload() {
+  const num = Math.max(1, parseInt(campaignNumInput.value, 10) || 1);
+  return {
+    arcs: new Array({
+      name: `Sector ${num}`,
+      winConditions: readWinConditions(),
+      levels: levels.map(exportLevelEntries),
+    }),
+  };
+}
 const explicitDropsInput = document.getElementById('explicitDropsInput');
 const rowCountInput = document.getElementById('rowCount');
 const campaignNumInput = document.getElementById('campaignNum');
@@ -759,15 +795,31 @@ campaignNumInput.addEventListener('input', () => {
   document.getElementById('btnDownload').textContent = `Download campaign${num}.json`;
 });
 
+document.getElementById('btnTestPlay').onclick = () => {
+  try {
+    const payload = buildCampaignPayload();
+    const encoded = encodeBase64Utf8(JSON.stringify(payload));
+    const target = new URL('index.html', location.href);
+    target.searchParams.set('data', encoded);
+    window.open(target.toString(), '_blank', 'noopener');
+  } catch (_) {
+    alert('Invalid win conditions JSON. Use a JSON array such as [{"type":"complete"}].');
+  }
+};
+
 document.getElementById('btnDownload').onclick = () => {
-  const num = Math.max(1, parseInt(campaignNumInput.value, 10) || 1);
-  const payload = levels.map(exportLevelEntries);
-  const blob = new Blob(new Array(JSON.stringify(payload, null, 2)), { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `campaign${num}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  try {
+    const num = Math.max(1, parseInt(campaignNumInput.value, 10) || 1);
+    const payload = buildCampaignPayload();
+    const blob = new Blob(new Array(JSON.stringify(payload, null, 2)), { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `campaign${num}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (_) {
+    alert('Invalid win conditions JSON. Use a JSON array such as [{"type":"complete"}].');
+  }
 };
 
 document.getElementById('btnCopyJs').onclick = () => {
@@ -780,7 +832,13 @@ document.getElementById('fileInput').addEventListener('change', async e => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    const raw = Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : new Array());
+    const firstArc = data && Array.isArray(data.arcs) && data.arcs.length ? data.arcs[0] : null;
+    if (firstArc && Array.isArray(firstArc.winConditions) && firstArc.winConditions.length) {
+      winConditionsInput.value = JSON.stringify(firstArc.winConditions, null, 2);
+    }
+    const raw = firstArc && Array.isArray(firstArc.levels)
+      ? firstArc.levels
+      : (Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : new Array()));
     const imported = raw.slice(0, MAX_LEVELS).map(entry => {
       const arr = Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : new Array());
       let end = arr.length;
