@@ -230,7 +230,8 @@ let regime = 'katorga'; // 'katorga' | 'gulag'
 let bots = []; // [{ x, y, size, battery }]
 let savedBallCount = 0; // extra balls carried via hidey hole ('M')
   
-let virusQueue = []; // { brick, timer, depth }
+let virusQueue = []; // { brick, timer, depth }let virusQueue = []; // { brick, timer, depth }
+let creepSpawnCount = 0; // every 50th spawned 'm' brick drops 'V'
 
 let balls = [];      // {pos, vel, size, stuck, stuckOffsetX}
 let bullets = [];    // {pos, vel, size}
@@ -1314,6 +1315,7 @@ function resetRunState(preserveHidden = false)
     floatTexts.length = 0;
     shatter.length = 0;
     virusQueue.length = 0;
+    creepSpawnCount = 0;
     paddleFlash = 0;
 
     if (!keptMap.has('T')) stickyTimer = 0;
@@ -2388,14 +2390,16 @@ function updateMovingBricks(dt)
                         if (blocked)
                             continue;
 
+                        creepSpawnCount++;
+                        const dropsVirus = creepSpawnCount % 50 === 0;
                         bricks.push({
                             pos: vec2(nx, ny),
                             size: b.size.copy(),
                             color: b.color,
                             ch: 'm',
                             alive: true,
-                            special: false,
-                            dropType: '',
+                            special: dropsVirus,
+                            dropType: dropsVirus ? 'V' : '',
                             type: BRICK_CREEP,
                             hp: 1,
                             maxHp: 1,
