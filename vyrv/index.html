@@ -760,13 +760,14 @@ function normalizeFlavorList(val)
 function normalizeLevelEntry(entry)
 {
     if (Array.isArray(entry) && entry.length > 0)
-        return { rows: entry, keyedRows: null };
+        return { rows: entry, keyedRows: null, blurb: '' };
     if (entry && Array.isArray(entry.rows) && entry.rows.length > 0)
     {
         const keyed = Array.isArray(entry.keyedRows) && entry.keyedRows.length > 0
             ? entry.keyedRows
             : (Array.isArray(entry.alternateRows) && entry.alternateRows.length > 0 ? entry.alternateRows : null);
-        return { rows: entry.rows, keyedRows: keyed };
+        const blurb = String(entry.blurb ?? entry.hint ?? '').trim();
+        return { rows: entry.rows, keyedRows: keyed, blurb };
     }
     return null;
 }
@@ -785,11 +786,17 @@ function parseCampaignData(data)
             const winConditions = Array.isArray(arc?.winConditions) && arc.winConditions.length > 0
                 ? arc.winConditions
                 : new Array({ type: 'complete' });
+            const dialogue = Array.isArray(arc?.dialogue)
+                ? normalizeFlavorList(arc.dialogue)
+                : (arc?.dialogue && typeof arc.dialogue === 'object'
+                    ? arc.dialogue
+                    : String(arc?.dialogue || '').trim());
             return {
                 name: typeof arc?.name === 'string' && arc.name.trim() ? arc.name.trim() : `Arc ${idx + 1}`,
                 anthem: arc?.anthem || '',
                 bpm: Number(arc?.bpm) || 0,
                 flavorText: normalizeFlavorList(arc?.flavorText),
+                dialogue,
                 winConditions,
                 levels: parsedLv,
             };
@@ -797,6 +804,7 @@ function parseCampaignData(data)
         if (arcs.length > 0)
             return arcs;
     }
+
 
     const raw = Array.isArray(data)
         ? data
@@ -1965,11 +1973,44 @@ const SHIFT_NOTICES = [
 ];
 
 
+const DEFAULT_ARC_DIALOGUES = new Array(
+    'You can never break out of here. No one ever has. (You are too weak.)',
+);
+
+function formatArcDialogueLine(arc, idx, cycles)
+{
+    const rawSpec = arc && arc.dialogue
+        ? arc.dialogue
+        : (DEFAULT_ARC_DIALOGUES[idx] || '');
+    if (!rawSpec)
+        return '';
+
+    if (typeof rawSpec === 'object' && !Array.isArray(rawSpec))
+    {
+        const base = String(rawSpec.base || '').trim();
+        const extra = cycles >= 1 && rawSpec.repeatHint ? ` (${String(rawSpec.repeatHint).trim()})` : '';
+        return `${base}${extra}`.trim();
+    }
+
+    const chosen = Array.isArray(rawSpec)
+        ? rawSpec[(level + wave - 2) % rawSpec.length]
+        : String(rawSpec);
+    if (cycles >= 1)
+        return chosen.trim();
+    return chosen.replace(/\s*\([^)]*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 function formatShiftNotice(nextLevel, nextWave, activeCount)
 {
     const arc = currentArc();
     const pool = arc && arc.flavorText.length > 0 ? arc.flavorText : SHIFT_NOTICES;
     const line = pool[(level + wave - 2) % pool.length];
+    const dialogueLine = formatArcDialogueLine(arc, arcIndex, arcStats.cycles);
+    const clearedEntry = activeLevels[(level - 1) % activeLevels.length];
+    const cellBlurb = clearedEntry && !Array.isArray(clearedEntry) && clearedEntry.blurb
+        ? clearedEntry.blurb
+        : '';
+
     const arcTag = arc && arc.name ? `${arc.name} · ` : '';
     const rollover = nextWave > wave
         ? `Shift ${wave} closed — reassigning to Shift ${nextWave}, ${arcTag}Cell ${nextLevel}.`
@@ -1980,7 +2021,13 @@ function formatShiftNotice(nextLevel, nextWave, activeCount)
     const stashNote = activeCount > 0
         ? `Hide slots available: ${1 + hideyHoleBonus}.`
         : 'No active contraband to stash before roll call.';
-    return `${line}\n\n${rollover}\n${stashNote} ${bribeNote}`;
+
+    const sections = new Array();
+    if (dialogueLine) sections.push(`"${dialogueLine}"`);
+    if (cellBlurb) sections.push(cellBlurb);
+    sections.push(line);
+    sections.push(`${rollover}\n${stashNote} ${bribeNote}`);
+    return sections.join('\n\n');
 }
 
 function advanceLevel()
@@ -2111,6 +2158,82 @@ function quitToTitleWithCleanup()
         resetGame();
     });
 }
+function encodeBase64Utf8(str)
+{
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; ++i)
+        bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function decodeBase64Utf8(b64)
+{
+    let norm = String(b64 || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (norm.length % 4 !== 0)
+        norm += '=';
+    const bin = atob(norm);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; ++i)
+        bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+}
+
+function applyParsedCampaign(parsedArcs)
+{
+    if (!parsedArcs || !parsedArcs.length)
+        return false;
+    activeArcs = parsedArcs;
+    arcIndex = 0;
+    activeLevels = activeArcs[0].levels;
+    resetGame();
+    setPlaying(false);
+    return true;
+}
+
+function loadCampaignFromUrlParam()
+{
+    const params = new URLSearchParams(location.search);
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const encoded = params.get('data') || hashParams.get('data');
+    if (!encoded)
+        return false;
+
+    try
+    {
+        const text = decodeBase64Utf8(encoded);
+        return applyParsedCampaign(parseCampaignData(JSON.parse(text)));
+    }
+    catch (_)
+    {
+        return false;
+    }
+}
+
+function promptLoadRawJson()
+{
+    const raw = window.prompt('Paste raw level or campaign JSON:');
+    if (!raw || !raw.trim())
+        return;
+
+    try
+    {
+        const data = JSON.parse(raw);
+        if (!applyParsedCampaign(parseCampaignData(data)))
+        {
+            alert('JSON parsed, but no valid levels were found.');
+            return;
+        }
+        const url = new URL(location.href);
+        url.searchParams.set('data', encodeBase64Utf8(JSON.stringify(data)));
+        history.replaceState(null, '', url.toString());
+    }
+    catch (_)
+    {
+        alert('Invalid raw JSON.');
+    }
+}
+
 function promptLoadLevelOrCampaign()
 {
     const input = document.createElement('input');
@@ -2162,7 +2285,8 @@ async function gameInit()
     // still play. Auto-unmutes once a real game starts.
     setSilentAttract(true);
 
-    await loadCampaignLevels(campaignIndex);
+    if (!loadCampaignFromUrlParam())
+        await loadCampaignLevels(campaignIndex);
 
     setMenuTheme({accent:'#b45309'});
     createTitleMenu({
@@ -2176,6 +2300,7 @@ async function gameInit()
         items: [
             {type:'button', label:'OPTIONS', onClick: () => pushMenu('options')},
             {type:'button', label:'LOAD LEVEL / CAMPAIGN', onClick: promptLoadLevelOrCampaign},
+            {type:'button', label:'LOAD RAW JSON', onClick: promptLoadRawJson},
             {type:'button', label:'BUILD LEVELS / CAMPAIGNS', onClick: () => { location.href = 'https://49bl26.github.io/scripts/vyrv/postroy.html'; }},
             {type:'button', label:'RULES',   onClick: () => pushMenu('help')},
         ],
