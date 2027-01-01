@@ -3102,15 +3102,34 @@ function triggerBallPop(ball, crushAxis)
     sfxLose.play();
 }
 
+function isSolidPointBlocked(p, pad)
+{
+    if (p.x - pad < PLAY_LEFT || p.x + pad > PLAY_RIGHT || p.y + pad > levelSize.y || p.y - pad < 0)
+        return true;
+    return bricks.some(o =>
+        o.alive
+        && o.type !== BRICK_PORTAL
+        && o.type !== BRICK_GRAVITY
+        && p.x + pad > o.pos.x - o.size.x * 0.5
+        && p.x - pad < o.pos.x + o.size.x * 0.5
+        && p.y + pad > o.pos.y - o.size.y * 0.5
+        && p.y - pad < o.pos.y + o.size.y * 0.5,
+    );
+}
+
 function getBallCrushAxis(ball)
 {
     const maxGap = ball.size * (2 / 3);
     const halfB = ball.size * 0.5;
+    const cornerInset = ball.size * 0.35;
     const solids = bricks.filter(b =>
         b.alive
         && b.type !== BRICK_PORTAL
         && b.type !== BRICK_GRAVITY
-        && isOverlapping(ball.pos, vec2(ball.size), b.pos, b.size),
+        && ball.pos.x + halfB > b.pos.x - b.size.x * 0.5
+        && ball.pos.x - halfB < b.pos.x + b.size.x * 0.5
+        && ball.pos.y + halfB > b.pos.y - b.size.y * 0.5
+        && ball.pos.y - halfB < b.pos.y + b.size.y * 0.5,
     );
     if (solids.length < 2)
         return '';
@@ -3121,12 +3140,10 @@ function getBallCrushAxis(ball)
         {
             const a = solids[i];
             const b = solids[j];
-            const aMoving = a.moveDir !== 0 || a.moveDirY !== 0;
-            const bMoving = b.moveDir !== 0 || b.moveDirY !== 0;
-            if (!aMoving && !bMoving)
+            if (a.moveDir === 0 && a.moveDirY === 0 && b.moveDir === 0 && b.moveDirY === 0)
                 continue;
 
-            // Horizontal vise: left brick's right face vs right brick's left face
+            // Horizontal vise: both faces must cut inside the ball circle across a full-diameter corridor
             const left = a.pos.x <= b.pos.x ? a : b;
             const right = a.pos.x <= b.pos.x ? b : a;
             const leftEdge = left.pos.x + left.size.x * 0.5;
@@ -3137,36 +3154,72 @@ function getBallCrushAxis(ball)
             const overlapY = spanTop - spanBottom;
             const closingX = (left.moveDir - right.moveDir) * MOVING_BRICK_SPEED;
 
-            if (gapX > 0.001
+            if (gapX > 0.02
                 && gapX < maxGap
-                && overlapY > halfB
+                && overlapY >= ball.size
+                && ball.pos.x - halfB < leftEdge
+                && ball.pos.x + halfB > rightEdge
                 && ball.pos.x > leftEdge
                 && ball.pos.x < rightEdge
-                && ball.pos.y >= spanBottom
-                && ball.pos.y <= spanTop
-                && closingX > 0)
+                && ball.pos.y >= spanBottom + cornerInset
+                && ball.pos.y <= spanTop - cornerInset
+                && (closingX > 0 || left.moveDirY !== right.moveDirY))
+            {
+                const escapeUp = vec2(ball.pos.x, spanTop + halfB + 0.04);
+                const escapeDown = vec2(ball.pos.x, spanBottom - halfB - 0.04);
+                if (!isSolidPointBlocked(escapeUp, halfB * 0.6))
+                {
+                    ball.pos = escapeUp;
+                    ball.vel.y = abs(ball.vel.y) || ballSpeed * 0.5;
+                    return '';
+                }
+                if (!isSolidPointBlocked(escapeDown, halfB * 0.6))
+                {
+                    ball.pos = escapeDown;
+                    ball.vel.y = -(abs(ball.vel.y) || ballSpeed * 0.5);
+                    return '';
+                }
                 return 'x';
+            }
 
-            // Vertical vise: bottom brick's top face vs top brick's bottom face
+            // Vertical vise: both faces must cut inside the ball circle across a full-diameter corridor
             const bottom = a.pos.y <= b.pos.y ? a : b;
             const top = a.pos.y <= b.pos.y ? b : a;
             const bottomEdge = bottom.pos.y + bottom.size.y * 0.5;
             const topEdge = top.pos.y - top.size.y * 0.5;
             const gapY = topEdge - bottomEdge;
             const spanLeft = max(bottom.pos.x - bottom.size.x * 0.5, top.pos.x - top.size.x * 0.5);
-            const spanRight = min(bottom.pos.x + bottom.size.x * 0.5, top.x + top.size.x * 0.5);
+            const spanRight = min(bottom.pos.x + bottom.size.x * 0.5, top.pos.x + top.size.x * 0.5);
             const overlapX = spanRight - spanLeft;
             const closingY = (bottom.moveDirY - top.moveDirY) * MOVING_BRICK_SPEED;
 
-            if (gapY > 0.001
+            if (gapY > 0.02
                 && gapY < maxGap
-                && overlapX > halfB
+                && overlapX >= ball.size
+                && ball.pos.y - halfB < bottomEdge
+                && ball.pos.y + halfB > topEdge
                 && ball.pos.y > bottomEdge
                 && ball.pos.y < topEdge
-                && ball.pos.x >= spanLeft
-                && ball.pos.x <= spanRight
-                && closingY > 0)
+                && ball.pos.x >= spanLeft + cornerInset
+                && ball.pos.x <= spanRight - cornerInset
+                && (closingY > 0 || bottom.moveDir !== top.moveDir))
+            {
+                const escapeRight = vec2(spanRight + halfB + 0.04, ball.pos.y);
+                const escapeLeft = vec2(spanLeft - halfB - 0.04, ball.pos.y);
+                if (!isSolidPointBlocked(escapeRight, halfB * 0.6))
+                {
+                    ball.pos = escapeRight;
+                    ball.vel.x = abs(ball.vel.x) || ballSpeed * 0.5;
+                    return '';
+                }
+                if (!isSolidPointBlocked(escapeLeft, halfB * 0.6))
+                {
+                    ball.pos = escapeLeft;
+                    ball.vel.x = -(abs(ball.vel.x) || ballSpeed * 0.5);
+                    return '';
+                }
                 return 'y';
+            }
         }
     }
     return '';
