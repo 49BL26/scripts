@@ -1077,6 +1077,7 @@ function buildLevel()
         }
         b.dropType = chosen;
     }
+    rebuildPhysicsSlabs();
 }
 
 function spawnPowerupFromBrick(brick)
@@ -1179,6 +1180,7 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     }
 
     brick.alive = false;
+    rebuildPhysicsSlabs();
     if (brick.type === BRICK_BOMB)
         detonateBombBrick(brick);
 
@@ -2810,6 +2812,7 @@ function updateMovingBricks(dt)
                         });
                         b.creepDir = (dirIdx + 1) % 4;
                         spawned = true;
+                        rebuildPhysicsSlabs();
                         break;
                     }
                     if (!spawned)
@@ -2832,7 +2835,6 @@ function updateMovingBricks(dt)
                 b.moveDir = 1;
             }
         }
-
         if (b.moveDirY && b.moveMaxY > b.moveMinY)
         {
             b.pos.y += b.moveDirY * MOVING_BRICK_SPEED * dt;
@@ -2848,6 +2850,7 @@ function updateMovingBricks(dt)
             }
         }
     }
+    syncPhysicsSlabs();
 }
 
 function updateVirusQueue(dt)
@@ -3102,75 +3105,170 @@ function triggerBallPop(ball, crushAxis)
     sfxLose.play();
 }
 
-function getBallCrushAxis(ball)
+let physicsSlabs = new Array(); // merged solid strips sharing identical track specs
+
+function brickTrackSignature(b)
 {
-    const maxGap = ball.size * (2 / 3);
-    const minGap = -0.25;
-    const halfB = ball.size * 0.5;
-    const solids = bricks.filter(b =>
+    return `${b.moveMinX}|${b.moveMaxX}|${abs(b.moveDir)}|${b.moveMinY}|${b.moveMaxY}|${abs(b.moveDirY)}`;
+}
+
+function rebuildPhysicsSlabs()
+{
+    physicsSlabs = new Array();
+    const candidates = bricks.filter(b =>
         b.alive
         && b.type !== BRICK_PORTAL
-        && b.type !== BRICK_GRAVITY
-        && ball.pos.x + halfB > b.pos.x - b.size.x * 0.5
-        && ball.pos.x - halfB < b.pos.x + b.size.x * 0.5
-        && ball.pos.y + halfB > b.pos.y - b.size.y * 0.5
-        && ball.pos.y - halfB < b.pos.y + b.size.y * 0.5,
+        && b.type !== BRICK_GRAVITY,
     );
-    if (solids.length < 2)
-        return '';
+    const used = new Set();
 
-    for (let i = 0; i < solids.length; ++i)
+    for (const seed of candidates)
     {
-        for (let j = i + 1; j < solids.length; ++j)
+        if (used.has(seed)) continue;
+        const sig = brickTrackSignature(seed);
+        const isMoving = seed.moveDir !== 0 || seed.moveDirY !== 0;
+        const verticalTrack = seed.moveDirY !== 0 && seed.moveDir === 0;
+        const group = candidates
+            .filter(o =>
+                !used.has(o)
+                && brickTrackSignature(o) === sig
+                && (verticalTrack
+                    ? abs(o.pos.x - seed.pos.x) < 0.05
+                    : abs(o.pos.y - seed.pos.y) < 0.05),
+            )
+            .sort((a, b) => verticalTrack ? a.pos.y - b.pos.y : a.pos.x - b.pos.x);
+
+        let run = new Array();
+        const flushRun = () =>
         {
-            const a = solids[i];
-            const b = solids[j];
-            if (a.moveDir === 0 && a.moveDirY === 0 && b.moveDir === 0 && b.moveDirY === 0)
+            if (run.length < 2)
+            {
+                run = new Array();
+                return;
+            }
+            for (const m of run)
+                used.add(m);
+            physicsSlabs.push({ members: run.slice(), pos: vec2(), size: vec2(), moving: isMoving });
+            run = new Array();
+        };
+
+        for (const item of group)
+        {
+            if (!run.length)
+            {
+                run.push(item);
                 continue;
+            }
+            const prev = run[run.length - 1];
+            const contiguous = verticalTrack
+                ? abs((item.pos.y - prev.pos.y) - prev.size.y) < 0.08
+                : abs((item.pos.x - prev.pos.x) - prev.size.x) < 0.08;
+            if (contiguous)
+                run.push(item);
+            else
+            {
+                flushRun();
+                run.push(item);
+            }
+        }
+        flushRun();
+    }
+    syncPhysicsSlabs();
+}
 
-            // Horizontal opposing pinch (accepts gaps from maxGap down through 0 and slight overlap)
-            const left = a.pos.x <= b.pos.x ? a : b;
-            const right = a.pos.x <= b.pos.x ? b : a;
-            const leftEdge = left.pos.x + left.size.x * 0.5;
-            const rightEdge = right.pos.x - right.size.x * 0.5;
-            const gapX = rightEdge - leftEdge;
-            const spanBottom = max(left.pos.y - left.size.y * 0.5, right.pos.y - right.size.y * 0.5);
-            const spanTop = min(left.pos.y + left.size.y * 0.5, right.pos.y + right.size.y * 0.5);
-            const overlapY = spanTop - spanBottom;
-            const closingX = (left.moveDir - right.moveDir) * MOVING_BRICK_SPEED;
-
-            if (gapX >= minGap
-                && gapX <= maxGap
-                && overlapY >= halfB
-                && ball.pos.x >= min(leftEdge, rightEdge) - halfB * 0.25
-                && ball.pos.x <= max(leftEdge, rightEdge) + halfB * 0.25
-                && ball.pos.y >= spanBottom
-                && ball.pos.y <= spanTop
-                && (closingX > 0 || left.moveDirY !== right.moveDirY))
-                return 'x';
-
-            // Vertical opposing pinch (accepts gaps from maxGap down through 0 and slight overlap)
-            const bottom = a.pos.y <= b.pos.y ? a : b;
-            const top = a.pos.y <= b.pos.y ? b : a;
-            const bottomEdge = bottom.pos.y + bottom.size.y * 0.5;
-            const topEdge = top.pos.y - top.size.y * 0.5;
-            const gapY = topEdge - bottomEdge;
-            const spanLeft = max(bottom.pos.x - bottom.size.x * 0.5, top.pos.x - top.size.x * 0.5);
-            const spanRight = min(bottom.pos.x + bottom.size.x * 0.5, top.pos.x + top.size.x * 0.5);
-            const overlapX = spanRight - spanLeft;
-            const closingY = (bottom.moveDirY - top.moveDirY) * MOVING_BRICK_SPEED;
-
-            if (gapY >= minGap
-                && gapY <= maxGap
-                && overlapX >= halfB
-                && ball.pos.y >= min(bottomEdge, topEdge) - halfB * 0.25
-                && ball.pos.y <= max(bottomEdge, topEdge) + halfB * 0.25
-                && ball.pos.x >= spanLeft
-                && ball.pos.x <= spanRight
-                && (closingY > 0 || bottom.moveDir !== top.moveDir))
-                return 'y';
+function syncPhysicsSlabs()
+{
+    for (const slab of physicsSlabs)
+    {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const m of slab.members)
+        {
+            if (!m.alive) continue;
+            minX = min(minX, m.pos.x - m.size.x * 0.5);
+            maxX = max(maxX, m.pos.x + m.size.x * 0.5);
+            minY = min(minY, m.pos.y - m.size.y * 0.5);
+            maxY = max(maxY, m.pos.y + m.size.y * 0.5);
+        }
+        if (maxX > minX && maxY > minY)
+        {
+            slab.pos = vec2((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+            slab.size = vec2(maxX - minX, maxY - minY);
         }
     }
+}
+
+function getBallCrushAxis(ball)
+{
+    const maxClearance = ball.size * (2 / 3);
+    const probeRange = maxClearance + ball.size;
+    const p = ball.pos;
+
+    // Nearest solid surface distance along -X, +X, -Y, +Y (walls included)
+    let distL = max(0, p.x - PLAY_LEFT), movingL = false, idL = 'wallL';
+    let distR = max(0, PLAY_RIGHT - p.x), movingR = false, idR = 'wallR';
+    let distD = Infinity, movingD = false, idD = '';
+    let distU = max(0, levelSize.y - p.y), movingU = false, idU = 'wallU';
+
+    const slabMemberSet = new Set();
+    const colliders = new Array();
+    for (const slab of physicsSlabs)
+    {
+        for (const m of slab.members)
+            slabMemberSet.add(m);
+        colliders.push({ pos: slab.pos, size: slab.size, moving: slab.moving, ref: slab });
+    }
+    for (const b of bricks)
+    {
+        if (!b.alive || b.type === BRICK_PORTAL || b.type === BRICK_GRAVITY || slabMemberSet.has(b))
+            continue;
+        colliders.push({
+            pos: b.pos,
+            size: b.size,
+            moving: b.moveDir !== 0 || b.moveDirY !== 0,
+            ref: b,
+        });
+    }
+
+    for (const col of colliders)
+    {
+        const left = col.pos.x - col.size.x * 0.5;
+        const right = col.pos.x + col.size.x * 0.5;
+        const bottom = col.pos.y - col.size.y * 0.5;
+        const top = col.pos.y + col.size.y * 0.5;
+
+        if (p.y >= bottom && p.y <= top)
+        {
+            if (right <= p.x + 0.25)
+            {
+                const d = max(0, p.x - right);
+                if (d < distL && d <= probeRange) { distL = d; movingL = col.moving; idL = col.ref; }
+            }
+            if (left >= p.x - 0.25)
+            {
+                const d = max(0, left - p.x);
+                if (d < distR && d <= probeRange) { distR = d; movingR = col.moving; idR = col.ref; }
+            }
+        }
+
+        if (p.x >= left && p.x <= right)
+        {
+            if (top <= p.y + 0.25)
+            {
+                const d = max(0, p.y - top);
+                if (d < distD && d <= probeRange) { distD = d; movingD = col.moving; idD = col.ref; }
+            }
+            if (bottom >= p.y - 0.25)
+            {
+                const d = max(0, bottom - p.y);
+                if (d < distU && d <= probeRange) { distU = d; movingU = col.moving; idU = col.ref; }
+            }
+        }
+    }
+
+    if (idL !== idR && (movingL || movingR) && (distL + distR) <= maxClearance)
+        return 'x';
+    if (idD && idD !== idU && (movingD || movingU) && (distD + distU) <= maxClearance)
+        return 'y';
     return '';
 }
 
@@ -3230,6 +3328,13 @@ function updateBalls(dt)
             ball.trail.length = 0;
             continue;
         }
+        const preCrushAxis = getBallCrushAxis(ball);
+        if (preCrushAxis)
+        {
+            triggerBallPop(ball, preCrushAxis);
+            continue;
+        }
+
         if (ball.portalCooldown > 0)
             ball.portalCooldown = max(0, ball.portalCooldown - dt);
 
@@ -3403,16 +3508,16 @@ function updateBalls(dt)
                 damageBrick(b);
                 continue;
             }
-            resolveBallRect(ball, b.pos, b.size);
+            const parentSlab = physicsSlabs.find(s => s.members.includes(b));
+            if (parentSlab)
+                resolveBallRect(ball, parentSlab.pos, parentSlab.size);
+            else
+                resolveBallRect(ball, b.pos, b.size);
             damageBrick(b);
             ball.pierceLeft = strengthStacks;
             ball.vel = ball.vel.normalize(effectiveSpeed);
             break;
         }
-
-        const crushAxis = getBallCrushAxis(ball);
-        if (crushAxis)
-            triggerBallPop(ball, crushAxis);
     }
 
     // remove balls that fell out
