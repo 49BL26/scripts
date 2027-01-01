@@ -943,26 +943,25 @@ function buildLevel()
                 continue;
             }
 
-            // Leading '<' markers slide left and continue across adjacent '-' tiles on the left side
+            // Leading '<' markers slide left across contiguous '<' and interleaved '-' tiles
             let leftSteps = 0;
-            while (c < row.length && row[c] === '<')
+            let sawLeftArrow = false;
+            while (c + leftSteps < row.length && (row.charAt(c + leftSteps) === '<' || row.charAt(c + leftSteps) === '-'))
             {
+                if (row.charAt(c + leftSteps) === '<')
+                    sawLeftArrow = true;
                 leftSteps++;
-                c++;
             }
-            if (leftSteps > 0)
+            if (sawLeftArrow && leftSteps > 0)
             {
+                c += leftSteps;
                 if (c >= row.length)
                     break;
-                const bch = row[c];
+                const bch = row.charAt(c);
                 if (bch === '.' || bch === ' ' || bch === '>' || bch === '^' || bch === '|' || isTrackNodeChar(bch))
                     continue;
 
-                let extraLeft = 0;
-                while (c - leftSteps - 1 - extraLeft >= 0 && row.charAt(c - leftSteps - 1 - extraLeft) === '-')
-                    extraLeft++;
-
-                const startCol = c - leftSteps - extraLeft;
+                const startCol = c - leftSteps;
                 const endCol = c;
                 const x = PLAY_LEFT + c * 2;
                 const meta = classifyBrickChar(bch, t);
@@ -3210,7 +3209,12 @@ function buildCircuitWaypoints(layout, startR, startC)
     const rows = layout.length;
     const cols = layout[0] ? layout[0].length : 0;
     const at = (r, c) => (r >= 0 && r < rows && c >= 0 && c < cols ? layout[r].charAt(c) : '.');
-    const isNode = (r, c) => isTrackNodeChar(at(r, c));
+    const isLinearChar = ch => ch === '<' || ch === '>' || ch === '^' || ch === '|';
+    const isNode = (r, c) =>
+    {
+        const ch = at(r, c);
+        return isTrackNodeChar(ch) || isLinearChar(ch);
+    };
     const isTrackOrStart = (r, c) => (r === startR && c === startC) || isNode(r, c);
 
     const adj = new Array();
@@ -3218,7 +3222,7 @@ function buildCircuitWaypoints(layout, startR, startC)
     {
         const nr = startR + TRACK_DIRS[d].dr;
         const nc = startC + TRACK_DIRS[d].dc;
-        if (isNode(nr, nc))
+        if (isTrackNodeChar(at(nr, nc)))
             adj.push(d);
     }
     if (!adj.length)
@@ -3227,6 +3231,8 @@ function buildCircuitWaypoints(layout, startR, startC)
     const nextDirsForTile = (r, c, dirIdx) =>
     {
         const tile = at(r, c);
+        if (isLinearChar(tile))
+            return Array.of(dirIdx);
         const ccw = (dirIdx + 3) % 4;
         const cw = (dirIdx + 1) % 4;
         if (tile === 'x')
