@@ -876,10 +876,9 @@ function buildLevel()
         b.dropType = explicitDrops[k];
     }
 
-    const basePool = allowedDrops === null
+    const pool = allowedDrops === null
         ? ALL_DROP_WEIGHTS
         : ALL_DROP_WEIGHTS.filter(([id]) => allowedDrops.has(id));
-    const pool = basePool.map(([id, w]) => new Array(id, id === 'H' ? w + shovelStacks * 3 : w));
     const totalWeight = pool.reduce((sum, [, w]) => sum + w, 0);
 
     const n = totalWeight > 0 ? min(targetSpecials, idx.length) : explicitCount;
