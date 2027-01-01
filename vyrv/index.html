@@ -1822,7 +1822,6 @@ function quitToTitleWithCleanup()
     });
 }
 
-///////////////////////////////////////////////////////////////////////////////
 async function gameInit()
 {
     saveDataInit('breakout');
@@ -1857,6 +1856,7 @@ async function gameInit()
         showBest: true,
         items: [
             {type:'button', label:'OPTIONS', onClick: () => pushMenu('options')},
+            {type:'button', label:'LOAD LEVEL / CAMPAIGN', onClick: promptLoadLevelOrCampaign},
             {type:'button', label:'RULES',   onClick: () => pushMenu('help')},
         ],
         onPlay: startNewGame,
