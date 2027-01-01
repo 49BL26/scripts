@@ -937,13 +937,13 @@ function buildLevel()
         while (c < row.length)
         {
             const ch = row[c];
-            if (ch === '.' || ch === ' ' || ch === '>' || ch === '^' || ch === '|')
+            if (ch === '.' || ch === ' ' || ch === '>' || ch === '^' || ch === '|' || isTrackNodeChar(ch))
             {
                 c++;
                 continue;
             }
 
-            // Leading '<' markers slide the brick immediately to their right across all '<' cells + its own cell
+            // Leading '<' markers slide left and continue across adjacent '-' tiles on the left side
             let leftSteps = 0;
             while (c < row.length && row[c] === '<')
             {
@@ -955,10 +955,14 @@ function buildLevel()
                 if (c >= row.length)
                     break;
                 const bch = row[c];
-                if (bch === '.' || bch === ' ' || bch === '>' || bch === '^' || bch === '|')
+                if (bch === '.' || bch === ' ' || bch === '>' || bch === '^' || bch === '|' || isTrackNodeChar(bch))
                     continue;
 
-                const startCol = c - leftSteps;
+                let extraLeft = 0;
+                while (c - leftSteps - 1 - extraLeft >= 0 && row.charAt(c - leftSteps - 1 - extraLeft) === '-')
+                    extraLeft++;
+
+                const startCol = c - leftSteps - extraLeft;
                 const endCol = c;
                 const x = PLAY_LEFT + c * 2;
                 const meta = classifyBrickChar(bch, t);
@@ -978,32 +982,50 @@ function buildLevel()
                     creepDir: 0,
                     creepTimer: CREEP_INTERVAL,
                     creepDone: false,
+                    creepWaking: false,
                     moveMinX: PLAY_LEFT + startCol * 2,
                     moveMaxX: PLAY_LEFT + endCol * 2,
                     moveDir: -1,
                     moveMinY: y,
                     moveMaxY: y,
                     moveDirY: 0,
+                    isCircuit: false,
+                    trackWaypoints: null,
+                    trackSeg: 0,
+                    trackDone: false,
+                    headingDir: 3,
                 });
                 c++;
                 continue;
             }
 
-            // Trailing '>' markers slide horizontally; '^' above or '|' below slide vertically
+            // Trailing '>', '^' above, or '|' below extend across adjacent '-' tiles on their matching side
             const startCol = c;
             let rightSteps = 0;
             while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
                 rightSteps++;
+            const rawRightSteps = rightSteps;
+            if (rawRightSteps > 0)
+                while (c + 1 + rightSteps < row.length && row.charAt(c + 1 + rightSteps) === '-')
+                    rightSteps++;
 
             let upSteps = 0;
             while (r - 1 - upSteps >= 0 && layout[r - 1 - upSteps].charAt(c) === '^')
                 upSteps++;
+            if (upSteps > 0)
+                while (r - 1 - upSteps >= 0 && layout[r - 1 - upSteps].charAt(c) === '-')
+                    upSteps++;
 
             let downSteps = 0;
             while (r + 1 + downSteps < rows && layout[r + 1 + downSteps].charAt(c) === '|')
                 downSteps++;
+            if (downSteps > 0)
+                while (r + 1 + downSteps < rows && layout[r + 1 + downSteps].charAt(c) === '-')
+                    downSteps++;
 
-            const endCol = startCol + rightSteps;
+            const hasLinearTrack = rawRightSteps > 0 || upSteps > 0 || downSteps > 0;
+            const circuit = !hasLinearTrack ? buildCircuitWaypoints(layout, r, c) : null;
+            const endCol = startCol + rawRightSteps;
             const x = PLAY_LEFT + startCol * 2;
             const meta = classifyBrickChar(ch, t);
 
@@ -1022,12 +1044,19 @@ function buildLevel()
                 creepDir: 0,
                 creepTimer: CREEP_INTERVAL,
                 creepDone: false,
+                creepWaking: false,
                 moveMinX: PLAY_LEFT + startCol * 2,
-                moveMaxX: PLAY_LEFT + endCol * 2,
-                moveDir: rightSteps > 0 ? 1 : 0,
+                moveMaxX: PLAY_LEFT + (startCol + rightSteps) * 2,
+                moveDir: rawRightSteps > 0 ? 1 : 0,
                 moveMinY: downSteps > 0 ? y - downSteps : y,
                 moveMaxY: upSteps > 0 ? y + upSteps : y,
                 moveDirY: upSteps > 0 ? 1 : (downSteps > 0 ? -1 : 0),
+                isCircuit: Boolean(circuit),
+                trackWaypoints: circuit ? circuit.waypoints : null,
+                trackLoop: circuit ? circuit.loop : false,
+                trackSeg: 0,
+                trackDone: false,
+                headingDir: rawRightSteps > 0 ? 1 : (upSteps > 0 ? 0 : (downSteps > 0 ? 2 : 1)),
             });
             c = endCol + 1;
         }
@@ -2821,32 +2850,83 @@ function updateMovingBricks(dt)
             }
         }
 
+        const mustYieldAt = (mover, nextPos, headingDir) =>
+        {
+            for (const other of bricks)
+            {
+                if (!other.alive || other === mover)
+                    continue;
+                if (abs(other.pos.x - nextPos.x) >= 1.92 || abs(other.pos.y - nextPos.y) >= 0.92)
+                    continue;
+                const otherMoving = (other.isCircuit && !other.trackDone) || other.moveDir !== 0 || other.moveDirY !== 0;
+                if (!otherMoving)
+                    return true;
+                if (mover.isCircuit !== other.isCircuit)
+                    return !mover.isCircuit; // circuit always has priority over linear track
+                // Tie-break: brick arriving from the counter-clockwise side has right of way
+                const ccwOfMover = (headingDir + 3) % 4;
+                if (other.headingDir === ccwOfMover)
+                    return true;
+            }
+            return false;
+        };
+
+        if (b.isCircuit && b.trackWaypoints && b.trackWaypoints.length > 1 && !b.trackDone)
+        {
+            const nextIdx = b.trackLoop
+                ? (b.trackSeg + 1) % b.trackWaypoints.length
+                : b.trackSeg + 1;
+            if (nextIdx >= b.trackWaypoints.length)
+            {
+                b.trackDone = true;
+                continue;
+            }
+            const target = b.trackWaypoints[nextIdx];
+            const delta = target.subtract(b.pos);
+            const dist = delta.length();
+            if (abs(delta.x) >= abs(delta.y))
+                b.headingDir = delta.x >= 0 ? 1 : 3;
+            else
+                b.headingDir = delta.y >= 0 ? 0 : 2;
+            const stepDist = MOVING_BRICK_SPEED * dt;
+            const candidate = dist <= stepDist ? target.copy() : b.pos.add(delta.normalize(stepDist));
+            if (!mustYieldAt(b, candidate, b.headingDir))
+            {
+                b.pos = candidate;
+                if (dist <= stepDist)
+                {
+                    b.trackSeg = nextIdx;
+                    if (!b.trackLoop && b.trackSeg >= b.trackWaypoints.length - 1)
+                        b.trackDone = true;
+                }
+            }
+            continue;
+        }
         if (b.moveDir && b.moveMaxX > b.moveMinX)
         {
-            b.pos.x += b.moveDir * MOVING_BRICK_SPEED * dt;
-            if (b.pos.x >= b.moveMaxX)
+            b.headingDir = b.moveDir > 0 ? 1 : 3;
+            const nextX = clamp(b.pos.x + b.moveDir * MOVING_BRICK_SPEED * dt, b.moveMinX, b.moveMaxX);
+            if (!mustYieldAt(b, vec2(nextX, b.pos.y), b.headingDir))
             {
-                b.pos.x = b.moveMaxX;
-                b.moveDir = -1;
-            }
-            else if (b.pos.x <= b.moveMinX)
-            {
-                b.pos.x = b.moveMinX;
-                b.moveDir = 1;
+                b.pos.x = nextX;
+                if (b.pos.x >= b.moveMaxX)
+                    b.moveDir = -1;
+                else if (b.pos.x <= b.moveMinX)
+                    b.moveDir = 1;
             }
         }
+
         if (b.moveDirY && b.moveMaxY > b.moveMinY)
         {
-            b.pos.y += b.moveDirY * MOVING_BRICK_SPEED * dt;
-            if (b.pos.y >= b.moveMaxY)
+            b.headingDir = b.moveDirY > 0 ? 0 : 2;
+            const nextY = clamp(b.pos.y + b.moveDirY * MOVING_BRICK_SPEED * dt, b.moveMinY, b.moveMaxY);
+            if (!mustYieldAt(b, vec2(b.pos.x, nextY), b.headingDir))
             {
-                b.pos.y = b.moveMaxY;
-                b.moveDirY = -1;
-            }
-            else if (b.pos.y <= b.moveMinY)
-            {
-                b.pos.y = b.moveMinY;
-                b.moveDirY = 1;
+                b.pos.y = nextY;
+                if (b.pos.y >= b.moveMaxY)
+                    b.moveDirY = -1;
+                else if (b.pos.y <= b.moveMinY)
+                    b.moveDirY = 1;
             }
         }
     }
@@ -3107,9 +3187,125 @@ function triggerBallPop(ball, crushAxis)
 
 let physicsSlabs = new Array(); // merged solid strips sharing identical track specs
 
+const TRACK_NODE_CHARS = new Set(['-', 'x', '+']);
+const TRACK_DIRS = [
+    { dc: 0, dr: -1 }, // 0: N (up, +y)
+    { dc: 1, dr: 0 },  // 1: E (right, +x)
+    { dc: 0, dr: 1 },  // 2: S (down, -y)
+    { dc: -1, dr: 0 }, // 3: W (left, -x)
+];
+
+function cellPosFromGrid(r, c)
+{
+    return vec2(PLAY_LEFT + c * 2, levelSize.y - r);
+}
+
+function isTrackNodeChar(ch)
+{
+    return TRACK_NODE_CHARS.has(ch);
+}
+
+function buildCircuitWaypoints(layout, startR, startC)
+{
+    const rows = layout.length;
+    const cols = layout[0] ? layout[0].length : 0;
+    const at = (r, c) => (r >= 0 && r < rows && c >= 0 && c < cols ? layout[r].charAt(c) : '.');
+    const isNode = (r, c) => isTrackNodeChar(at(r, c));
+
+    const adj = [];
+    for (let d = 0; d < 4; ++d)
+    {
+        const nr = startR + TRACK_DIRS[d].dr;
+        const nc = startC + TRACK_DIRS[d].dc;
+        if (isNode(nr, nc))
+            adj.push(d);
+    }
+    if (!adj.length)
+        return null;
+
+    const stepFrom = (r, c, dirIdx) =>
+    {
+        const nr = r + TRACK_DIRS[dirIdx].dr;
+        const nc = c + TRACK_DIRS[dirIdx].dc;
+        if (!isNode(nr, nc))
+            return null;
+        const tile = at(nr, nc);
+        let nextDir = dirIdx;
+        if (tile === 'x')
+            nextDir = (dirIdx + 3) % 4; // counter-clockwise
+        else if (tile === '+')
+            nextDir = (dirIdx + 1) % 4; // clockwise
+        return { r: nr, c: nc, dir: nextDir };
+    };
+
+    const traceBranch = initDir =>
+    {
+        const path = [{ r: startR, c: startC }];
+        const seen = new Set([`${startR},${startC},${initDir}`]);
+        let cur = { r: startR, c: startC, dir: initDir };
+        for (let guard = 0; guard < 256; ++guard)
+        {
+            const nxt = stepFrom(cur.r, cur.c, cur.dir);
+            if (!nxt)
+                break;
+            path.push({ r: nxt.r, c: nxt.c });
+            if (nxt.r === startR && nxt.c === startC)
+                return { path, closed: true };
+            const key = `${nxt.r},${nxt.c},${nxt.dir}`;
+            if (seen.has(key))
+                break;
+            seen.add(key);
+            cur = nxt;
+        }
+        return { path, closed: false };
+    };
+
+    const primary = traceBranch(adj[0]);
+    if (primary.closed)
+    {
+        return {
+            waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
+            loop: true,
+            stopAtEnd: false,
+            isCircuit: true,
+        };
+    }
+
+    if (adj.length >= 2)
+    {
+        const other = traceBranch(adj[1]);
+        const armA = primary.path.slice(1);
+        const armB = other.path.slice(1);
+        const shorter = armA.length <= armB.length ? armA : armB;
+        const longer = armA.length <= armB.length ? armB : armA;
+        // Middle start: shorter end first, back across start to far end, then stop
+        const full = [
+            { r: startR, c: startC },
+            ...shorter,
+            ...shorter.slice(0, -1).reverse(),
+            { r: startR, c: startC },
+            ...longer,
+        ];
+        return {
+            waypoints: full.map(p => cellPosFromGrid(p.r, p.c)),
+            loop: false,
+            stopAtEnd: true,
+            isCircuit: true,
+        };
+    }
+
+    return {
+        waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
+        loop: false,
+        stopAtEnd: true,
+        isCircuit: true,
+    };
+}
+
 function brickTrackSignature(b)
 {
-    return `${b.moveMinX}|${b.moveMaxX}|${abs(b.moveDir)}|${b.moveMinY}|${b.moveMaxY}|${abs(b.moveDirY)}`;
+    const circuitKey = b.trackWaypoints ? `C${b.trackWaypoints.length}` : 'T';
+    return `${circuitKey}|${b.moveMinX}|${b.moveMaxX}|${abs(b.moveDir)}|${b.moveMinY}|${b.moveMaxY}|${abs(b.moveDirY)}`;
 }
 
 function rebuildPhysicsSlabs()
@@ -3224,7 +3420,7 @@ function getBallCrushAxis(ball)
         colliders.push({
             pos: b.pos,
             size: b.size,
-            moving: b.moveDir !== 0 || b.moveDirY !== 0,
+            moving: (b.isCircuit && !b.trackDone) || b.moveDir !== 0 || b.moveDirY !== 0,
             ref: b,
         });
     }
