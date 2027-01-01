@@ -174,7 +174,7 @@ const BOT_LAZY_SPEED = 7.5;
 const BOT_LAZY_DEADZONE = 1.4;
 const BOT_BASE_CAP = 1;
 const MULTIBALL_BASE_CAP = 5;
-const STRENGTH_BASE_CAP = 2;
+const STRENGTH_BASE_CAP = 3;
 const VIRUS_DURATION = 45;
 const VIRUS_SPREAD_DELAY = 0.14;
 const HIDE_BONUS_TIME = 8; // extra seconds added to a hidden timed powerup
@@ -2199,7 +2199,7 @@ function updateBot(dt)
         for (let i = 0; i < count; ++i)
         {
             const bot = bots[i];
-            bot.y = lerp(bot.y, paddlePos.y, clamp(dt * 8, 0, 1));
+            bot.y = lerp(bot.y, 0.45, clamp(dt * 8, 0, 1));
 
             // Pick the lowest descending ball, and flank whichever side of the paddle it threatens
             let threat = null;
