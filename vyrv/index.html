@@ -59,8 +59,8 @@ const BRICK_BOMB        = 6; // '@' explodes adjacent 3x3 bricks
 const BRICK_CREEP       = 7; // 'm' slowly spreads N, E, S, W into empty cells
 
 const BRICK_SCORE = new Array(100, 200, 0, 0, 0, 300, 150, 120); // indexed by type
-const CREEP_INTERVAL = 3.5; // seconds between spread attempts
-const CREEP_OXYGEN_DELAY = 8.0; // seconds after re-exposure before a boxed-in 'm' brick resumes spreading
+const CREEP_INTERVAL = 4.12; // seconds between spread attempts (~15% slower than 3.5s)
+const CREEP_OXYGEN_DELAY = 12.0; // seconds after re-exposure before a boxed-in 'm' brick resumes spreading
 const CREEP_DIRS = new Array(
     vec2(0, 1),  // N (up)
     vec2(1, 0),  // E (right)
@@ -696,14 +696,32 @@ const ALL_DROP_WEIGHTS = [
 
 function splitLevelAndAllowedDrops(rawLayout)
 {
-    const last = rawLayout[rawLayout.length - 1];
-    if (typeof last === 'string' && last.trimStart().startsWith('!'))
+    let end = rawLayout.length;
+    let allowedDrops = null;
+    const explicitDrops = new Array();
+
+    while (end > 0 && typeof rawLayout[end - 1] === 'string')
     {
-        const body = last.trimStart().slice(1).trim().toUpperCase();
-        const allowed = new Set(body.split('').filter(ch => /[A-Z0-9]/.test(ch)));
-        return { rowsLayout: rawLayout.slice(0, -1), allowedDrops: allowed };
+        const trimmed = rawLayout[end - 1].trimStart();
+        if (trimmed.startsWith('!'))
+        {
+            const body = trimmed.slice(1).trim().toUpperCase();
+            allowedDrops = new Set(body.split('').filter(ch => /[A-Z0-9]/.test(ch)));
+            end--;
+        }
+        else if (trimmed.startsWith('+'))
+        {
+            const body = trimmed.slice(1).trim().toUpperCase();
+            for (const ch of body.split(''))
+                if (/[A-Z0-9]/.test(ch))
+                    explicitDrops.push(ch);
+            end--;
+        }
+        else
+            break;
     }
-    return { rowsLayout: rawLayout, allowedDrops: null };
+
+    return { rowsLayout: rawLayout.slice(0, end), allowedDrops, explicitDrops };
 }
 
 function buildLevel()
@@ -711,7 +729,7 @@ function buildLevel()
     bricks.length = 0;
 
     const rawLayout = activeLevels[(level - 1) % activeLevels.length];
-    const { rowsLayout: layout, allowedDrops } = splitLevelAndAllowedDrops(rawLayout);
+    const { rowsLayout: layout, allowedDrops, explicitDrops } = splitLevelAndAllowedDrops(rawLayout);
     const rows = layout.length;
     const brickSize = vec2(2, 1);
 
@@ -850,13 +868,22 @@ function buildLevel()
         const t = idx[i]; idx[i] = idx[j]; idx[j] = t;
     }
 
-    const pool = allowedDrops === null
+    const explicitCount = min(explicitDrops.length, idx.length);
+    for (let k = 0; k < explicitCount; ++k)
+    {
+        const b = bricks[idx[k]];
+        b.special = true;
+        b.dropType = explicitDrops[k];
+    }
+
+    const basePool = allowedDrops === null
         ? ALL_DROP_WEIGHTS
         : ALL_DROP_WEIGHTS.filter(([id]) => allowedDrops.has(id));
+    const pool = basePool.map(([id, w]) => new Array(id, id === 'H' ? w + shovelStacks * 3 : w));
     const totalWeight = pool.reduce((sum, [, w]) => sum + w, 0);
 
-    const n = totalWeight > 0 ? min(targetSpecials, idx.length) : 0;
-    for (let k = 0; k < n; ++k)
+    const n = totalWeight > 0 ? min(targetSpecials, idx.length) : explicitCount;
+    for (let k = explicitCount; k < n; ++k)
     {
         const b = bricks[idx[k]];
         b.special = true;
