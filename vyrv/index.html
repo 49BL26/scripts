@@ -60,6 +60,7 @@ const BRICK_CREEP       = 7; // 'm' slowly spreads N, E, S, W into empty cells
 
 const BRICK_SCORE = new Array(100, 200, 0, 0, 0, 300, 150, 120); // indexed by type
 const CREEP_INTERVAL = 3.5; // seconds between spread attempts
+const CREEP_OXYGEN_DELAY = 8.0; // seconds after re-exposure before a boxed-in 'm' brick resumes spreading
 const CREEP_DIRS = new Array(
     vec2(0, 1),  // N (up)
     vec2(1, 0),  // E (right)
@@ -2316,53 +2317,81 @@ function updateMovingBricks(dt)
             }
         }
 
-        if (b.type === BRICK_CREEP && !b.creepDone && state === 'play')
+        if (b.type === BRICK_CREEP && state === 'play')
         {
-            b.creepTimer -= dt;
-            if (b.creepTimer <= 0)
+            const hasOpenNeighbor = CREEP_DIRS.some(off =>
             {
-                b.creepTimer = CREEP_INTERVAL;
-                let spawned = false;
-                for (let step = 0; step < 4; ++step)
-                {
-                    const dirIdx = (b.creepDir + step) % 4;
-                    const off = CREEP_DIRS[dirIdx];
-                    const nx = b.pos.x + off.x * 2;
-                    const ny = b.pos.y + off.y;
-                    if (nx <= PLAY_LEFT || nx >= PLAY_RIGHT || ny >= levelSize.y || ny < 4)
-                        continue;
-                    const blocked = bricks.some(o => o.alive && abs(o.pos.x - nx) < 1.5 && abs(o.pos.y - ny) < 0.75);
-                    if (blocked)
-                        continue;
+                const nx = b.pos.x + off.x * 2;
+                const ny = b.pos.y + off.y;
+                if (nx <= PLAY_LEFT || nx >= PLAY_RIGHT || ny >= levelSize.y || ny < 4)
+                    return false;
+                return !bricks.some(o => o.alive && abs(o.pos.x - nx) < 1.5 && abs(o.pos.y - ny) < 0.75);
+            });
 
-                    bricks.push({
-                        pos: vec2(nx, ny),
-                        size: b.size.copy(),
-                        color: b.color,
-                        ch: 'm',
-                        alive: true,
-                        special: false,
-                        dropType: '',
-                        type: BRICK_CREEP,
-                        hp: 1,
-                        maxHp: 1,
-                        healTimer: 0,
-                        creepDir: 0,
-                        creepTimer: CREEP_INTERVAL,
-                        creepDone: false,
-                        moveMinX: nx,
-                        moveMaxX: nx,
-                        moveDir: 0,
-                        moveMinY: ny,
-                        moveMaxY: ny,
-                        moveDirY: 0,
-                    });
-                    b.creepDir = (dirIdx + 1) % 4;
-                    spawned = true;
-                    break;
+            if (b.creepDone)
+            {
+                if (hasOpenNeighbor)
+                {
+                    b.creepDone = false;
+                    b.creepWaking = true;
+                    b.creepTimer = CREEP_OXYGEN_DELAY;
                 }
-                if (!spawned)
-                    b.creepDone = true;
+            }
+            else if (!hasOpenNeighbor)
+            {
+                b.creepDone = true;
+                b.creepWaking = false;
+            }
+            else
+            {
+                b.creepTimer -= dt;
+                if (b.creepTimer <= 0)
+                {
+                    b.creepWaking = false;
+                    b.creepTimer = CREEP_INTERVAL;
+                    let spawned = false;
+                    for (let step = 0; step < 4; ++step)
+                    {
+                        const dirIdx = (b.creepDir + step) % 4;
+                        const off = CREEP_DIRS[dirIdx];
+                        const nx = b.pos.x + off.x * 2;
+                        const ny = b.pos.y + off.y;
+                        if (nx <= PLAY_LEFT || nx >= PLAY_RIGHT || ny >= levelSize.y || ny < 4)
+                            continue;
+                        const blocked = bricks.some(o => o.alive && abs(o.pos.x - nx) < 1.5 && abs(o.pos.y - ny) < 0.75);
+                        if (blocked)
+                            continue;
+
+                        bricks.push({
+                            pos: vec2(nx, ny),
+                            size: b.size.copy(),
+                            color: b.color,
+                            ch: 'm',
+                            alive: true,
+                            special: false,
+                            dropType: '',
+                            type: BRICK_CREEP,
+                            hp: 1,
+                            maxHp: 1,
+                            healTimer: 0,
+                            creepDir: 0,
+                            creepTimer: CREEP_INTERVAL,
+                            creepDone: false,
+                            creepWaking: false,
+                            moveMinX: nx,
+                            moveMaxX: nx,
+                            moveDir: 0,
+                            moveMinY: ny,
+                            moveMaxY: ny,
+                            moveDirY: 0,
+                        });
+                        b.creepDir = (dirIdx + 1) % 4;
+                        spawned = true;
+                        break;
+                    }
+                    if (!spawned)
+                        b.creepDone = true;
+                }
             }
         }
 
@@ -2916,6 +2945,17 @@ function gameRender()
             // The dot vanishes after the first hit; the brick keeps the same color.
             if (b.hp >= b.maxHp)
                 drawTile(b.pos, vec2(.4), icons.circle, hsl(0, 0, .15));
+        }
+        else if (b.type === BRICK_CREEP && b.creepWaking)
+        {
+            const frac = clamp(1 - b.creepTimer / CREEP_OXYGEN_DELAY, 0, 1);
+            const glow = 1 + .18 * frac + .08 * sin(time * 5 + b.pos.x);
+            drawBeveled(b.pos, b.size, shade(b.color, glow));
+            drawRect(
+                b.pos.add(vec2(0, -.34)),
+                vec2((b.size.x - .36) * frac, .06),
+                hsl(.27, .85, .68, .75),
+            );
         }
         else if (b.special)
         {
