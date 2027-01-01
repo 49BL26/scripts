@@ -3206,13 +3206,15 @@ function isTrackNodeChar(ch)
 }
 
 function buildCircuitWaypoints(layout, startR, startC)
+{function buildCircuitWaypoints(layout, startR, startC)
 {
     const rows = layout.length;
     const cols = layout[0] ? layout[0].length : 0;
     const at = (r, c) => (r >= 0 && r < rows && c >= 0 && c < cols ? layout[r].charAt(c) : '.');
     const isNode = (r, c) => isTrackNodeChar(at(r, c));
+    const isTrackOrStart = (r, c) => (r === startR && c === startC) || isNode(r, c);
 
-    const adj = [];
+    const adj = new Array();
     for (let d = 0; d < 4; ++d)
     {
         const nr = startR + TRACK_DIRS[d].dr;
@@ -3223,82 +3225,27 @@ function buildCircuitWaypoints(layout, startR, startC)
     if (!adj.length)
         return null;
 
-    const isTrackOrStart = (r, c) => (r === startR && c === startC) || isNode(r, c);
-
-    const stepFrom = (r, c, dirIdx) =>
-    {
-        const nr = r + TRACK_DIRS[dirIdx].dr;
-        const nc = c + TRACK_DIRS[dirIdx].dc;
-        if (!isTrackOrStart(nr, nc))
-            return null;
-        if (nr === startR && nc === startC)
-            return { r: nr, c: nc, dir: dirIdx };
-
-        const tile = at(nr, nc);
-        const ccw = (dirIdx + 3) % 4;
-        const cw = (dirIdx + 1) % 4;
-        const hasStraight = isTrackOrStart(nr + TRACK_DIRS[dirIdx].dr, nc + TRACK_DIRS[dirIdx].dc);
-        const hasCcw = isTrackOrStart(nr + TRACK_DIRS[ccw].dr, nc + TRACK_DIRS[ccw].dc);
-        const hasCw = isTrackOrStart(nr + TRACK_DIRS[cw].dr, nc + TRACK_DIRS[cw].dc);
-
-        let nextDir = dirIdx;
-        if (tile === 'x')
-            nextDir = ccw; // counter-clockwise
-        else if (tile === '+')
-            nextDir = cw; // clockwise
-        else if (!hasStraight)
-        {
-            if (hasCcw && !hasCw)
-                nextDir = ccw;
-            else if (hasCw && !hasCcw)
-                nextDir = cw;
-        }
-        return { r: nr, c: nc, dir: nextDir };
-    };
-
-    const traceBranch = initDir =>
-    {
-        const path = [{ r: startR, c: startC }];
-        const seen = new Set([`${startR},${startC},${initDir}`]);
-        let cur = { r: startR, c: startC, dir: initDir };
-        for (let guard = 0; guard < 256; ++guard)
-        {
-            const nxt = stepFrom(cur.r, cur.c, cur.dir);
-            if (!nxt)
-                break;
-            path.push({ r: nxt.r, c: nxt.c });
-            if (nxt.r === startR && nxt.c === startC)
-                return { path, closed: true };
-            const key = `${nxt.r},${nxt.c},${nxt.dir}`;
-            if (seen.has(key))
-                break;
-            seen.add(key);
-            cur = nxt;
-        }
-        return { path, closed: false };
-    };
-
     const nextDirsForTile = (r, c, dirIdx) =>
     {
         const tile = at(r, c);
         const ccw = (dirIdx + 3) % 4;
         const cw = (dirIdx + 1) % 4;
         if (tile === 'x')
-            return [ccw];
+            return new Array(ccw);
         if (tile === '+')
-            return [cw];
-        return [dirIdx, ccw, cw];
+            return new Array(cw);
+        return new Array(dirIdx, ccw, cw);
     };
 
     const findClosedLoop = initDir =>
     {
         const visited = new Set();
-        const stack = [{
+        const stack = new Array({
             r: startR,
             c: startC,
             dir: initDir,
-            path: [{ r: startR, c: startC }],
-        }];
+            path: new Array({ r: startR, c: startC }),
+        });
 
         while (stack.length > 0)
         {
@@ -3311,7 +3258,7 @@ function buildCircuitWaypoints(layout, startR, startC)
             if (nr === startR && nc === startC)
             {
                 if (cur.path.length >= 4)
-                    return cur.path.concat([{ r: startR, c: startC }]);
+                    return cur.path;
                 continue;
             }
 
@@ -3324,21 +3271,19 @@ function buildCircuitWaypoints(layout, startR, startC)
             visited.add(stateKey);
 
             const candidates = nextDirsForTile(nr, nc, cur.dir);
-            // Push in reverse priority so straight is popped before CCW, then CW
             for (let i = candidates.length - 1; i >= 0; --i)
             {
                 stack.push({
                     r: nr,
                     c: nc,
                     dir: candidates[i],
-                    path: cur.path.concat([{ r: nr, c: nc }]),
+                    path: cur.path.concat(new Array({ r: nr, c: nc })),
                 });
             }
         }
         return null;
     };
 
-    // Exhaustively test every adjacent exit for a closed loop before using open-path mode
     for (const d of adj)
     {
         const closedPath = findClosedLoop(d);
@@ -3353,22 +3298,53 @@ function buildCircuitWaypoints(layout, startR, startC)
         }
     }
 
-    const primary = traceBranch(adj[0]);
+    const traceBranch = initDir =>
+    {
+        const path = new Array({ r: startR, c: startC });
+        const seen = new Set(new Array(`${startR},${startC},${initDir}`));
+        let r = startR;
+        let c = startC;
+        let dir = initDir;
+
+        for (let guard = 0; guard < 256; ++guard)
+        {
+            const nr = r + TRACK_DIRS[dir].dr;
+            const nc = c + TRACK_DIRS[dir].dc;
+            if (!isNode(nr, nc))
+                break;
+            path.push({ r: nr, c: nc });
+            const candidates = nextDirsForTile(nr, nc, dir);
+            let nextDir = candidates[0];
+            for (const cand of candidates)
+            {
+                if (isNode(nr + TRACK_DIRS[cand].dr, nc + TRACK_DIRS[cand].dc))
+                {
+                    nextDir = cand;
+                    break;
+                }
+            }
+            const key = `${nr},${nc},${nextDir}`;
+            if (seen.has(key))
+                break;
+            seen.add(key);
+            r = nr;
+            c = nc;
+            dir = nextDir;
+        }
+        return path;
+    };
+
+    const armA = traceBranch(adj[0]).slice(1);
     if (adj.length >= 2)
     {
-        const other = traceBranch(adj[1]);
-        const armA = primary.path.slice(1);
-        const armB = other.path.slice(1);
+        const armB = traceBranch(adj[1]).slice(1);
         const shorter = armA.length <= armB.length ? armA : armB;
         const longer = armA.length <= armB.length ? armB : armA;
-        // Middle start: shorter end first, back across start to far end, then stop
-        const full = [
-            { r: startR, c: startC },
-            ...shorter,
-            ...shorter.slice(0, -1).reverse(),
-            { r: startR, c: startC },
-            ...longer,
-        ];
+        const full = new Array({ r: startR, c: startC })
+            .concat(shorter)
+            .concat(shorter.slice(0, -1).reverse())
+            .concat(new Array({ r: startR, c: startC }))
+            .concat(longer);
         return {
             waypoints: full.map(p => cellPosFromGrid(p.r, p.c)),
             loop: false,
@@ -3378,20 +3354,13 @@ function buildCircuitWaypoints(layout, startR, startC)
     }
 
     return {
-        waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
+        waypoints: new Array({ r: startR, c: startC }).concat(armA).map(p => cellPosFromGrid(p.r, p.c)),
         loop: false,
         stopAtEnd: true,
         isCircuit: true,
     };
 }
 
-    return {
-        waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
-        loop: false,
-        stopAtEnd: true,
-        isCircuit: true,
-    };
-}
 
 function brickTrackSignature(b)
 {
