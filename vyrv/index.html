@@ -2851,18 +2851,41 @@ function updateMovingBricks(dt)
 
         const mustYieldAt = (mover, nextPos, headingDir) =>
         {
+            const padX = 2.0 - 0.001;
+            const padY = 1.0 - 0.001;
             for (const other of bricks)
             {
                 if (!other.alive || other === mover)
                     continue;
-                if (abs(other.pos.x - nextPos.x) >= 1.92 || abs(other.pos.y - nextPos.y) >= 0.92)
+
+                const curOverlapX = abs(other.pos.x - mover.pos.x) < padX;
+                const curOverlapY = abs(other.pos.y - mover.pos.y) < padY;
+                const nextOverlapX = abs(other.pos.x - nextPos.x) < padX;
+                const nextOverlapY = abs(other.pos.y - nextPos.y) < padY;
+                if (!nextOverlapX || !nextOverlapY)
                     continue;
+
+                // Never step further into space another brick already occupies
+                const curDistSq = mover.pos.distanceSquared(other.pos);
+                const nextDistSq = nextPos.distanceSquared(other.pos);
+                if (nextDistSq >= curDistSq)
+                    continue;
+                if (curOverlapX && curOverlapY)
+                    return true;
+
+                // If another brick is already inside the intersection cell center, always yield to it
+                const inIntersection =
+                    abs(other.pos.x - nextPos.x) < 1.0
+                    && abs(other.pos.y - nextPos.y) < 0.5;
+                if (inIntersection)
+                    return true;
+
                 const otherMoving = (other.isCircuit && !other.trackDone) || other.moveDir !== 0 || other.moveDirY !== 0;
                 if (!otherMoving)
                     return true;
                 if (mover.isCircuit !== other.isCircuit)
-                    return !mover.isCircuit; // circuit always has priority over linear track
-                // Tie-break: brick arriving from the counter-clockwise side has right of way
+                    return !mover.isCircuit; // simultaneous arrival: circuit has priority over linear track
+                // Simultaneous arrival tie-break: brick arriving from the counter-clockwise side has right of way
                 const ccwOfMover = (headingDir + 3) % 4;
                 if (other.headingDir === ccwOfMover)
                     return true;
