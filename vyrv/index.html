@@ -1821,7 +1821,51 @@ function quitToTitleWithCleanup()
         resetGame();
     });
 }
+function promptLoadLevelOrCampaign()
+{
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.onchange = async () =>
+    {
+        const file = input.files && input.files.item(0);
+        if (!file) return;
+        try
+        {
+            const data = JSON.parse(await file.text());
+            const raw = Array.isArray(data)
+                ? data
+                : (Array.isArray(data?.levels) ? data.levels : (Array.isArray(data?.rows) ? new Array(data.rows) : new Array()));
 
+            let parsed = new Array();
+            if (raw.length && raw.every(item => typeof item === 'string'))
+            {
+                parsed = new Array(raw);
+            }
+            else
+            {
+                parsed = raw
+                    .slice(0, MAX_CAMPAIGN_LEVELS)
+                    .map(entry => Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : null))
+                    .filter(rows => rows && rows.length > 0);
+            }
+
+            if (!parsed.length)
+                return;
+
+            activeLevels = parsed;
+            resetGame();
+            setPlaying(false);
+        }
+        catch (_)
+        {
+            alert('Invalid level or campaign JSON file.');
+        }
+    };
+    input.click();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 async function gameInit()
 {
     saveDataInit('breakout');
