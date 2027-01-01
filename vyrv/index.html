@@ -80,7 +80,7 @@ const HEAL_DELAY = 4.5; // seconds after last hit before regenerating 1 HP
 const GRAVITY_WELL_RADIUS = 6.5;
 const GRAVITY_WELL_PULL = 28;
 const PORTAL_COOLDOWN = 0.12;
-const POP_GRAVITY = 28;
+const POP_GRAVITY = 48;
 const POP_REINFLATE_TIME = 0.55;
 
 // Explicit colors for normal (1-hit) bricks; 'n' still uses the row gradient.
@@ -490,6 +490,7 @@ function makeBall(pos, vel, size = .8)
         portalLockChar: '',
         popState: '', // '' | 'falling' | 'reinflating'
         popTimer: 0,
+        popAxis: 'y', // 'x' = pinched horizontally, 'y' = pinched vertically
     };
 }
 
@@ -3061,17 +3062,50 @@ function placeBallAtPortalExit(ball, dest)
     ball.trail.length = 0;
 }
 
-function isBallCrushedByMovingBrick(ball)
+function getBallCrushAxis(ball)
 {
-    const hits = bricks.filter(b =>
+    const solids = bricks.filter(b =>
         b.alive
         && b.type !== BRICK_PORTAL
         && b.type !== BRICK_GRAVITY
         && isOverlapping(ball.pos, vec2(ball.size), b.pos, b.size),
     );
-    if (hits.length < 2)
-        return false;
-    return hits.some(b => b.moveDir !== 0 || b.moveDirY !== 0);
+    if (solids.length < 2)
+        return '';
+
+    for (let i = 0; i < solids.length; ++i)
+    {
+        for (let j = i + 1; j < solids.length; ++j)
+        {
+            const a = solids[i];
+            const b = solids[j];
+            if (a.moveDir === 0 && a.moveDirY === 0 && b.moveDir === 0 && b.moveDirY === 0)
+                continue;
+
+            const overlapY = min(a.pos.y + a.size.y / 2, b.pos.y + b.size.y / 2)
+                - max(a.pos.y - a.size.y / 2, b.pos.y - b.size.y / 2);
+            const gapX = abs(b.pos.x - a.pos.x) - (a.size.x + b.size.x) / 2;
+            if (overlapY > ball.size * 0.25 && gapX < ball.size - 0.02)
+            {
+                const minX = min(a.pos.x, b.pos.x);
+                const maxX = max(a.pos.x, b.pos.x);
+                if (ball.pos.x >= minX && ball.pos.x <= maxX)
+                    return 'x';
+            }
+
+            const overlapX = min(a.pos.x + a.size.x / 2, b.pos.x + b.size.x / 2)
+                - max(a.pos.x - a.size.x / 2, b.pos.x - b.size.x / 2);
+            const gapY = abs(b.pos.y - a.pos.y) - (a.size.y + b.size.y) / 2;
+            if (overlapX > ball.size * 0.25 && gapY < ball.size - 0.02)
+            {
+                const minY = min(a.pos.y, b.pos.y);
+                const maxY = max(a.pos.y, b.pos.y);
+                if (ball.pos.y >= minY && ball.pos.y <= maxY)
+                    return 'y';
+            }
+        }
+    }
+    return '';
 }
 
 function updateBalls(dt)
@@ -3112,9 +3146,9 @@ function updateBalls(dt)
             {
                 ball.popState = '';
                 ball.popTimer = 0;
+                ball.stuck = true;
+                ball.vel = vec2(0, 0);
                 ball.pierceLeft = strengthStacks;
-                const speed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
-                ball.vel = vec2().setAngle(rand(-.25, .25) * PI, speed);
                 sfxPower.play();
             }
             continue;
@@ -3131,18 +3165,47 @@ function updateBalls(dt)
             continue;
         }
 
-        if (isBallCrushedByMovingBrick(ball))
+        const crushAxis = getBallCrushAxis(ball);
+        if (crushAxis)
         {
+            const popColor =
+                fireballTimer > 0 ? hsl(.07, 1, .6) :
+                slowTimer     > 0 ? hsl(.50, .9, .7) :
+                                    hsl(.12, .9, .6);
+            addShatter({ pos: ball.pos, size: vec2(ball.size), color: popColor });
+            new ParticleEmitter(
+                ball.pos, 0,
+                vec2(ball.size * .8),
+                .05,
+                500,
+                PI,
+                undefined,
+                popColor, popColor,
+                new Color(popColor.r, popColor.g, popColor.b, 0),
+                new Color(popColor.r, popColor.g, popColor.b, 0),
+                .6,
+                .3, .05,
+                .2,
+                0,
+                .92,
+                1,
+                .1,
+                PI,
+                .1,
+                .5,
+                false,
+                true,
+            );
             ball.popState = 'falling';
+            ball.popAxis = crushAxis;
             ball.popTimer = 0;
-            ball.vel = vec2(ball.vel.x * 0.15, -2);
+            ball.vel = vec2(ball.vel.x * 0.1, -11);
             ball.portalLockChar = '';
             ball.trail.length = 0;
             addScreenShake(.12, .14);
             sfxLose.play();
             continue;
         }
-
         if (ball.portalCooldown > 0)
             ball.portalCooldown = max(0, ball.portalCooldown - dt);
 
@@ -3609,10 +3672,17 @@ function gameRender()
             fireballTimer > 0 ? hsl(.07, 1, .6) :
             slowTimer     > 0 ? hsl(.50, .9, .7) :
                                 hsl(.12, .9, .6);
+        const flatScale = b.popAxis === 'x'
+            ? vec2(b.size * 0.38, b.size * 1.2)
+            : vec2(b.size * 1.2, b.size * 0.38);
+        const reinflateFrac = clamp(b.popTimer / POP_REINFLATE_TIME, 0, 1);
         const drawScale = b.popState === 'falling'
-            ? vec2(b.size * 1.15, b.size * 0.42)
+            ? flatScale
             : (b.popState === 'reinflating'
-                ? vec2(b.size * lerp(0.42, 1, clamp(b.popTimer / POP_REINFLATE_TIME, 0, 1)))
+                ? vec2(
+                    lerp(flatScale.x, b.size, reinflateFrac),
+                    lerp(flatScale.y, b.size, reinflateFrac),
+                )
                 : vec2(b.size));
         drawTile(b.pos, drawScale, icons.circle, shade(ballColor, .55));
         drawTile(b.pos, drawScale.scale(.8), icons.circle, ballColor);
