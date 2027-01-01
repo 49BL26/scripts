@@ -150,7 +150,7 @@ const PADDLE_WIDEN_MAX = levelSize.x * (2 / 5); // 2/5ths of playfield width (15
 const PADDLE_WIDEN_EXP = 1.6; // higher = steeper decay near the 2/5 cap
 const NUDGE_COOLDOWN = 20.0;
 const MAX_CAMPAIGN_LEVELS = 100;
-const G_BREAK_STRENGTH = 3; // strengthStacks needed to crack 'g' border iron
+const G_BREAK_STRENGTH = 10; // strengthStacks needed to crack 'g' border iron and moving bricks
 const STACK_HIDE_COST = 0.2; // 1/5th of a hidey hole per extra stacked level
 const PLAY_LEFT = 1;
 const PLAY_RIGHT = PLAY_LEFT + 17 * 2; // 35: c=0 center sits at x=1, c=17 center sits at x=35
@@ -287,18 +287,36 @@ function playAnthemNote(midi, durSec)
     osc.stop(now + durSec);
 }
 
+// State Anthem of the Soviet Union (Alexander Alexandrov) melody in C major at 76 BPM
+const SOVIET_ANTHEM_BPM = 76;
+const SOVIET_ANTHEM_NOTES = [
+    // Verse opening
+    [67, 1], [72, 2], [67, 1.5], [69, 0.5], [71, 2], [64, 1], [64, 1],
+    [69, 2], [67, 1.5], [65, 0.5], [67, 2], [60, 1], [60, 1],
+    [62, 2], [62, 1.5], [64, 0.5], [65, 2], [65, 1], [67, 1],
+    [69, 2], [71, 1], [72, 1], [74, 4],
+    // Chorus
+    [76, 3], [74, 0.5], [72, 0.5], [74, 2], [71, 1], [67, 1],
+    [72, 2], [71, 1.5], [69, 0.5], [71, 2], [64, 1], [64, 1],
+    [69, 2], [67, 1.5], [65, 0.5], [67, 2], [60, 1], [60, 1],
+    [72, 2], [71, 1.5], [69, 0.5], [67, 4],
+];
+
 function updateAnthem(dt)
 {
     if (!isPlaying()) return;
     anthemTimer -= dt;
     if (anthemTimer > 0) return;
 
-    const [midi, beats] = ANTHEM_NOTES[anthemIdx];
-    const durSec = beats * (60 / ANTHEM_BPM);
+    const notes = regime === 'gulag' ? SOVIET_ANTHEM_NOTES : ANTHEM_NOTES;
+    const bpm = regime === 'gulag' ? SOVIET_ANTHEM_BPM : ANTHEM_BPM;
+    const [midi, beats] = notes[anthemIdx % notes.length];
+    const durSec = beats * (60 / bpm);
     playAnthemNote(midi, durSec);
     anthemTimer = durSec;
-    anthemIdx = (anthemIdx + 1) % ANTHEM_NOTES.length;
+    anthemIdx = (anthemIdx + 1) % notes.length;
 }
+
 
 // default-atlas icon map (name -> TileInfo), tinted per draw
 let icons;
@@ -816,6 +834,8 @@ function enqueueVirusNeighbors(origin, seedChain)
         const dc = abs(bc - col);
         const dr = abs(br - row);
 
+        if (isReinforcedBrick(b) && strengthStacks < G_BREAK_STRENGTH)
+            continue;
         const isOrtho = (dc + dr === 1);
         const sameType = (b.type === origin.type && b.ch === origin.ch);
         if (isOrtho && sameType)
@@ -823,10 +843,15 @@ function enqueueVirusNeighbors(origin, seedChain)
     }
 }
 
+function isReinforcedBrick(brick)
+{
+    return brick.type === BRICK_UNBREAKABLE || brick.moveDir !== 0;
+}
+
 // Returns true if the brick was destroyed this call.
 function damageBrick(brick, fromVirus = false, virusChain = false)
 {
-    if (brick.type === BRICK_UNBREAKABLE && strengthStacks < G_BREAK_STRENGTH)
+    if (isReinforcedBrick(brick) && strengthStacks < G_BREAK_STRENGTH)
     {
         sfxBounce.play();
         return false;
@@ -1055,6 +1080,46 @@ function applyPowerup(type)
     }
     else if (type === '1') lives++;
 }
+function pruneExpendedStashedPowerups()
+{
+    if (!hiddenPowerups.length) return;
+
+    // Bots whose battery hits 0 break and are discarded
+    for (let i = bots.length; i--;)
+        if (bots[i].battery <= 0)
+            bots.splice(i, 1);
+
+    for (let i = hiddenPowerups.length; i--;)
+    {
+        const h = hiddenPowerups[i];
+        const expiredTimer =
+            (h.id === 'T' && stickyTimer <= 0) ||
+            (h.id === 'L' && laserTimer <= 0) ||
+            (h.id === 'F' && fireballTimer <= 0) ||
+            (h.id === 'S' && slowTimer <= 0) ||
+            (h.id === 'A' && wingsTimer <= 0) ||
+            (h.id === 'V' && virusTimer <= 0);
+        if (expiredTimer)
+        {
+            hiddenPowerups.splice(i, 1);
+            continue;
+        }
+        if (h.id === 'B')
+        {
+            if (bots.length <= 0)
+                hiddenPowerups.splice(i, 1);
+            else if (h.level > bots.length)
+                h.level = bots.length;
+        }
+        else if (h.id === 'M')
+        {
+            if (balls.length <= 1)
+                hiddenPowerups.splice(i, 1);
+            else if (h.level > balls.length)
+                h.level = balls.length;
+        }
+    }
+}
 
 function hideCostForLevel(lvl)
 {
@@ -1175,6 +1240,8 @@ function finishAdvanceLevel()
 async function triggerGulagEscape()
 {
     regime = 'gulag';
+    anthemIdx = 0;
+    anthemTimer = 0;
     campaignIndex++;
     await loadCampaignLevels(campaignIndex);
     level = 1;
@@ -1806,7 +1873,8 @@ function gameUpdate()
     updateMovingBricks(dt);
     updateVirusQueue(dt);
     updateBot(dt);
-
+    if (!demo && state === 'play')
+        pruneExpendedStashedPowerups();
 
     // Tick visual decay regardless of state, so paddleFlash/shatter/floatTexts
     // keep fading even while serving or just after death. (Screen shake decay
@@ -2060,8 +2128,9 @@ function updateBullets(dt)
             if (!isOverlapping(s.pos, s.size, b.pos, b.size))
                 continue;
 
-            if (b.type === BRICK_UNBREAKABLE)
+            if (isReinforcedBrick(b) && strengthStacks < G_BREAK_STRENGTH)
             {
+                sfxBounce.play();
                 bullets.splice(i, 1);
                 break;
             }
@@ -2198,22 +2267,23 @@ function updateBalls(dt)
             if (!b.alive) continue;
             if (!isOverlapping(ball.pos, vec2(ball.size), b.pos, b.size))
                 continue;
-
-            if (fireballTimer > 0 && b.type !== BRICK_UNBREAKABLE)
+          
+            const reinforcedLocked = isReinforcedBrick(b) && strengthStacks < G_BREAK_STRENGTH;
+            if (fireballTimer > 0 && !reinforcedLocked)
             {
-                // Fireball: destroy normal AND tough in one hit, no bounce.
-                // Unbreakable falls through to the normal resolveBallRect bounce below.
-                b.hp = 1;     // force damageBrick to destroy in one tick
+                // Fireball: destroy unlocked bricks in one hit without bouncing.
+                b.hp = 1;
                 damageBrick(b);
-                continue;     // keep flying through the row
+                continue;
             }
 
-            if (ball.pierceLeft > 0 && b.type !== BRICK_UNBREAKABLE)
+            if (ball.pierceLeft > 0 && !reinforcedLocked)
             {
                 ball.pierceLeft--;
                 damageBrick(b);
                 continue;
             }
+
 
             resolveBallRect(ball, b.pos, b.size);
             damageBrick(b);
