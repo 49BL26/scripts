@@ -1803,10 +1803,89 @@ async function gameInit()
 }
 
 let cheatInputEl = null;
+let debugPanelEl = null;
 
 function isCheatInputOpen()
 {
     return Boolean(cheatInputEl && cheatInputEl.style.display !== 'none');
+}
+
+function buildDebugReport()
+{
+    const isGulag = regime === 'gulag';
+    const anthemName = isGulag
+        ? 'State Anthem of the Soviet Union (C major, 76 BPM)'
+        : 'God Save the Tsar! (F major, 88 BPM)';
+    const anthemList = isGulag ? SOVIET_ANTHEM_NOTES : ANTHEM_NOTES;
+    const aliveBricks = bricks.filter(b => b.alive).length;
+    const aliveBreakable = bricks.filter(b => b.alive && b.type !== BRICK_UNBREAKABLE).length;
+    const hiddenText = hiddenPowerups.length
+        ? hiddenPowerups.map(h => `${h.id}:Lv.${h.level}`).join(', ')
+        : 'none';
+    const autoText = Object.entries(autoStowPrefs)
+        .filter(([, v]) => v && v.enabled)
+        .map(([k, v]) => `${k}:Lv.${v.level}`)
+        .join(', ') || 'none';
+    const botText = bots.length
+        ? bots.map((b, i) => `#${i + 1}(bat=${b.battery.toFixed(1)}/${maxBotBattery()})`).join(', ')
+        : 'none';
+
+    return [
+        `=== VYRV DEBUG (run "debug" again to close) ===`,
+        `state=${state}  playing=${isPlaying()}  regime=${regime}`,
+        `campaign=${campaignIndex}  wave=${wave}  level=${level}/${activeLevels.length}`,
+        `score=${score}  lives=${lives}  combo=${combo}`,
+        `anthem=${anthemName}  note=${anthemIdx}/${anthemList.length}  next=${anthemTimer.toFixed(2)}s`,
+        `volume=${typeof soundVolume === 'number' ? soundVolume : 0.3}  cameraScale=${cameraScale.toFixed(2)}`,
+        `paddleWidth=${paddleSize ? paddleSize.x.toFixed(2) : 0}/${maxPaddleWidth().toFixed(2)}  paddleExtra=${paddleExtra.toFixed(2)}`,
+        `balls=${balls.length}/${maxBallStack()}  savedBallCount=${savedBallCount}  ballSpeed=${ballSpeed ? ballSpeed.toFixed(2) : 0}`,
+        `bricks=${aliveBricks}/${bricks.length} (breakable=${aliveBreakable})  powerups=${powerups.length}  bullets=${bullets.length}`,
+        `strength=${strengthStacks}/${maxStrengthStack()} (gBreak=${G_BREAK_STRENGTH})  stackCapBonus=${stackCapBonus}  brain=${brainUpgrade}`,
+        `hideSlots=${1 + hideyHoleBonus} (bonus=${hideyHoleBonus}, used=${usedHideBudget().toFixed(1)})  bribeBottles=${bribeBottles}`,
+        `hidden=[${hiddenText}]`,
+        `autoStow=[${autoText}]`,
+        `bots=[${botText}]`,
+        `timers: sticky=${stickyTimer.toFixed(1)}s laser=${laserTimer.toFixed(1)}s fire=${fireballTimer.toFixed(1)}s slow=${slowTimer.toFixed(1)}s wings=${wingsTimer.toFixed(1)}s virus=${virusTimer.toFixed(1)}s nudgeCD=${nudgeCooldown.toFixed(1)}s`,
+    ].join('\n');
+}
+
+function toggleDebugPanel()
+{
+    if (!debugPanelEl)
+    {
+        debugPanelEl = document.createElement('pre');
+        Object.assign(debugPanelEl.style, {
+            position: 'fixed',
+            left: '14px',
+            top: '84px',
+            zIndex: '9998',
+            maxWidth: 'min(720px, 94vw)',
+            maxHeight: '72vh',
+            overflow: 'auto',
+            margin: '0',
+            padding: '12px 14px',
+            background: 'rgba(10, 9, 8, 0.92)',
+            color: '#f5e6c8',
+            border: '1px solid #b45309',
+            borderRadius: '6px',
+            fontFamily: 'monospace',
+            fontSize: '12px',
+            lineHeight: '1.45',
+            whiteSpace: 'pre-wrap',
+            display: 'none',
+        });
+        document.body.appendChild(debugPanelEl);
+    }
+
+    if (debugPanelEl.style.display === 'none')
+    {
+        debugPanelEl.textContent = buildDebugReport();
+        debugPanelEl.style.display = 'block';
+    }
+    else
+    {
+        debugPanelEl.style.display = 'none';
+    }
 }
 
 function runCheatCode(raw)
@@ -1839,6 +1918,10 @@ function runCheatCode(raw)
             life: 0,
             maxLife: 1.0,
         });
+    }
+    else if (cmd === 'debug')
+    {
+        toggleDebugPanel();
     }
 }
 
