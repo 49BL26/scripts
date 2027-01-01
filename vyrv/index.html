@@ -2930,10 +2930,16 @@ function updateMovingBricks(dt)
                     break;
                 b.pos.x = probe.x;
             }
-            if (b.pos.x >= b.moveMaxX)
+            if (b.pos.x >= b.moveMaxX - 1e-3)
+            {
+                b.pos.x = b.moveMaxX;
                 b.moveDir = -1;
-            else if (b.pos.x <= b.moveMinX)
+            }
+            else if (b.pos.x <= b.moveMinX + 1e-3)
+            {
+                b.pos.x = b.moveMinX;
                 b.moveDir = 1;
+            }
         }
 
         if (b.moveDirY && b.moveMaxY > b.moveMinY)
