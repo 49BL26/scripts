@@ -3062,8 +3062,50 @@ function placeBallAtPortalExit(ball, dest)
     ball.trail.length = 0;
 }
 
+function triggerBallPop(ball, crushAxis)
+{
+    const popColor =
+        fireballTimer > 0 ? hsl(.07, 1, .6) :
+        slowTimer     > 0 ? hsl(.50, .9, .7) :
+                            hsl(.12, .9, .6);
+    addShatter({ pos: ball.pos, size: vec2(ball.size), color: popColor });
+    new ParticleEmitter(
+        ball.pos, 0,
+        vec2(ball.size * .8),
+        .05,
+        500,
+        PI,
+        undefined,
+        popColor, popColor,
+        new Color(popColor.r, popColor.g, popColor.b, 0),
+        new Color(popColor.r, popColor.g, popColor.b, 0),
+        .6,
+        .3, .05,
+        .2,
+        0,
+        .92,
+        1,
+        .1,
+        PI,
+        .1,
+        .5,
+        false,
+        true,
+    );
+    ball.popState = 'falling';
+    ball.popAxis = crushAxis;
+    ball.popTimer = 0;
+    ball.vel = vec2(ball.vel.x * 0.1, -11);
+    ball.portalLockChar = '';
+    ball.trail.length = 0;
+    addScreenShake(.12, .14);
+    sfxLose.play();
+}
+
 function getBallCrushAxis(ball)
 {
+    const maxGap = ball.size * (2 / 3);
+    const halfB = ball.size * 0.5;
     const solids = bricks.filter(b =>
         b.alive
         && b.type !== BRICK_PORTAL
@@ -3079,30 +3121,52 @@ function getBallCrushAxis(ball)
         {
             const a = solids[i];
             const b = solids[j];
-            if (a.moveDir === 0 && a.moveDirY === 0 && b.moveDir === 0 && b.moveDirY === 0)
+            const aMoving = a.moveDir !== 0 || a.moveDirY !== 0;
+            const bMoving = b.moveDir !== 0 || b.moveDirY !== 0;
+            if (!aMoving && !bMoving)
                 continue;
 
-            const overlapY = min(a.pos.y + a.size.y / 2, b.pos.y + b.size.y / 2)
-                - max(a.pos.y - a.size.y / 2, b.pos.y - b.size.y / 2);
-            const gapX = abs(b.pos.x - a.pos.x) - (a.size.x + b.size.x) / 2;
-            if (overlapY > ball.size * 0.25 && gapX < ball.size - 0.02)
-            {
-                const minX = min(a.pos.x, b.pos.x);
-                const maxX = max(a.pos.x, b.pos.x);
-                if (ball.pos.x >= minX && ball.pos.x <= maxX)
-                    return 'x';
-            }
+            // Horizontal vise: left brick's right face vs right brick's left face
+            const left = a.pos.x <= b.pos.x ? a : b;
+            const right = a.pos.x <= b.pos.x ? b : a;
+            const leftEdge = left.pos.x + left.size.x * 0.5;
+            const rightEdge = right.pos.x - right.size.x * 0.5;
+            const gapX = rightEdge - leftEdge;
+            const spanBottom = max(left.pos.y - left.size.y * 0.5, right.pos.y - right.size.y * 0.5);
+            const spanTop = min(left.pos.y + left.size.y * 0.5, right.pos.y + right.size.y * 0.5);
+            const overlapY = spanTop - spanBottom;
+            const closingX = (left.moveDir - right.moveDir) * MOVING_BRICK_SPEED;
 
-            const overlapX = min(a.pos.x + a.size.x / 2, b.pos.x + b.size.x / 2)
-                - max(a.pos.x - a.size.x / 2, b.pos.x - b.size.x / 2);
-            const gapY = abs(b.pos.y - a.pos.y) - (a.size.y + b.size.y) / 2;
-            if (overlapX > ball.size * 0.25 && gapY < ball.size - 0.02)
-            {
-                const minY = min(a.pos.y, b.pos.y);
-                const maxY = max(a.pos.y, b.pos.y);
-                if (ball.pos.y >= minY && ball.pos.y <= maxY)
-                    return 'y';
-            }
+            if (gapX > 0.001
+                && gapX < maxGap
+                && overlapY > halfB
+                && ball.pos.x > leftEdge
+                && ball.pos.x < rightEdge
+                && ball.pos.y >= spanBottom
+                && ball.pos.y <= spanTop
+                && closingX > 0)
+                return 'x';
+
+            // Vertical vise: bottom brick's top face vs top brick's bottom face
+            const bottom = a.pos.y <= b.pos.y ? a : b;
+            const top = a.pos.y <= b.pos.y ? b : a;
+            const bottomEdge = bottom.pos.y + bottom.size.y * 0.5;
+            const topEdge = top.pos.y - top.size.y * 0.5;
+            const gapY = topEdge - bottomEdge;
+            const spanLeft = max(bottom.pos.x - bottom.size.x * 0.5, top.pos.x - top.size.x * 0.5);
+            const spanRight = min(bottom.pos.x + bottom.size.x * 0.5, top.x + top.size.x * 0.5);
+            const overlapX = spanRight - spanLeft;
+            const closingY = (bottom.moveDirY - top.moveDirY) * MOVING_BRICK_SPEED;
+
+            if (gapY > 0.001
+                && gapY < maxGap
+                && overlapX > halfB
+                && ball.pos.y > bottomEdge
+                && ball.pos.y < topEdge
+                && ball.pos.x >= spanLeft
+                && ball.pos.x <= spanRight
+                && closingY > 0)
+                return 'y';
         }
     }
     return '';
@@ -3162,48 +3226,6 @@ function updateBalls(dt)
             // Clear trail so it doesn't sit frozen mid-air while the ball
             // rides the paddle.
             ball.trail.length = 0;
-            continue;
-        }
-
-        const crushAxis = getBallCrushAxis(ball);
-        if (crushAxis)
-        {
-            const popColor =
-                fireballTimer > 0 ? hsl(.07, 1, .6) :
-                slowTimer     > 0 ? hsl(.50, .9, .7) :
-                                    hsl(.12, .9, .6);
-            addShatter({ pos: ball.pos, size: vec2(ball.size), color: popColor });
-            new ParticleEmitter(
-                ball.pos, 0,
-                vec2(ball.size * .8),
-                .05,
-                500,
-                PI,
-                undefined,
-                popColor, popColor,
-                new Color(popColor.r, popColor.g, popColor.b, 0),
-                new Color(popColor.r, popColor.g, popColor.b, 0),
-                .6,
-                .3, .05,
-                .2,
-                0,
-                .92,
-                1,
-                .1,
-                PI,
-                .1,
-                .5,
-                false,
-                true,
-            );
-            ball.popState = 'falling';
-            ball.popAxis = crushAxis;
-            ball.popTimer = 0;
-            ball.vel = vec2(ball.vel.x * 0.1, -11);
-            ball.portalLockChar = '';
-            ball.trail.length = 0;
-            addScreenShake(.12, .14);
-            sfxLose.play();
             continue;
         }
         if (ball.portalCooldown > 0)
@@ -3379,14 +3401,16 @@ function updateBalls(dt)
                 damageBrick(b);
                 continue;
             }
-
-
             resolveBallRect(ball, b.pos, b.size);
             damageBrick(b);
             ball.pierceLeft = strengthStacks;
             ball.vel = ball.vel.normalize(effectiveSpeed);
             break;
         }
+
+        const crushAxis = getBallCrushAxis(ball);
+        if (crushAxis)
+            triggerBallPop(ball, crushAxis);
     }
 
     // remove balls that fell out
