@@ -48,11 +48,29 @@ cameraScale = 32;
 const levelSize = vec2(38, 20);
 
 // brick types
+// brick types
 const BRICK_NORMAL      = 0;
 const BRICK_TOUGH       = 1; // takes 2 hits to break
 const BRICK_UNBREAKABLE = 2; // cannot be destroyed
+const BRICK_PORTAL      = 3; // {}/[]/() concentric-rect teleporters
+const BRICK_GRAVITY     = 4; // '*' gravity well (pulls balls inward)
+const BRICK_HEAL        = 5; // 'h' 3-hit self-healing brick
+const BRICK_BOMB        = 6; // '@' explodes adjacent 3x3 bricks
 
-const BRICK_SCORE = [100, 200, 0]; // indexed by type
+const BRICK_SCORE =; // indexed by type
+
+const PORTAL_PAIRS = {
+    '{': { mate: '}', color: hsl(.34, .85, .50) }, // green
+    '}': { mate: '{', color: hsl(.34, .85, .50) },
+    '[': { mate: ']', color: hsl(.60, .90, .58) }, // blue
+    ']': { mate: '[', color: hsl(.60, .90, .58) },
+    '(': { mate: ')', color: hsl(.14, .95, .60) }, // yellow
+    ')': { mate: '(', color: hsl(.14, .95, .60) },
+};
+const HEAL_DELAY = 4.5; // seconds after last hit before regenerating 1 HP
+const GRAVITY_WELL_RADIUS = 6.5;
+const GRAVITY_WELL_PULL = 28;
+const PORTAL_COOLDOWN = 0.25;
 
 // Explicit colors for normal (1-hit) bricks; 'n' still uses the row gradient.
 const BRICK_COLOR_MAP = {
@@ -669,6 +687,17 @@ function buildLevel()
     const rows = layout.length;
     const brickSize = vec2(2, 1);
 
+    function classifyBrickChar(ch, rowT)
+    {
+        if (ch === 's') return { type: BRICK_TOUGH, hp: 2, color: BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, rowT), .9, .6) };
+        if (ch === 'g') return { type: BRICK_UNBREAKABLE, hp: Infinity, color: hsl(.06, .14, .44) };
+        if (PORTAL_PAIRS[ch]) return { type: BRICK_PORTAL, hp: Infinity, color: PORTAL_PAIRS[ch].color };
+        if (ch === '*') return { type: BRICK_GRAVITY, hp: Infinity, color: hsl(.75, .75, .52) };
+        if (ch === 'h') return { type: BRICK_HEAL, hp: 3, color: hsl(.46, .72, .48) };
+        if (ch === '@') return { type: BRICK_BOMB, hp: 1, color: hsl(.03, .92, .45) };
+        return { type: BRICK_NORMAL, hp: 1, color: BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, rowT), .9, .6) };
+    }
+
     for (let r = 0; r < rows; ++r)
     {
         const row = layout[r];
@@ -679,7 +708,7 @@ function buildLevel()
         while (c < row.length)
         {
             const ch = row[c];
-            if (ch === '.' || ch === ' ' || ch === '>')
+            if (ch === '.' || ch === ' ' || ch === '>' || ch === '^' || ch === '|')
             {
                 c++;
                 continue;
@@ -697,73 +726,88 @@ function buildLevel()
                 if (c >= row.length)
                     break;
                 const bch = row[c];
-                if (bch === '.' || bch === ' ' || bch === '>')
+                if (bch === '.' || bch === ' ' || bch === '>' || bch === '^' || bch === '|')
                     continue;
 
                 const startCol = c - leftSteps;
                 const endCol = c;
                 const x = PLAY_LEFT + c * 2;
-                let type = BRICK_NORMAL, hp = 1;
-                if (bch === 's') { type = BRICK_TOUGH; hp = 2; }
-                else if (bch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
+                const meta = classifyBrickChar(bch, t);
 
                 bricks.push({
                     pos: vec2(x, y),
                     size: brickSize,
-                    color: BRICK_COLOR_MAP[bch] || hsl(lerp(.1, .6, t), .9, .6),
+                    color: meta.color,
                     ch: bch,
                     alive: true,
                     special: false,
                     dropType: '',
-                    type,
-                    hp,
-                    maxHp: hp,
+                    type: meta.type,
+                    hp: meta.hp,
+                    maxHp: meta.hp,
+                    healTimer: 0,
                     moveMinX: PLAY_LEFT + startCol * 2,
                     moveMaxX: PLAY_LEFT + endCol * 2,
                     moveDir: -1,
+                    moveMinY: y,
+                    moveMaxY: y,
+                    moveDirY: 0,
                 });
                 c++;
                 continue;
             }
 
-            // Trailing '>' markers slide this brick across its own cell + all contiguous '>' cells
+            // Trailing '>', '^', or '|' markers slide this brick horizontally or vertically
             const startCol = c;
             let rightSteps = 0;
             while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
                 rightSteps++;
-            const endCol = startCol + rightSteps;
-            const x = PLAY_LEFT + startCol * 2;
+            let upSteps = 0;
+            if (!rightSteps)
+                while (c + 1 + upSteps < row.length && row[c + 1 + upSteps] === '^')
+                    upSteps++;
+            let downSteps = 0;
+            if (!rightSteps && !upSteps)
+                while (c + 1 + downSteps < row.length && row[c + 1 + downSteps] === '|')
+                    downSteps++;
 
-            let type = BRICK_NORMAL, hp = 1;
-            if (ch === 's') { type = BRICK_TOUGH; hp = 2; }
-            else if (ch === 'g') { type = BRICK_UNBREAKABLE; hp = Infinity; }
+            const span = rightSteps || upSteps || downSteps;
+            const endCol = startCol + span;
+            const x = PLAY_LEFT + startCol * 2;
+            const meta = classifyBrickChar(ch, t);
 
             bricks.push({
                 pos: vec2(x, y),
                 size: brickSize,
-                color: BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, t), .9, .6),
+                color: meta.color,
                 ch,
                 alive: true,
                 special: false,
                 dropType: '',
-                type,
-                hp,
-                maxHp: hp,
+                type: meta.type,
+                hp: meta.hp,
+                maxHp: meta.hp,
+                healTimer: 0,
                 moveMinX: PLAY_LEFT + startCol * 2,
-                moveMaxX: PLAY_LEFT + endCol * 2,
-
+                moveMaxX: PLAY_LEFT + (startCol + rightSteps) * 2,
                 moveDir: rightSteps > 0 ? 1 : 0,
+                moveMinY: downSteps > 0 ? y - downSteps : y,
+                moveMaxY: upSteps > 0 ? y + upSteps : y,
+                moveDirY: upSteps > 0 ? 1 : (downSteps > 0 ? -1 : 0),
             });
             c = endCol + 1;
         }
     }
 
-    // Specials: 4 + level + (wave-1)*2, capped at 16; pick from non-gold bricks.
+    // Specials: 4 + level + (wave-1)*2, capped at 16; pick from standard breakable bricks.
     const targetSpecials = min(16, 4 + level + (wave - 1) * 2);
     const idx = [];
     for (let i = 0; i < bricks.length; ++i)
-        if (bricks[i].type !== BRICK_UNBREAKABLE)
+    {
+        const bt = bricks[i].type;
+        if (bt === BRICK_NORMAL || bt === BRICK_TOUGH || bt === BRICK_HEAL)
             idx.push(i);
+    }
 
     // Fisher-Yates with engine RNG
     for (let i = idx.length - 1; i > 0; --i)
@@ -845,12 +889,33 @@ function enqueueVirusNeighbors(origin, seedChain)
 
 function isReinforcedBrick(brick)
 {
-    return brick.type === BRICK_UNBREAKABLE || brick.moveDir !== 0;
+    return brick.type === BRICK_UNBREAKABLE || brick.moveDir !== 0 || brick.moveDirY !== 0;
+}
+
+function detonateBombBrick(origin)
+{
+    const col = Math.round((origin.pos.x - PLAY_LEFT) / 2);
+    const row = Math.round(levelSize.y - origin.pos.y);
+    addScreenShake(.22, .24);
+    for (const other of bricks)
+    {
+        if (!other.alive || other === origin) continue;
+        if (other.type === BRICK_PORTAL || other.type === BRICK_GRAVITY) continue;
+        const bc = Math.round((other.pos.x - PLAY_LEFT) / 2);
+        const br = Math.round(levelSize.y - other.pos.y);
+        if (abs(bc - col) <= 1 && abs(br - row) <= 1)
+        {
+            other.hp = 1;
+            damageBrick(other);
+        }
+    }
 }
 
 // Returns true if the brick was destroyed this call.
 function damageBrick(brick, fromVirus = false, virusChain = false)
 {
+    if (brick.type === BRICK_PORTAL || brick.type === BRICK_GRAVITY)
+        return false;
     if (isReinforcedBrick(brick) && strengthStacks < G_BREAK_STRENGTH)
     {
         sfxBounce.play();
@@ -863,6 +928,8 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     }
 
     brick.hp--;
+    if (brick.type === BRICK_HEAL && brick.hp > 0)
+        brick.healTimer = HEAL_DELAY;
     if (brick.hp > 0)
     {
         sfxBounce.play();
@@ -870,6 +937,8 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     }
 
     brick.alive = false;
+    if (brick.type === BRICK_BOMB)
+        detonateBombBrick(brick);
 
     if (!fromVirus && virusTimer > 0)
         enqueueVirusNeighbors(brick, true);
@@ -2115,9 +2184,9 @@ function gameUpdate()
     updateBullets(dt);
     updateBalls(dt);
 
-    // level clear check (unbreakable bricks don't count — only breakable ones)
+    // level clear check (unbreakable, portal, and gravity fixtures don't block clear)
     for (const b of bricks)
-        if (b.alive && b.type !== BRICK_UNBREAKABLE)
+        if (b.alive && b.type !== BRICK_UNBREAKABLE && b.type !== BRICK_PORTAL && b.type !== BRICK_GRAVITY)
             return;
 
     if (hasPowerupsAbovePaddle())
@@ -2157,19 +2226,46 @@ function updateMovingBricks(dt)
 {
     for (const b of bricks)
     {
-        if (!b.alive || !b.moveDir || b.moveMaxX <= b.moveMinX)
-            continue;
+        if (!b.alive) continue;
 
-        b.pos.x += b.moveDir * MOVING_BRICK_SPEED * dt;
-        if (b.pos.x >= b.moveMaxX)
+        if (b.type === BRICK_HEAL && b.hp < b.maxHp)
         {
-            b.pos.x = b.moveMaxX;
-            b.moveDir = -1;
+            b.healTimer -= dt;
+            if (b.healTimer <= 0)
+            {
+                b.hp = min(b.maxHp, b.hp + 1);
+                b.healTimer = b.hp < b.maxHp ? HEAL_DELAY : 0;
+            }
         }
-        else if (b.pos.x <= b.moveMinX)
+
+        if (b.moveDir && b.moveMaxX > b.moveMinX)
         {
-            b.pos.x = b.moveMinX;
-            b.moveDir = 1;
+            b.pos.x += b.moveDir * MOVING_BRICK_SPEED * dt;
+            if (b.pos.x >= b.moveMaxX)
+            {
+                b.pos.x = b.moveMaxX;
+                b.moveDir = -1;
+            }
+            else if (b.pos.x <= b.moveMinX)
+            {
+                b.pos.x = b.moveMinX;
+                b.moveDir = 1;
+            }
+        }
+
+        if (b.moveDirY && b.moveMaxY > b.moveMinY)
+        {
+            b.pos.y += b.moveDirY * MOVING_BRICK_SPEED * dt;
+            if (b.pos.y >= b.moveMaxY)
+            {
+                b.pos.y = b.moveMaxY;
+                b.moveDirY = -1;
+            }
+            else if (b.pos.y <= b.moveMinY)
+            {
+                b.pos.y = b.moveMinY;
+                b.moveDirY = 1;
+            }
         }
     }
 }
@@ -2348,9 +2444,24 @@ function updateBalls(dt)
             ball.trail.length = 0;
             continue;
         }
+      
+        if (ball.portalCooldown > 0)
+            ball.portalCooldown = max(0, ball.portalCooldown - dt);
 
         const effectiveSpeed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
+        for (const gw of bricks)
+        {
+            if (!gw.alive || gw.type !== BRICK_GRAVITY) continue;
+            const pullVec = gw.pos.subtract(ball.pos);
+            const dist = pullVec.length();
+            if (dist > 0.25 && dist < GRAVITY_WELL_RADIUS)
+            {
+                const strength = (1 - dist / GRAVITY_WELL_RADIUS) * GRAVITY_WELL_PULL * dt;
+                ball.vel = ball.vel.add(pullVec.normalize(strength));
+            }
+        }
         if (brainUpgrade > 0)
+
         {
             for (const p of powerups)
             {
@@ -2460,6 +2571,27 @@ function updateBalls(dt)
             if (!b.alive) continue;
             if (!isOverlapping(ball.pos, vec2(ball.size), b.pos, b.size))
                 continue;
+
+            if (b.type === BRICK_GRAVITY)
+                continue;
+
+            if (b.type === BRICK_PORTAL)
+            {
+                if (!(ball.portalCooldown > 0))
+                {
+                    const mateChar = PORTAL_PAIRS[b.ch].mate;
+                    const exits = bricks.filter(other => other.alive && other.type === BRICK_PORTAL && other.ch === mateChar);
+                    if (exits.length)
+                    {
+                        const dest = exits[randInt(exits.length)];
+                        ball.pos = dest.pos.copy();
+                        ball.portalCooldown = PORTAL_COOLDOWN;
+                        ball.trail.length = 0;
+                        sfxPower.play();
+                    }
+                }
+                break;
+            }
           
             const reinforcedLocked = isReinforcedBrick(b) && strengthStacks < G_BREAK_STRENGTH;
             if (fireballTimer > 0 && !reinforcedLocked)
@@ -2603,7 +2735,43 @@ function gameRender()
     {
         if (!b.alive) continue;
 
-        if (b.type === BRICK_UNBREAKABLE)
+        if (b.type === BRICK_PORTAL)
+        {
+            const pCol = b.color;
+            drawRect(b.pos, b.size, shade(pCol, .35));
+            drawRect(b.pos, b.size.scale(.82), pCol);
+            drawRect(b.pos, b.size.scale(.60), rgb(.04, .04, .05));
+            drawRect(b.pos, b.size.scale(.38), shade(pCol, 1.25));
+            drawRect(b.pos, b.size.scale(.16), rgb(.04, .04, .05));
+        }
+        else if (b.type === BRICK_GRAVITY)
+        {
+            const pulse = 1 + .08 * sin(time * 5 + b.pos.x);
+            drawRect(b.pos, b.size, hsl(.75, .55, .18));
+            drawRect(b.pos, b.size.scale(.72 * pulse), hsl(.75, .75, .42, .65));
+            drawTile(b.pos, vec2(.55 * pulse), icons.circle, hsl(.78, .9, .75));
+            drawTile(b.pos, vec2(.24), icons.circle, rgb(.03, .02, .05));
+        }
+        else if (b.type === BRICK_HEAL)
+        {
+            drawBeveled(b.pos, b.size, shade(b.color, .45 + .2 * b.hp));
+            for (let i = 0; i < b.maxHp; ++i)
+            {
+                const px = b.pos.x + (i - 1) * .45;
+                drawRect(vec2(px, b.pos.y + .06), vec2(.26, .22), i < b.hp ? hsl(.42, .95, .72) : rgb(.08, .08, .08));
+            }
+            if (b.hp < b.maxHp && b.healTimer > 0)
+            {
+                const frac = clamp(1 - b.healTimer / HEAL_DELAY, 0, 1);
+                drawRect(b.pos.add(vec2(0, -.3)), vec2((b.size.x - .3) * frac, .09), hsl(.36, .95, .65));
+            }
+        }
+        else if (b.type === BRICK_BOMB)
+        {
+            drawBeveled(b.pos, b.size, b.color);
+            drawText('💣', b.pos, .85, hsl(0, 0, 1), 0, undefined, 'center');
+        }
+        else if (b.type === BRICK_UNBREAKABLE)
         {
             drawBeveled(b.pos, b.size, hsl(0, 0, .6));
         }
