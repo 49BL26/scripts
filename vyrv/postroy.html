@@ -240,6 +240,10 @@
     <input id="dropsInput" type="text" placeholder="Blank = all, ! = none, e.g. WMLPGC">
     <div class="sub">Leave blank for default drops, type <code>!</code> for none, or letters like <code>WMLPGC</code>.</div>
 
+    <h2>Explicit Drops (<code>+</code> line)</h2>
+    <input id="explicitDropsInput" type="text" placeholder="Guaranteed drops, e.g. PPPHD">
+    <div class="sub">Repeats guarantee multiple copies (e.g. <code>PPPHD</code> adds 3 Strength, 1 Hidey Hole, 1 Shovel).</div>
+
     <h2>Raw Cell Preview</h2>
     <textarea id="rawPreview" readonly></textarea>
   </section>
@@ -383,11 +387,12 @@ const ctx = canvas.getContext('2d');
 const statusText = document.getElementById('statusText');
 const rawPreview = document.getElementById('rawPreview');
 const dropsInput = document.getElementById('dropsInput');
+const explicitDropsInput = document.getElementById('explicitDropsInput');
 const rowCountInput = document.getElementById('rowCount');
 const campaignNumInput = document.getElementById('campaignNum');
 
 function cloneLevel(lv) {
-  return { rows: lv.rows.slice(), drops: lv.drops || '' };
+  return { rows: lv.rows.slice(), drops: lv.drops || '', explicitDrops: lv.explicitDrops || '' };
 }
 
 function snapshot() {
@@ -449,6 +454,8 @@ function exportLevelEntries(lv) {
   const d = (lv.drops || '').trim();
   if (d === '!') out.push('!');
   else if (d.length > 0) out.push('!' + d.replace(/^!+/, '').toUpperCase());
+  const ex = (lv.explicitDrops || '').trim().replace(/^\++/, '').toUpperCase();
+  if (ex.length > 0) out.push('+' + ex);
   return out;
 }
 
@@ -518,6 +525,7 @@ function render() {
   const bInfo = BRUSH_MAP[brush];
   statusText.textContent = `Cell ${activeIdx + 1}/${levels.length} · Brush: ${brush} (${bInfo ? bInfo.label : brush}) · Last cell: ${lastTargetChar}`;
   dropsInput.value = lv.drops || '';
+  explicitDropsInput.value = lv.explicitDrops || '';
   rowCountInput.value = lv.rows.length;
   rawPreview.value = JSON.stringify(exportLevelEntries(lv), null, 2);
   renderLevelList();
@@ -529,7 +537,10 @@ function renderLevelList() {
   levels.forEach((lv, i) => {
     const el = document.createElement('div');
     el.className = 'level-item' + (i === activeIdx ? ' active' : '');
-    el.textContent = `Cell ${i + 1} (${lv.rows.length} rows${lv.drops ? ', !' + lv.drops.replace(/^!+/, '') : ''})`;
+    const tags = new Array();
+    if (lv.drops) tags.push('!' + lv.drops.replace(/^!+/, ''));
+    if (lv.explicitDrops) tags.push('+' + lv.explicitDrops.replace(/^\++/, ''));
+    el.textContent = `Cell ${i + 1} (${lv.rows.length} rows${tags.length ? ', ' + tags.join(' ') : ''})`;
     el.onclick = () => { activeIdx = i; render(); };
     list.appendChild(el);
   });
@@ -681,6 +692,12 @@ dropsInput.addEventListener('input', () => {
   renderLevelList();
 });
 
+explicitDropsInput.addEventListener('input', () => {
+  currentLevel().explicitDrops = explicitDropsInput.value.trim();
+  rawPreview.value = JSON.stringify(exportLevelEntries(currentLevel()), null, 2);
+  renderLevelList();
+});
+
 document.getElementById('btnAddLevel').onclick = () => {
   if (levels.length >= MAX_LEVELS) return;
   snapshot();
@@ -766,11 +783,22 @@ document.getElementById('fileInput').addEventListener('change', async e => {
     const raw = Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : new Array());
     const imported = raw.slice(0, MAX_LEVELS).map(entry => {
       const arr = Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : new Array());
-      const last = arr[arr.length - 1];
-      if (typeof last === 'string' && last.trimStart().startsWith('!')) {
-        return { rows: arr.slice(0, -1).map(normalizeRow), drops: last.trim() };
+      let end = arr.length;
+      let drops = '';
+      let explicitDrops = '';
+      while (end > 0 && typeof arr[end - 1] === 'string') {
+        const line = arr[end - 1].trim();
+        if (line.startsWith('!')) {
+          drops = line;
+          end--;
+        } else if (line.startsWith('+')) {
+          explicitDrops = line.replace(/^\++/, '');
+          end--;
+        } else {
+          break;
+        }
       }
-      return { rows: arr.map(normalizeRow), drops: '' };
+      return { rows: arr.slice(0, end).map(normalizeRow), drops, explicitDrops };
     }).filter(lv => lv.rows.length > 0);
     if (imported.length) {
       snapshot();
