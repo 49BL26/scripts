@@ -3230,10 +3230,10 @@ function buildCircuitWaypoints(layout, startR, startC)
         const ccw = (dirIdx + 3) % 4;
         const cw = (dirIdx + 1) % 4;
         if (tile === 'x')
-            return new Array(ccw);
+            return Array.of(ccw);
         if (tile === '+')
-            return new Array(cw);
-        return new Array(dirIdx, ccw, cw);
+            return Array.of(cw);
+        return Array.of(dirIdx, ccw, cw);
     };
 
     const findClosedLoop = initDir =>
