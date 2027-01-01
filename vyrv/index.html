@@ -221,6 +221,41 @@ let strengthStacks = 0; // incremented by P (💪)
 let brainUpgrade = 0; // 0 or 1 from N (🧠); max +1, affects bots and balls
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
+let keyCount = 0; // each K (🗝) unlocks keyedRows on the next keyed cell
+let arcStats = {
+    cycles: 0,
+    quotaEarned: 0,
+    maxCombo: 0,
+    maxMultiball: 1,
+    nudgedInArc: false,
+    nudgedInLevel: false,
+    botUsedInArc: false,
+    botUsedInLevel: false,
+    arcElapsed: 0,
+    levelElapsed: 0,
+    breakoutHit: false,
+    completedFinal: false,
+    purged: {},
+};
+
+function resetArcStats()
+{
+    arcStats = {
+        cycles: 0,
+        quotaEarned: 0,
+        maxCombo: 0,
+        maxMultiball: balls.length || 1,
+        nudgedInArc: false,
+        nudgedInLevel: false,
+        botUsedInArc: bots.length > 0,
+        botUsedInLevel: bots.length > 0,
+        arcElapsed: 0,
+        levelElapsed: 0,
+        breakoutHit: false,
+        completedFinal: false,
+        purged: {},
+    };
+}
 let hiddenPowerups = []; // [{ id, level }] kept across resets/levels until a guard wipes them
 let autoStowPrefs = {}; // { [id]: { enabled: bool, level: number } }
 let hideBudgetRemaining = 0;
@@ -260,8 +295,50 @@ let slowTimer = 0;
 let wingsTimer = 0;
 let virusTimer = 0; // next hit arms monoculture spread
 let nudgeCooldown = 0;
+const MIN_LEVELS_PER_ARC = 5;
+const MAX_LEVELS_PER_ARC = 25;
 let campaignIndex = Math.max(1, parseInt(new URLSearchParams(location.search).get('campaign') || '1', 10) || 1);
-let activeLevels = LEVELS.slice();
+let activeArcs = new Array({
+    name: '',
+    anthem: '',
+    bpm: 0,
+    flavorText: new Array(),
+    levels: LEVELS.slice(),
+});
+let arcIndex = 0; // 0-based index into activeArcs
+let activeLevels = activeArcs[0].levels;
+
+function currentArc()
+{
+    return activeArcs[arcIndex] || activeArcs[0];
+}
+
+function resolveActiveAnthem()
+{
+    const arc = currentArc();
+    const spec = arc ? arc.anthem : '';
+    if (Array.isArray(spec) && spec.length > 0)
+    {
+        return {
+            name: arc.name ? `${arc.name} custom anthem` : 'Custom arc anthem',
+            notes: spec,
+            bpm: Number(arc.bpm) > 0 ? Number(arc.bpm) : ANTHEM_BPM,
+        };
+    }
+    if (spec === 'soviet' || (!spec && regime === 'gulag'))
+    {
+        return {
+            name: 'State Anthem of the Soviet Union (C major, 76 BPM)',
+            notes: SOVIET_ANTHEM_NOTES,
+            bpm: Number(arc && arc.bpm) > 0 ? Number(arc.bpm) : SOVIET_ANTHEM_BPM,
+        };
+    }
+    return {
+        name: 'God Save the Tsar! (F major, 88 BPM)',
+        notes: ANTHEM_NOTES,
+        bpm: Number(arc && arc.bpm) > 0 ? Number(arc.bpm) : ANTHEM_BPM,
+    };
+}
 
 
 // demo/attract mode: counts down after game over before auto-restarting,
@@ -343,15 +420,13 @@ function updateAnthem(dt)
     anthemTimer -= dt;
     if (anthemTimer > 0) return;
 
-    const notes = regime === 'gulag' ? SOVIET_ANTHEM_NOTES : ANTHEM_NOTES;
-    const bpm = regime === 'gulag' ? SOVIET_ANTHEM_BPM : ANTHEM_BPM;
-    const [midi, beats] = notes[anthemIdx % notes.length];
-    const durSec = beats * (60 / bpm);
+    const track = resolveActiveAnthem();
+    const [midi, beats] = track.notes[anthemIdx % track.notes.length];
+    const durSec = beats * (60 / track.bpm);
     playAnthemNote(midi, durSec);
     anthemTimer = durSec;
-    anthemIdx = (anthemIdx + 1) % notes.length;
+    anthemIdx = (anthemIdx + 1) % track.notes.length;
 }
-
 
 // default-atlas icon map (name -> TileInfo), tinted per draw
 let icons;
@@ -461,6 +536,8 @@ function nudgeBalls()
     if (moved)
     {
         nudgeCooldown = NUDGE_COOLDOWN;
+        arcStats.nudgedInArc = true;
+        arcStats.nudgedInLevel = true;
         addScreenShake(.05, .08);
         sfxBounce.play();
     }
@@ -524,6 +601,7 @@ function powerupColor(type)
         case 'C': return hsl(.13, .85, .52); // champagne gold (bribe bottle)
         case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
         case 'N': return hsl(.88, .78, .72); // brain pink-violet (bot + ball AI)
+        case 'K': return hsl(.13, .95, .66); // brass key gold (unlocks alternate cell)
         case '1': return hsl(.85, .9, .65);  // pink (1UP)
         default:  return hsl(0, 0, .8);
     }
@@ -546,6 +624,7 @@ const POWERUP_EMOJI = {
     C: '🍾', // Bribe bottle (cancels 1 guard)
     G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
     N: '🧠', // +1 AI upgrade: adjacent smart bot + ball repelled from falling G
+    K: '🗝', // Unlocks alternate keyed layout on keyed cells
     '1': '❤️', // 1UP
 
 };
@@ -669,30 +748,103 @@ function generateGauntletLayout()
     return grid.map(row => row.join(''));
 }
 
+function normalizeFlavorList(val)
+{
+    if (Array.isArray(val))
+        return val.map(s => String(s || '').trim()).filter(Boolean);
+    if (typeof val === 'string' && val.trim())
+        return new Array(val.trim());
+    return new Array();
+}
+
+function normalizeLevelEntry(entry)
+{
+    if (Array.isArray(entry) && entry.length > 0)
+        return { rows: entry, keyedRows: null };
+    if (entry && Array.isArray(entry.rows) && entry.rows.length > 0)
+    {
+        const keyed = Array.isArray(entry.keyedRows) && entry.keyedRows.length > 0
+            ? entry.keyedRows
+            : (Array.isArray(entry.alternateRows) && entry.alternateRows.length > 0 ? entry.alternateRows : null);
+        return { rows: entry.rows, keyedRows: keyed };
+    }
+    return null;
+}
+
+function parseCampaignData(data)
+{
+    if (data && Array.isArray(data.arcs) && data.arcs.length > 0)
+    {
+        const arcs = data.arcs.map((arc, idx) =>
+        {
+            const rawLv = Array.isArray(arc?.levels) ? arc.levels : new Array();
+            const parsedLv = rawLv
+                .slice(0, MAX_LEVELS_PER_ARC)
+                .map(normalizeLevelEntry)
+                .filter(Boolean);
+            const winConditions = Array.isArray(arc?.winConditions) && arc.winConditions.length > 0
+                ? arc.winConditions
+                : new Array({ type: 'complete' });
+            return {
+                name: typeof arc?.name === 'string' && arc.name.trim() ? arc.name.trim() : `Arc ${idx + 1}`,
+                anthem: arc?.anthem || '',
+                bpm: Number(arc?.bpm) || 0,
+                flavorText: normalizeFlavorList(arc?.flavorText),
+                winConditions,
+                levels: parsedLv,
+            };
+        }).filter(arc => arc.levels.length > 0);
+        if (arcs.length > 0)
+            return arcs;
+    }
+
+    const raw = Array.isArray(data)
+        ? data
+        : (Array.isArray(data?.levels) ? data.levels : (Array.isArray(data?.rows) ? new Array(data.rows) : new Array()));
+
+    const parsed = raw.length && raw.every(item => typeof item === 'string')
+        ? new Array(raw)
+        : raw
+            .slice(0, MAX_CAMPAIGN_LEVELS)
+            .map(entry => Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : null))
+            .filter(rows => rows && rows.length > 0);
+
+    if (!parsed.length)
+        return null;
+
+    return new Array({
+        name: typeof data?.name === 'string' ? data.name.trim() : '',
+        anthem: data?.anthem || '',
+        bpm: Number(data?.bpm) || 0,
+        flavorText: normalizeFlavorList(data?.flavorText),
+        levels: parsed,
+    });
+}
+
 async function loadCampaignLevels(num = campaignIndex)
 {
     try
     {
         const res = await fetch(`campaign${num}.json`, { cache: 'no-store' });
         if (!res.ok) return;
-        const data = await res.json();
-        const raw = Array.isArray(data) ? data : (Array.isArray(data.levels) ? data.levels : []);
-        const parsed = raw
-            .slice(0, MAX_CAMPAIGN_LEVELS)
-            .map(entry => Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : null))
-            .filter(rows => rows && rows.length > 0);
-        if (parsed.length)
-            activeLevels = parsed;
+        const parsedArcs = parseCampaignData(await res.json());
+        if (parsedArcs && parsedArcs.length)
+        {
+            activeArcs = parsedArcs;
+            arcIndex = 0;
+            activeLevels = activeArcs[0].levels;
+        }
     }
     catch (_)
     {
         // Keep built-in LEVELS when campaignN.json is absent
     }
 }
+
 const ALL_DROP_WEIGHTS = [
     ['W', 17], ['M', 12], ['T', 9], ['L', 9], ['F', 7],
     ['S', 7],  ['B', 7],  ['A', 6], ['U', 5], ['V', 4],
-    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['1', 1],
+    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['K', 3], ['1', 1],
 ];
 
 function splitLevelAndAllowedDrops(rawLayout)
@@ -729,7 +881,13 @@ function buildLevel()
 {
     bricks.length = 0;
 
-    const rawLayout = activeLevels[(level - 1) % activeLevels.length];
+    const entry = activeLevels[(level - 1) % activeLevels.length];
+    let rawLayout = Array.isArray(entry) ? entry : entry.rows;
+    if (!Array.isArray(entry) && entry.keyedRows && keyCount > 0)
+    {
+        keyCount--;
+        rawLayout = entry.keyedRows;
+    }
     const { rowsLayout: layout, allowedDrops, explicitDrops } = splitLevelAndAllowedDrops(rawLayout);
     const rows = layout.length;
     const brickSize = vec2(2, 1);
@@ -1048,9 +1206,14 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     // Combo: pre-increment so combo represents the *count* of consecutive
     // breaks. First break = x1 (no banner, no float text). Second = x2, etc.
     combo++;
+    arcStats.maxCombo = max(arcStats.maxCombo, combo);
+    const chKey = brick.ch || '';
+    if (chKey)
+        arcStats.purged[chKey] = (arcStats.purged[chKey] || 0) + 1;
     const base = BRICK_SCORE[brick.type];
     const gained = base * combo;
     score += gained;
+    arcStats.quotaEarned += gained;
     sfxBrick.play();
     spawnPowerupFromBrick(brick);
 
@@ -1104,6 +1267,8 @@ function applyPowerup(type)
     else if (type === 'S') slowTimer = SLOW_DURATION;
     else if (type === 'B')
     {
+        arcStats.botUsedInArc = true;
+        arcStats.botUsedInLevel = true;
         if (bots.length < maxBotCount())
         {
             bots.push({
@@ -1158,6 +1323,10 @@ function applyPowerup(type)
     else if (type === 'N')
     {
         brainUpgrade = 1;
+    }
+    else if (type === 'K')
+    {
+        keyCount++;
     }
     else if (type === 'G')
     {
@@ -1352,13 +1521,95 @@ function resetRunState(preserveHidden = false)
     applyPaddleWidth();
 }
 
+function checkObtainRule(rule)
+{
+    const target = Number(rule.count ?? rule.level ?? 1);
+    const rawItem = String(rule.item || '').trim();
+    const key = rawItem.toLowerCase();
+
+    if (rule.stash)
+    {
+        const idMap = { bottle: 'C', hideyhole: 'H', key: 'K' };
+        const lookupId = idMap[key] || rawItem.toUpperCase();
+        const found = hiddenPowerups.find(h => h.id === lookupId);
+        return Boolean(found && found.level >= target);
+    }
+
+    if (key === 'bottle' || rawItem === 'C') return bribeBottles >= target;
+    if (key === 'hideyhole' || key === 'hidey_hole' || rawItem === 'H') return (1 + hideyHoleBonus) >= target;
+    if (key === 'key' || rawItem === 'K') return keyCount >= target;
+    if (rawItem === 'P') return strengthStacks >= target;
+    if (rawItem === 'U') return stackCapBonus >= target;
+    if (rawItem === 'N') return brainUpgrade >= target;
+    if (rawItem === 'B') return bots.length >= target;
+    if (rawItem === 'M') return balls.length >= target;
+    if (rawItem === 'W') return Math.round(paddleExtra / PADDLE_WIDEN_STEP) >= target;
+    return false;
+}
+
+function evaluateWinCondition(rule)
+{
+    const t = String(rule?.type || '').toLowerCase();
+    const scope = String(rule?.scope || 'arc').toLowerCase();
+    if (t === 'breakout') return arcStats.breakoutHit;
+    if (t === 'complete') return arcStats.completedFinal;
+    if (t === 'obtain') return checkObtainRule(rule);
+    if (t === 'clean_stash') return hiddenPowerups.length === 0;
+    if (t === 'combo') return arcStats.maxCombo >= Number(rule.count || 1);
+    if (t === 'quota') return arcStats.quotaEarned >= Number(rule.count ?? rule.score ?? 1000);
+    if (t === 'ration_hoard') return lives >= Number(rule.count || 1);
+    if (t === 'no_nudge') return scope === 'level' ? !arcStats.nudgedInLevel : !arcStats.nudgedInArc;
+    if (t === 'purge') return (arcStats.purged[rule.block] || 0) >= Number(rule.count || 1);
+    if (t === 'cycle') return arcStats.cycles >= Number(rule.count || 1);
+    if (t === 'multiball') return arcStats.maxMultiball >= Number(rule.count || 2);
+    if (t === 'no_bot') return scope === 'level' ? !arcStats.botUsedInLevel : !arcStats.botUsedInArc;
+    if (t === 'speed_clear')
+    {
+        const limit = Number(rule.seconds ?? rule.count ?? 60);
+        const elapsed = scope === 'level' ? arcStats.levelElapsed : arcStats.arcElapsed;
+        return elapsed <= limit;
+    }
+    return false;
+}
+
+function arcWinConditionsMet()
+{
+    const arc = currentArc();
+    const list = Array.isArray(arc?.winConditions) && arc.winConditions.length > 0
+        ? arc.winConditions
+        : new Array({ type: 'complete' });
+    return list.every(evaluateWinCondition);
+}
+
 function finishAdvanceLevel()
 {
-    level++;
-    if (level > activeLevels.length)
+    const finishedLast = level >= activeLevels.length;
+    if (finishedLast)
+    {
+        arcStats.completedFinal = true;
+        arcStats.cycles++;
+    }
+
+    if (arcWinConditionsMet())
     {
         level = 1;
-        wave++;
+        arcIndex++;
+        if (arcIndex >= activeArcs.length)
+        {
+            arcIndex = 0;
+            wave++;
+        }
+        activeLevels = activeArcs[arcIndex].levels;
+        anthemIdx = 0;
+        anthemTimer = 0;
+        resetArcStats();
+    }
+    else
+    {
+        level = finishedLast ? 1 : level + 1;
+        arcStats.levelElapsed = 0;
+        arcStats.nudgedInLevel = false;
+        arcStats.botUsedInLevel = bots.length > 0;
     }
 
     ballSpeed = BALL_BASE_SPEED * Math.pow(1.10, wave - 1);
@@ -1370,6 +1621,7 @@ function finishAdvanceLevel()
 
 async function triggerGulagEscape()
 {
+    arcStats.breakoutHit = true;
     regime = 'gulag';
     anthemIdx = 0;
     anthemTimer = 0;
@@ -1712,12 +1964,16 @@ const SHIFT_NOTICES = [
     'Soup kettle scraped clean. Double quota awaits in the next drift.',
 ];
 
+
 function formatShiftNotice(nextLevel, nextWave, activeCount)
 {
-    const line = SHIFT_NOTICES[(level + wave - 2) % SHIFT_NOTICES.length];
+    const arc = currentArc();
+    const pool = arc && arc.flavorText.length > 0 ? arc.flavorText : SHIFT_NOTICES;
+    const line = pool[(level + wave - 2) % pool.length];
+    const arcTag = arc && arc.name ? `${arc.name} · ` : '';
     const rollover = nextWave > wave
-        ? `Shift ${wave} closed — reassigning to Shift ${nextWave}, Cell ${nextLevel}.`
-        : `Proceeding to Shift ${nextWave}, Cell ${nextLevel}/${activeLevels.length}.`;
+        ? `Shift ${wave} closed — reassigning to Shift ${nextWave}, ${arcTag}Cell ${nextLevel}.`
+        : `Proceeding to Shift ${nextWave}, ${arcTag}Arc ${arcIndex + 1}/${activeArcs.length}, Cell ${nextLevel}/${activeLevels.length}.`;
     const bribeNote = bribeBottles > 0
         ? `Contraband bottle ready (${bribeBottles}) to wave off the next shakedown.`
         : 'No bribe bottle on hand — guard shakedowns cut your stash in half.';
@@ -1787,6 +2043,8 @@ function resetGame()
     brainUpgrade = 0;
     hideyHoleBonus = 0;
     bribeBottles = 0;
+    keyCount = 0;
+    resetArcStats();
     hiddenPowerups.length = 0;
     hideBudgetRemaining = 0;
     savedBallCount = 0;
@@ -1864,28 +2122,13 @@ function promptLoadLevelOrCampaign()
         if (!file) return;
         try
         {
-            const data = JSON.parse(await file.text());
-            const raw = Array.isArray(data)
-                ? data
-                : (Array.isArray(data?.levels) ? data.levels : (Array.isArray(data?.rows) ? new Array(data.rows) : new Array()));
-
-            let parsed = new Array();
-            if (raw.length && raw.every(item => typeof item === 'string'))
-            {
-                parsed = new Array(raw);
-            }
-            else
-            {
-                parsed = raw
-                    .slice(0, MAX_CAMPAIGN_LEVELS)
-                    .map(entry => Array.isArray(entry) ? entry : (Array.isArray(entry?.rows) ? entry.rows : null))
-                    .filter(rows => rows && rows.length > 0);
-            }
-
-            if (!parsed.length)
+            const parsedArcs = parseCampaignData(JSON.parse(await file.text()));
+            if (!parsedArcs || !parsedArcs.length)
                 return;
 
-            activeLevels = parsed;
+            activeArcs = parsedArcs;
+            arcIndex = 0;
+            activeLevels = activeArcs[0].levels;
             resetGame();
             setPlaying(false);
         }
@@ -1988,11 +2231,9 @@ function isCheatInputOpen()
 
 function buildDebugReport()
 {
-    const isGulag = regime === 'gulag';
-    const anthemName = isGulag
-        ? 'State Anthem of the Soviet Union (C major, 76 BPM)'
-        : 'God Save the Tsar! (F major, 88 BPM)';
-    const anthemList = isGulag ? SOVIET_ANTHEM_NOTES : ANTHEM_NOTES;
+    const activeTrack = resolveActiveAnthem();
+    const anthemName = activeTrack.name;
+    const anthemList = activeTrack.notes;
     const aliveBricks = bricks.filter(b => b.alive).length;
     const aliveBreakable = bricks.filter(b => b.alive && b.type !== BRICK_UNBREAKABLE).length;
     const hiddenText = hiddenPowerups.length
@@ -2009,7 +2250,7 @@ function buildDebugReport()
     return [
         `=== VYRV DEBUG (run "debug" again to close) ===`,
         `state=${state}  playing=${isPlaying()}  regime=${regime}`,
-        `campaign=${campaignIndex}  wave=${wave}  level=${level}/${activeLevels.length}`,
+        `campaign=${campaignIndex}  arc=${arcIndex + 1}/${activeArcs.length} (${currentArc().name || 'default'})  wave=${wave}  level=${level}/${activeLevels.length}`,
         `score=${score}  lives=${lives}  combo=${combo}`,
         `anthem=${anthemName}  note=${anthemIdx}/${anthemList.length}  next=${anthemTimer.toFixed(2)}s`,
         `volume=${typeof soundVolume === 'number' ? soundVolume : 0.3}  cameraScale=${cameraScale.toFixed(2)}`,
@@ -2238,10 +2479,22 @@ function gameUpdate()
     if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
     if (nudgeCooldown > 0) nudgeCooldown = max(0, nudgeCooldown - dt);
 
+    if (!demo && state === 'play')
+    {
+        arcStats.arcElapsed += dt;
+        arcStats.levelElapsed += dt;
+        arcStats.maxMultiball = max(arcStats.maxMultiball, balls.length);
+        if (bots.length > 0)
+        {
+            arcStats.botUsedInArc = true;
+            arcStats.botUsedInLevel = true;
+        }
+    }
     updateAnthem(dt);
     updateMovingBricks(dt);
     updateVirusQueue(dt);
     updateBot(dt);
+
     if (!demo && state === 'play')
         pruneExpendedStashedPowerups();
 
@@ -3136,7 +3389,7 @@ function gameRenderPost()
         mainContext.fillRect(0, HUD_BAR_HEIGHT - 2, mainCanvasSize.x, 2);
 
         drawTextScreen(`Quota ${score}`, vec2(16, 20), 26, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
-        drawTextScreen(`Sector ${campaignIndex}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
+        drawTextScreen(`Sector ${campaignIndex}  Arc ${arcIndex + 1}/${activeArcs.length}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
             vec2(mainCanvasSize.x / 2, 20), 23, hsl(0, 0, .92), 4, hsl(0, 0, 0));
         drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 150, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
 
@@ -3165,6 +3418,7 @@ function gameRenderPost()
         if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
         if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
         if (bribeBottles > 0) status += `🍾 ${bribeBottles}   `;
+        if (keyCount > 0) status += `🗝 ${keyCount}   `;
         if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(h => `${POWERUP_EMOJI[h.id] || h.id}${h.level > 1 ? h.level : ''}`).join('')}   `;
         if (balls.length > 1) status += `BALLS ${balls.length}`;
         if (status)
