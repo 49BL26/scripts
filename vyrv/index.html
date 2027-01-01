@@ -1901,6 +1901,7 @@ async function gameInit()
         items: [
             {type:'button', label:'OPTIONS', onClick: () => pushMenu('options')},
             {type:'button', label:'LOAD LEVEL / CAMPAIGN', onClick: promptLoadLevelOrCampaign},
+            {type:'button', label:'BUILD LEVELS OR CAMPAIGNS', onClick: () => { location.href = 'https://49bl26.github.io/scripts/vyrv/postroy.html'; }},
             {type:'button', label:'RULES',   onClick: () => pushMenu('help')},
         ],
         onPlay: startNewGame,
