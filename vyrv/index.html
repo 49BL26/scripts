@@ -788,22 +788,21 @@ function buildLevel()
                 continue;
             }
 
-            // Trailing '>', '^', or '|' markers slide this brick horizontally or vertically
+            // Trailing '>' markers slide horizontally; '^' above or '|' below slide vertically
             const startCol = c;
             let rightSteps = 0;
             while (c + 1 + rightSteps < row.length && row[c + 1 + rightSteps] === '>')
                 rightSteps++;
-            let upSteps = 0;
-            if (!rightSteps)
-                while (c + 1 + upSteps < row.length && row[c + 1 + upSteps] === '^')
-                    upSteps++;
-            let downSteps = 0;
-            if (!rightSteps && !upSteps)
-                while (c + 1 + downSteps < row.length && row[c + 1 + downSteps] === '|')
-                    downSteps++;
 
-            const span = rightSteps || upSteps || downSteps;
-            const endCol = startCol + span;
+            let upSteps = 0;
+            while (r - 1 - upSteps >= 0 && layout[r - 1 - upSteps].charAt(c) === '^')
+                upSteps++;
+
+            let downSteps = 0;
+            while (r + 1 + downSteps < rows && layout[r + 1 + downSteps].charAt(c) === '|')
+                downSteps++;
+
+            const endCol = startCol + rightSteps;
             const x = PLAY_LEFT + startCol * 2;
             const meta = classifyBrickChar(ch, t);
 
@@ -823,7 +822,7 @@ function buildLevel()
                 creepTimer: CREEP_INTERVAL,
                 creepDone: false,
                 moveMinX: PLAY_LEFT + startCol * 2,
-                moveMaxX: PLAY_LEFT + (startCol + rightSteps) * 2,
+                moveMaxX: PLAY_LEFT + endCol * 2,
                 moveDir: rightSteps > 0 ? 1 : 0,
                 moveMinY: downSteps > 0 ? y - downSteps : y,
                 moveMaxY: upSteps > 0 ? y + upSteps : y,
@@ -923,7 +922,7 @@ function enqueueVirusNeighbors(origin, seedChain)
 
 function isReinforcedBrick(brick)
 {
-    return brick.type === BRICK_UNBREAKABLE || brick.moveDir !== 0 || brick.moveDirY !== 0;
+    return brick.type === BRICK_UNBREAKABLE;
 }
 
 function detonateBombBrick(origin)
