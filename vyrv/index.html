@@ -56,8 +56,16 @@ const BRICK_PORTAL      = 3; // {}/[]/() concentric-rect teleporters
 const BRICK_GRAVITY     = 4; // '*' gravity well (pulls balls inward)
 const BRICK_HEAL        = 5; // 'h' 3-hit self-healing brick
 const BRICK_BOMB        = 6; // '@' explodes adjacent 3x3 bricks
+const BRICK_CREEP       = 7; // 'm' slowly spreads N, E, S, W into empty cells
 
-const BRICK_SCORE = new Array(100, 200, 0, 0, 0, 300, 150); // indexed by type
+const BRICK_SCORE = new Array(100, 200, 0, 0, 0, 300, 150, 120); // indexed by type
+const CREEP_INTERVAL = 3.5; // seconds between spread attempts
+const CREEP_DIRS = new Array(
+    vec2(0, 1),  // N (up)
+    vec2(1, 0),  // E (right)
+    vec2(0, -1), // S (down)
+    vec2(-1, 0), // W (left)
+);
 
 const PORTAL_PAIRS = {
     '{': { mate: '}', color: hsl(.34, .85, .50) }, // green
@@ -462,15 +470,27 @@ function resolveBallRect(ball, rectPos, rectSize)
     const px = (rectSize.x / 2 + halfB) - abs(dx);
     const py = (rectSize.y / 2 + halfB) - abs(dy);
 
-    if (px < py)
+    const sx = sign(dx) || 1;
+    const sy = sign(dy) || 1;
+    const sideBlocked = bricks.some(o =>
+        o.alive
+        && abs(o.pos.y - rectPos.y) < 0.25
+        && abs(o.pos.x - (rectPos.x + sx * rectSize.x)) < 0.25,
+    );
+    const vertBlocked = bricks.some(o =>
+        o.alive
+        && abs(o.pos.x - rectPos.x) < 0.25
+        && abs(o.pos.y - (rectPos.y + sy * rectSize.y)) < 0.25,
+    );
+
+    const resolveX = (px < py && !sideBlocked) || vertBlocked;
+    if (resolveX)
     {
-        const sx = sign(dx) || 1;
         ball.pos.x += px * sx;
         ball.vel.x = abs(ball.vel.x) * sx;
     }
     else
     {
-        const sy = sign(dy) || 1;
         ball.pos.y += py * sy;
         ball.vel.y = abs(ball.vel.y) * sy;
     }
@@ -696,6 +716,7 @@ function buildLevel()
         if (ch === '*') return { type: BRICK_GRAVITY, hp: Infinity, color: hsl(.75, .75, .52) };
         if (ch === 'h') return { type: BRICK_HEAL, hp: 3, color: hsl(.46, .72, .48) };
         if (ch === '@') return { type: BRICK_BOMB, hp: 1, color: hsl(.03, .92, .45) };
+        if (ch === 'm') return { type: BRICK_CREEP, hp: 1, color: hsl(.27, .62, .38) };
         return { type: BRICK_NORMAL, hp: 1, color: BRICK_COLOR_MAP[ch] || hsl(lerp(.1, .6, rowT), .9, .6) };
     }
 
@@ -747,6 +768,9 @@ function buildLevel()
                     hp: meta.hp,
                     maxHp: meta.hp,
                     healTimer: 0,
+                    creepDir: 0,
+                    creepTimer: CREEP_INTERVAL,
+                    creepDone: false,
                     moveMinX: PLAY_LEFT + startCol * 2,
                     moveMaxX: PLAY_LEFT + endCol * 2,
                     moveDir: -1,
@@ -789,6 +813,9 @@ function buildLevel()
                 hp: meta.hp,
                 maxHp: meta.hp,
                 healTimer: 0,
+                creepDir: 0,
+                creepTimer: CREEP_INTERVAL,
+                creepDone: false,
                 moveMinX: PLAY_LEFT + startCol * 2,
                 moveMaxX: PLAY_LEFT + (startCol + rightSteps) * 2,
                 moveDir: rightSteps > 0 ? 1 : 0,
@@ -2239,6 +2266,56 @@ function updateMovingBricks(dt)
             }
         }
 
+        if (b.type === BRICK_CREEP && !b.creepDone && state === 'play')
+        {
+            b.creepTimer -= dt;
+            if (b.creepTimer <= 0)
+            {
+                b.creepTimer = CREEP_INTERVAL;
+                let spawned = false;
+                for (let step = 0; step < 4; ++step)
+                {
+                    const dirIdx = (b.creepDir + step) % 4;
+                    const off = CREEP_DIRS[dirIdx];
+                    const nx = b.pos.x + off.x * 2;
+                    const ny = b.pos.y + off.y;
+                    if (nx <= PLAY_LEFT || nx >= PLAY_RIGHT || ny >= levelSize.y || ny < 4)
+                        continue;
+                    const blocked = bricks.some(o => o.alive && abs(o.pos.x - nx) < 1.5 && abs(o.pos.y - ny) < 0.75);
+                    if (blocked)
+                        continue;
+
+                    bricks.push({
+                        pos: vec2(nx, ny),
+                        size: b.size.copy(),
+                        color: b.color,
+                        ch: 'm',
+                        alive: true,
+                        special: false,
+                        dropType: '',
+                        type: BRICK_CREEP,
+                        hp: 1,
+                        maxHp: 1,
+                        healTimer: 0,
+                        creepDir: 0,
+                        creepTimer: CREEP_INTERVAL,
+                        creepDone: false,
+                        moveMinX: nx,
+                        moveMaxX: nx,
+                        moveDir: 0,
+                        moveMinY: ny,
+                        moveMaxY: ny,
+                        moveDirY: 0,
+                    });
+                    b.creepDir = (dirIdx + 1) % 4;
+                    spawned = true;
+                    break;
+                }
+                if (!spawned)
+                    b.creepDone = true;
+            }
+        }
+
         if (b.moveDir && b.moveMaxX > b.moveMinX)
         {
             b.pos.x += b.moveDir * MOVING_BRICK_SPEED * dt;
@@ -2739,11 +2816,17 @@ function gameRender()
         if (b.type === BRICK_PORTAL)
         {
             const pCol = b.color;
+            const phase = time * 5.2 + b.pos.x * .35 + b.pos.y * .2;
+            const p1 = .82 + .06 * sin(phase);
+            const p2 = .60 + .06 * sin(phase - .9);
+            const p3 = .38 + .06 * sin(phase - 1.8);
+            const p4 = .16 + .04 * sin(phase - 2.7);
+            const glow = 1.05 + .28 * sin(phase);
             drawRect(b.pos, b.size, shade(pCol, .35));
-            drawRect(b.pos, b.size.scale(.82), pCol);
-            drawRect(b.pos, b.size.scale(.60), rgb(.04, .04, .05));
-            drawRect(b.pos, b.size.scale(.38), shade(pCol, 1.25));
-            drawRect(b.pos, b.size.scale(.16), rgb(.04, .04, .05));
+            drawRect(b.pos, b.size.scale(p1), shade(pCol, glow));
+            drawRect(b.pos, b.size.scale(p2), rgb(.04, .04, .05));
+            drawRect(b.pos, b.size.scale(p3), shade(pCol, glow * 1.15));
+            drawRect(b.pos, b.size.scale(p4), rgb(.04, .04, .05));
         }
         else if (b.type === BRICK_GRAVITY)
         {
