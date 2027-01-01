@@ -79,7 +79,9 @@ const PORTAL_PAIRS = {
 const HEAL_DELAY = 4.5; // seconds after last hit before regenerating 1 HP
 const GRAVITY_WELL_RADIUS = 6.5;
 const GRAVITY_WELL_PULL = 28;
-const PORTAL_COOLDOWN = 0.25;
+const PORTAL_COOLDOWN = 0.12;
+const POP_GRAVITY = 28;
+const POP_REINFLATE_TIME = 0.55;
 
 // Explicit colors for normal (1-hit) bricks; 'n' still uses the row gradient.
 const BRICK_COLOR_MAP = {
@@ -476,7 +478,19 @@ function applyPaddleWidth()
 
 function makeBall(pos, vel, size = .8)
 {
-    return { pos: pos.copy(), vel: vel.copy(), size, stuck: false, stuckOffsetX: 0, pierceLeft: strengthStacks, trail: [] };
+    return {
+        pos: pos.copy(),
+        vel: vel.copy(),
+        size,
+        stuck: false,
+        stuckOffsetX: 0,
+        pierceLeft: strengthStacks,
+        trail: [],
+        portalCooldown: 0,
+        portalLockChar: '',
+        popState: '', // '' | 'falling' | 'reinflating'
+        popTimer: 0,
+    };
 }
 
 function anyStuckBalls()
@@ -2995,10 +3009,117 @@ function updateBullets(dt)
     }
 }
 
+function placeBallAtPortalExit(ball, dest)
+{
+    const halfB = ball.size / 2;
+    const rawDir = ball.vel.lengthSquared() > 0.001 ? ball.vel.normalize() : vec2(0, 1);
+    const candidates = new Array(
+        rawDir,
+        vec2(rawDir.x, -rawDir.y),
+        vec2(-rawDir.x, rawDir.y),
+        vec2(0, 1),
+        vec2(0, -1),
+        vec2(1, 0),
+        vec2(-1, 0),
+    );
+
+    const isSolidAt = p =>
+    {
+        if (p.x - halfB < PLAY_LEFT || p.x + halfB > PLAY_RIGHT || p.y + halfB > levelSize.y || p.y - halfB < 0)
+            return true;
+        return bricks.some(o =>
+            o.alive
+            && o.type !== BRICK_GRAVITY
+            && o.type !== BRICK_PORTAL
+            && isOverlapping(p, vec2(ball.size), o.pos, o.size),
+        );
+    };
+
+    let chosenDir = rawDir;
+    let chosenPos = dest.pos.copy();
+    for (const dir of candidates)
+    {
+        const ax = abs(dir.x);
+        const ay = abs(dir.y);
+        const tx = ax > 0.001 ? (dest.size.x / 2 + halfB + 0.08) / ax : Infinity;
+        const ty = ay > 0.001 ? (dest.size.y / 2 + halfB + 0.08) / ay : Infinity;
+        const step = min(tx, ty);
+        const probe = dest.pos.add(dir.scale(step));
+        if (!isSolidAt(probe))
+        {
+            chosenDir = dir;
+            chosenPos = probe;
+            break;
+        }
+    }
+
+    ball.pos = chosenPos;
+    const speed = ball.vel.length() || ballSpeed;
+    ball.vel = chosenDir.normalize(speed);
+    ball.portalCooldown = PORTAL_COOLDOWN;
+    ball.portalLockChar = dest.ch;
+    ball.trail.length = 0;
+}
+
+function isBallCrushedByMovingBrick(ball)
+{
+    const hits = bricks.filter(b =>
+        b.alive
+        && b.type !== BRICK_PORTAL
+        && b.type !== BRICK_GRAVITY
+        && isOverlapping(ball.pos, vec2(ball.size), b.pos, b.size),
+    );
+    if (hits.length < 2)
+        return false;
+    return hits.some(b => b.moveDir !== 0 || b.moveDirY !== 0);
+}
+
 function updateBalls(dt)
 {
     for (const ball of balls)
     {
+        if (ball.popState === 'falling')
+        {
+            ball.vel.x *= 0.96;
+            ball.vel.y -= POP_GRAVITY * dt;
+            ball.pos = ball.pos.add(ball.vel.scale(dt));
+            ball.trail.length = 0;
+
+            const rPop = ball.size * 0.25;
+            if (ball.vel.y <= 0 && isOverlapping(ball.pos, vec2(rPop * 2), paddlePos, paddleSize))
+            {
+                ball.popState = 'reinflating';
+                ball.popTimer = 0;
+                ball.stuckOffsetX = clamp(ball.pos.x - paddlePos.x, -paddleSize.x / 2 + ball.size / 2, paddleSize.x / 2 - ball.size / 2);
+                ball.vel = vec2(0, 0);
+                combo = 0;
+                paddleFlash = 1;
+                sfxBounce.play();
+            }
+            continue;
+        }
+
+        if (ball.popState === 'reinflating')
+        {
+            ball.popTimer += dt;
+            const frac = clamp(ball.popTimer / POP_REINFLATE_TIME, 0, 1);
+            const curRadius = (ball.size * lerp(0.42, 1, frac)) / 2;
+            ball.pos.x = clamp(paddlePos.x + ball.stuckOffsetX, PLAY_LEFT + curRadius, PLAY_RIGHT - curRadius);
+            ball.pos.y = paddlePos.y + paddleSize.y / 2 + curRadius + .001;
+            ball.trail.length = 0;
+
+            if (frac >= 1)
+            {
+                ball.popState = '';
+                ball.popTimer = 0;
+                ball.pierceLeft = strengthStacks;
+                const speed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
+                ball.vel = vec2().setAngle(rand(-.25, .25) * PI, speed);
+                sfxPower.play();
+            }
+            continue;
+        }
+
         // stuck balls ride the paddle
         if (ball.stuck)
         {
@@ -3009,9 +3130,33 @@ function updateBalls(dt)
             ball.trail.length = 0;
             continue;
         }
-      
+
+        if (isBallCrushedByMovingBrick(ball))
+        {
+            ball.popState = 'falling';
+            ball.popTimer = 0;
+            ball.vel = vec2(ball.vel.x * 0.15, -2);
+            ball.portalLockChar = '';
+            ball.trail.length = 0;
+            addScreenShake(.12, .14);
+            sfxLose.play();
+            continue;
+        }
+
         if (ball.portalCooldown > 0)
             ball.portalCooldown = max(0, ball.portalCooldown - dt);
+
+        if (ball.portalLockChar)
+        {
+            const stillInExitGroup = bricks.some(o =>
+                o.alive
+                && o.type === BRICK_PORTAL
+                && o.ch === ball.portalLockChar
+                && isOverlapping(ball.pos, vec2(ball.size), o.pos, o.size),
+            );
+            if (!stillInExitGroup)
+                ball.portalLockChar = '';
+        }
 
         const effectiveSpeed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
         for (const gw of bricks)
@@ -3142,16 +3287,14 @@ function updateBalls(dt)
 
             if (b.type === BRICK_PORTAL)
             {
-                if (!(ball.portalCooldown > 0))
+                if (ball.portalCooldown <= 0 && ball.portalLockChar !== b.ch)
                 {
                     const mateChar = PORTAL_PAIRS[b.ch].mate;
                     const exits = bricks.filter(other => other.alive && other.type === BRICK_PORTAL && other.ch === mateChar);
                     if (exits.length)
                     {
                         const dest = exits[randInt(exits.length)];
-                        ball.pos = dest.pos.copy();
-                        ball.portalCooldown = PORTAL_COOLDOWN;
-                        ball.trail.length = 0;
+                        placeBallAtPortalExit(ball, dest);
                         sfxPower.play();
                     }
                 }
@@ -3466,12 +3609,16 @@ function gameRender()
             fireballTimer > 0 ? hsl(.07, 1, .6) :
             slowTimer     > 0 ? hsl(.50, .9, .7) :
                                 hsl(.12, .9, .6);
-        // dark rim, body, then a small offset highlight for shine
-        drawTile(b.pos, vec2(b.size), icons.circle, shade(ballColor, .55));
-        drawTile(b.pos, vec2(b.size * .8), icons.circle, ballColor);
+        const drawScale = b.popState === 'falling'
+            ? vec2(b.size * 1.15, b.size * 0.42)
+            : (b.popState === 'reinflating'
+                ? vec2(b.size * lerp(0.42, 1, clamp(b.popTimer / POP_REINFLATE_TIME, 0, 1)))
+                : vec2(b.size));
+        drawTile(b.pos, drawScale, icons.circle, shade(ballColor, .55));
+        drawTile(b.pos, drawScale.scale(.8), icons.circle, ballColor);
         drawTile(
-            b.pos.add(vec2(-b.size * .18, b.size * .18)),
-            vec2(b.size * .35),
+            b.pos.add(vec2(-drawScale.x * .18, drawScale.y * .18)),
+            drawScale.scale(.35),
             icons.circle,
             shade(ballColor, 1.6),
         );
