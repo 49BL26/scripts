@@ -3223,18 +3223,36 @@ function buildCircuitWaypoints(layout, startR, startC)
     if (!adj.length)
         return null;
 
+    const isTrackOrStart = (r, c) => (r === startR && c === startC) || isNode(r, c);
+
     const stepFrom = (r, c, dirIdx) =>
     {
         const nr = r + TRACK_DIRS[dirIdx].dr;
         const nc = c + TRACK_DIRS[dirIdx].dc;
-        if (!isNode(nr, nc))
+        if (!isTrackOrStart(nr, nc))
             return null;
+        if (nr === startR && nc === startC)
+            return { r: nr, c: nc, dir: dirIdx };
+
         const tile = at(nr, nc);
+        const ccw = (dirIdx + 3) % 4;
+        const cw = (dirIdx + 1) % 4;
+        const hasStraight = isTrackOrStart(nr + TRACK_DIRS[dirIdx].dr, nc + TRACK_DIRS[dirIdx].dc);
+        const hasCcw = isTrackOrStart(nr + TRACK_DIRS[ccw].dr, nc + TRACK_DIRS[ccw].dc);
+        const hasCw = isTrackOrStart(nr + TRACK_DIRS[cw].dr, nc + TRACK_DIRS[cw].dc);
+
         let nextDir = dirIdx;
         if (tile === 'x')
-            nextDir = (dirIdx + 3) % 4; // counter-clockwise
+            nextDir = ccw; // counter-clockwise
         else if (tile === '+')
-            nextDir = (dirIdx + 1) % 4; // clockwise
+            nextDir = cw; // clockwise
+        else if (!hasStraight)
+        {
+            if (hasCcw && !hasCw)
+                nextDir = ccw;
+            else if (hasCw && !hasCcw)
+                nextDir = cw;
+        }
         return { r: nr, c: nc, dir: nextDir };
     };
 
