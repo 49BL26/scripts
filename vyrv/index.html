@@ -1438,11 +1438,13 @@ function openHidePickerPage(skippedIds = new Set())
     });
     hideDialog.show();
 
-    const menuEl = document.getElementById('hidePicker');
+    const anchor = [...document.querySelectorAll('button')]
+        .find(btn => btn.textContent.trim() === 'START NEXT CELL') || null;
+    const menuEl = (hideDialog && (hideDialog.el || hideDialog.element || hideDialog.root))
+        || document.getElementById('hidePicker')
+        || (anchor && anchor.parentNode);
     if (!menuEl) return;
 
-    const buttons = menuEl.querySelectorAll('button');
-    const anchor = buttons.length ? buttons[buttons.length - 1] : null;
     const rowsWrap = document.createElement('div');
 
     for (const id of allIds)
