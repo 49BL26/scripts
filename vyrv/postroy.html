@@ -188,7 +188,8 @@
     <div class="sub">
       Left drag: paint · Right drag: erase (<code>.</code>)<br>
       <b>Shift + drag</b>: Fill square<br>
-      <b>Alt + drag</b> (or Ctrl + drag): Outline square
+      <b>Alt + drag</b> (or Ctrl + drag): Outline square<br>
+      <code>-</code> circuit / straight cross · <code>x</code> CCW turn · <code>+</code> CW turn
     </div>
   </section>
 
@@ -295,6 +296,10 @@ const BRUSHES = [
   { ch: '<', label: 'Slide Left <', color: '#44372c', text: '#f5d08a' },
   { ch: '^', label: 'Slide Up ^', color: '#44372c', text: '#f5d08a' },
   { ch: '|', label: 'Slide Down |', color: '#44372c', text: '#f5d08a' },
+  { ch: '-', label: 'Circuit Track -', color: '#3b3228', text: '#93c5fd' },
+  { ch: 'x', label: 'Turn CCW x', color: '#3b3228', text: '#86efac' },
+  { ch: '+', label: 'Turn CW +', color: '#3b3228', text: '#fde047' },
+];
 ];
 const BRUSH_MAP = Object.fromEntries(BRUSHES.map(b => [b.ch, b]));
 
