@@ -3278,17 +3278,82 @@ function buildCircuitWaypoints(layout, startR, startC)
         return { path, closed: false };
     };
 
-    const primary = traceBranch(adj[0]);
-    if (primary.closed)
+    const nextDirsForTile = (r, c, dirIdx) =>
     {
-        return {
-            waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
-            loop: true,
-            stopAtEnd: false,
-            isCircuit: true,
-        };
+        const tile = at(r, c);
+        const ccw = (dirIdx + 3) % 4;
+        const cw = (dirIdx + 1) % 4;
+        if (tile === 'x')
+            return [ccw];
+        if (tile === '+')
+            return [cw];
+        return [dirIdx, ccw, cw];
+    };
+
+    const findClosedLoop = initDir =>
+    {
+        const visited = new Set();
+        const stack = [{
+            r: startR,
+            c: startC,
+            dir: initDir,
+            path: [{ r: startR, c: startC }],
+        }];
+
+        while (stack.length > 0)
+        {
+            const cur = stack.pop();
+            const nr = cur.r + TRACK_DIRS[cur.dir].dr;
+            const nc = cur.c + TRACK_DIRS[cur.dir].dc;
+            if (!isTrackOrStart(nr, nc))
+                continue;
+
+            if (nr === startR && nc === startC)
+            {
+                if (cur.path.length >= 4)
+                    return cur.path.concat([{ r: startR, c: startC }]);
+                continue;
+            }
+
+            if (cur.path.length >= 256)
+                continue;
+
+            const stateKey = `${nr},${nc},${cur.dir}`;
+            if (visited.has(stateKey))
+                continue;
+            visited.add(stateKey);
+
+            const candidates = nextDirsForTile(nr, nc, cur.dir);
+            // Push in reverse priority so straight is popped before CCW, then CW
+            for (let i = candidates.length - 1; i >= 0; --i)
+            {
+                stack.push({
+                    r: nr,
+                    c: nc,
+                    dir: candidates[i],
+                    path: cur.path.concat([{ r: nr, c: nc }]),
+                });
+            }
+        }
+        return null;
+    };
+
+    // Exhaustively test every adjacent exit for a closed loop before using open-path mode
+    for (const d of adj)
+    {
+        const closedPath = findClosedLoop(d);
+        if (closedPath)
+        {
+            return {
+                waypoints: closedPath.map(p => cellPosFromGrid(p.r, p.c)),
+                loop: true,
+                stopAtEnd: false,
+                isCircuit: true,
+            };
+        }
     }
 
+    const primary = traceBranch(adj[0]);
     if (adj.length >= 2)
     {
         const other = traceBranch(adj[1]);
@@ -3311,6 +3376,14 @@ function buildCircuitWaypoints(layout, startR, startC)
             isCircuit: true,
         };
     }
+
+    return {
+        waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
+        loop: false,
+        stopAtEnd: true,
+        isCircuit: true,
+    };
+}
 
     return {
         waypoints: primary.path.map(p => cellPosFromGrid(p.r, p.c)),
