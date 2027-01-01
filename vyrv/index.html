@@ -1802,6 +1802,113 @@ async function gameInit()
     showMenu('title');
 }
 
+let cheatInputEl = null;
+
+function isCheatInputOpen()
+{
+    return Boolean(cheatInputEl && cheatInputEl.style.display !== 'none');
+}
+
+function runCheatCode(raw)
+{
+    const cmd = raw.trim();
+    if (cmd === 'holes++')
+    {
+        hideyHoleBonus++;
+        sfxPower.play();
+        floatTexts.push({
+            pos: paddlePos.add(vec2(0, 1.4)),
+            vel: vec2(0, 3),
+            text: `🕳 +1 (${1 + hideyHoleBonus})`,
+            color: hsl(.72, .75, .72),
+            life: 0,
+            maxLife: 1.0,
+        });
+    }
+    else if (cmd === 'strong++')
+    {
+        if (strengthStacks >= maxStrengthStack())
+            stackCapBonus = Math.max(stackCapBonus, strengthStacks + 1 - STRENGTH_BASE_CAP);
+        strengthStacks++;
+        sfxPower.play();
+        floatTexts.push({
+            pos: paddlePos.add(vec2(0, 1.4)),
+            vel: vec2(0, 3),
+            text: `💪 +1 (×${strengthStacks})`,
+            color: hsl(.04, .92, .65),
+            life: 0,
+            maxLife: 1.0,
+        });
+    }
+}
+
+function toggleCheatInput()
+{
+    if (!cheatInputEl)
+    {
+        cheatInputEl = document.createElement('input');
+        cheatInputEl.type = 'text';
+        cheatInputEl.placeholder = 'cheat code (holes++ / strong++)';
+        Object.assign(cheatInputEl.style, {
+            position: 'fixed',
+            left: '50%',
+            bottom: '18px',
+            transform: 'translateX(-50%)',
+            zIndex: '9999',
+            width: '280px',
+            padding: '8px 12px',
+            background: 'rgba(12, 10, 8, 0.94)',
+            color: '#f5e6c8',
+            border: '1px solid #b45309',
+            borderRadius: '6px',
+            fontFamily: 'monospace',
+            fontSize: '14px',
+            outline: 'none',
+            display: 'none',
+        });
+        cheatInputEl.addEventListener('keydown', e =>
+        {
+            e.stopPropagation();
+            if (e.code === 'Enter')
+            {
+                runCheatCode(cheatInputEl.value);
+                cheatInputEl.value = '';
+                cheatInputEl.style.display = 'none';
+                cheatInputEl.blur();
+            }
+            else if (e.code === 'Escape' || e.code === 'Backquote')
+            {
+                e.preventDefault();
+                cheatInputEl.value = '';
+                cheatInputEl.style.display = 'none';
+                cheatInputEl.blur();
+            }
+        });
+        document.body.appendChild(cheatInputEl);
+    }
+
+    if (isCheatInputOpen())
+    {
+        cheatInputEl.value = '';
+        cheatInputEl.style.display = 'none';
+        cheatInputEl.blur();
+    }
+    else
+    {
+        cheatInputEl.style.display = 'block';
+        cheatInputEl.value = '';
+        cheatInputEl.focus();
+    }
+}
+
+window.addEventListener('keydown', e =>
+{
+    if (e.code !== 'Backquote' || isCheatInputOpen())
+        return;
+    e.preventDefault();
+    toggleCheatInput();
+});
+
 ///////////////////////////////////////////////////////////////////////////////
 function gameUpdate()
 {
@@ -1809,6 +1916,9 @@ function gameUpdate()
 
     // Reset camera to the inner border center so screen-shake nudges around it.
     cameraPos = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5);
+
+    if (isCheatInputOpen())
+        return;
 
     // Attract demo: while at the title (!isPlaying()) the auto-player drives
     // the game behind the menu — same AI as before, just gated on !isPlaying()
