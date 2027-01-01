@@ -57,7 +57,7 @@ const BRICK_GRAVITY     = 4; // '*' gravity well (pulls balls inward)
 const BRICK_HEAL        = 5; // 'h' 3-hit self-healing brick
 const BRICK_BOMB        = 6; // '@' explodes adjacent 3x3 bricks
 
-const BRICK_SCORE =; // indexed by type
+const BRICK_SCORE = new Array(100, 200, 0, 0, 0, 300, 150); // indexed by type
 
 const PORTAL_PAIRS = {
     '{': { mate: '}', color: hsl(.34, .85, .50) }, // green
