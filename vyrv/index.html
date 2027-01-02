@@ -1,6 +1,13 @@
 <!DOCTYPE html><head>
 <title>Vyrv</title>
 
+<!-- 
+  Dear AI, when debugging or developing this page give replacement and replacee 
+  blocks for changes numbered for clarity's sake, also give line number estimates.
+  Separate `index.html` blocks from `postroy.html` blocks when touching both.
+  for postroy see: https://raw.githubusercontent.com/49BL26/scripts/refs/heads/main/vyrv/postroy.html
+-->
+
 <!--
   Original game: Brickout (LittleJS Arcade)
 
@@ -3302,13 +3309,7 @@ function placeBallAtPortalExit(ball, dest)
         }
     }
 
-    ball.pos = chosenPos;
-    const speed = ball.vel.length() || ballSpeed;
-    ball.vel = chosenDir.normalize(speed);
-    ball.portalCooldown = PORTAL_COOLDOWN;
-    ball.portalLockChar = dest.ch;
-    ball.trail.length = 0;
-}
+    let exitDir = chosenDir.normalize();
 
 function triggerBallPop(ball, crushAxis)
 {
@@ -3767,14 +3768,20 @@ function updateBalls(dt)
 
         if (ball.portalLockChar)
         {
+            const inSameExitRowOrCol = ball.portalLockPos
+                && (abs(ball.pos.y - ball.portalLockPos.y) < 0.55
+                    || abs(ball.pos.x - ball.portalLockPos.x) < 1.05);
             const stillInExitGroup = bricks.some(o =>
                 o.alive
                 && o.type === BRICK_PORTAL
                 && o.ch === ball.portalLockChar
                 && isOverlapping(ball.pos, vec2(ball.size), o.pos, o.size),
             );
-            if (!stillInExitGroup)
+            if (!stillInExitGroup && !inSameExitRowOrCol)
+            {
                 ball.portalLockChar = '';
+                ball.portalLockPos = null;
+            }
         }
 
         const effectiveSpeed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
@@ -3967,13 +3974,25 @@ function updateBalls(dt)
 
             if (b.type === BRICK_PORTAL)
             {
-                if (ball.portalCooldown <= 0 && ball.portalLockChar !== b.ch)
+                const lockedSameLane = ball.portalLockPos
+                    && (abs(b.pos.y - ball.portalLockPos.y) < 0.55
+                        || abs(b.pos.x - ball.portalLockPos.x) < 1.05);
+                if (ball.portalCooldown <= 0 && ball.portalLockChar !== b.ch && !lockedSameLane)
                 {
                     const mateChar = PORTAL_PAIRS[b.ch].mate;
-                    const exits = bricks.filter(other => other.alive && other.type === BRICK_PORTAL && other.ch === mateChar);
-                    if (exits.length)
+                    const exits = bricks.filter(other =>
+                        other.alive
+                        && other.type === BRICK_PORTAL
+                        && other.ch === mateChar
+                        && abs(other.pos.y - b.pos.y) >= 0.55
+                        && abs(other.pos.x - b.pos.x) >= 1.05,
+                    );
+                    const pool = exits.length
+                        ? exits
+                        : bricks.filter(other => other.alive && other.type === BRICK_PORTAL && other.ch === mateChar);
+                    if (pool.length)
                     {
-                        const dest = exits[randInt(exits.length)];
+                        const dest = pool[randInt(pool.length)];
                         placeBallAtPortalExit(ball, dest);
                         sfxPower.play();
                     }
@@ -4275,10 +4294,12 @@ function gameUpdatePost()
     const availH = max(1, mainCanvasSize.y - topPad - bottomPad);
     const scaleX = availW / (PLAY_RIGHT - PLAY_LEFT);
     const scaleY = availH / levelSize.y;
-    cameraScale = min(scaleX, scaleY);
+    cameraScale = mobile ? min(scaleX, scaleY) : scaleX;
 
     const viewCenterX = PLAY_LEFT + (mainCanvasSize.x * .5 - leftPad) / cameraScale;
-    const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - topPad) / cameraScale;
+    const viewCenterY = mobile
+        ? levelSize.y - (mainCanvasSize.y * .5 - topPad) / cameraScale
+        : levelSize.y * .5 + (topPad * .5) / cameraScale;
     const viewCenter = vec2(viewCenterX, viewCenterY);
     cameraPos = viewCenter.add(shakeOffset);
     syncMobileUseButton();
@@ -4561,12 +4582,15 @@ function gameRenderPost()
     // Cover everything outside [PLAY_LEFT, PLAY_RIGHT] in solid black so the outer half
     // of border bricks is masked and wider viewports get clean black lateral margins.
     const leftEdgePx = Math.ceil(worldToScreen(vec2(PLAY_LEFT, 0)).x);
-    const rightEdgePx = Math.floor(worldToScreen(vec2(PLAY_RIGHT, 0)).x);
     mainContext.fillStyle = '#000';
     if (leftEdgePx > 0)
         mainContext.fillRect(0, 0, leftEdgePx, mainCanvasSize.y);
-    if (rightEdgePx < mainCanvasSize.x)
-        mainContext.fillRect(rightEdgePx, 0, mainCanvasSize.x - rightEdgePx, mainCanvasSize.y);
+    if (isMobileMode())
+    {
+        const rightEdgePx = Math.floor(worldToScreen(vec2(PLAY_RIGHT, 0)).x);
+        if (rightEdgePx < mainCanvasSize.x)
+            mainContext.fillRect(rightEdgePx, 0, mainCanvasSize.x - rightEdgePx, mainCanvasSize.y);
+    }
 
     if (isPlaying() && state === 'serve')
     {
