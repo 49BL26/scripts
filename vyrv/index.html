@@ -4252,13 +4252,15 @@ function gameRender()
         );
     }
 
-    if (barrierActive)
+    if (barrierTimer !== 0)
     {
-        drawRect(
-            vec2((PLAY_LEFT + PLAY_RIGHT) * 0.5, BARRIER_Y),
-            vec2(PLAY_RIGHT - PLAY_LEFT, 0.22),
-            hsl(.04, .72, .48),
-        );
+        const pulseRate = barrierTimer > 0 ? 18 : 6;
+        const pulse = 0.5 + 0.5 * sin(time * pulseRate);
+        const fade = barrierTimer > 0 ? clamp(barrierTimer / BARRIER_LINGER_TIME, 0.25, 1) : 1;
+        const barCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * 0.5, BARRIER_Y);
+        const barWidth = PLAY_RIGHT - PLAY_LEFT;
+        drawRect(barCenter, vec2(barWidth, 0.26 + 0.08 * pulse), hsl(.04, .85, .36, 0.42 * fade));
+        drawRect(barCenter, vec2(barWidth, 0.16 + 0.04 * pulse), hsl(.05, .88, .50 + 0.16 * pulse, fade));
     }
 
     if (magnetBeamTimer > 0)
