@@ -2811,8 +2811,8 @@ function gameUpdate()
         // gamepad: A button also launches
         const useServe = mobileUseQueued;
         mobileUseQueued = false;
-        const clickServe = !isMobileMode() && mouseWasPressed(0);
-        if (useServe || clickServe || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0)
+        const clickServe = !isMobileMode() && (mouseWasPressed(0) || gamepadWasPressed(0));
+        if (useServe || clickServe || keyWasPressed('Space') || keyWasPressed('Enter')
             || (demo && demoServeTimer > .6))
         {
             launchBall();
@@ -2829,8 +2829,8 @@ function gameUpdate()
     // gamepad: A button is the action button
     const useAction = mobileUseQueued;
     mobileUseQueued = false;
-    const clickAction = !isMobileMode() && mouseWasPressed(0);
-    let actionPressed = useAction || clickAction || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0);
+    const clickAction = !isMobileMode() && (mouseWasPressed(0) || gamepadWasPressed(0));
+    let actionPressed = useAction || clickAction || keyWasPressed('Space') || keyWasPressed('Enter');
     // demo: release stuck balls promptly, and keep the laser firing when held
     if (demo && (anyStuckBalls() || laserTimer > 0))
         actionPressed = true;
