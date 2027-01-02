@@ -2754,6 +2754,8 @@ function gameUpdate()
     // so the stick/keys don't get yanked back to the cursor each idle frame.
     if (demo)
         paddlePos.x = lerp(paddlePos.x, demoPaddleTargetX(), clamp(dt * 9, 0, 1));
+    else if (isMobileMode())
+        paddlePos.x += dir * 24 * dt;
     else if (usingMouseInput())
         paddlePos.x = mousePos.x;
     else
@@ -2830,7 +2832,9 @@ function gameUpdate()
     // demo: release stuck balls promptly, and keep the laser firing when held
     if (demo && (anyStuckBalls() || laserTimer > 0))
         actionPressed = true;
-    if (!demo && nudgeCooldown <= 0 && (keyWasPressed('KeyQ') || mouseWasPressed(2)))
+    const useNudge = mobileNudgeQueued;
+    mobileNudgeQueued = false;
+    if (!demo && nudgeCooldown <= 0 && (useNudge || keyWasPressed('KeyQ') || mouseWasPressed(2)))
         nudgeBalls();
 
     if (actionPressed && anyStuckBalls())
@@ -4056,15 +4060,65 @@ const HUD_BAR_HEIGHT = 76;
 const MOBILE_SIDE_WIDTH = 148;
 const MOBILE_BOTTOM_PAD = 18;
 let mobileUseQueued = false;
+let mobileNudgeQueued = false;
 let mobileUseBtn = null;
+let mobileNudgeBtn = null;
+let mobileDragPointerId = null;
+let mobileDragStartX = 0;
+let mobileDragPaddleStartX = 0;
+let mobileDragListenersBound = false;
 
 function isMobileMode()
 {
     return Boolean(isTouchDevice || mainCanvasSize.x < 900);
 }
 
+function bindMobileRelativeDrag()
+{
+    if (mobileDragListenersBound)
+        return;
+    mobileDragListenersBound = true;
+
+    window.addEventListener('pointerdown', e =>
+    {
+        if (!isMobileMode() || !isPlaying() || state === 'lose' || hideDialog || isCheatInputOpen())
+            return;
+        if (e.target === mobileUseBtn || e.target === mobileNudgeBtn)
+            return;
+        if (mobileDragPointerId !== null)
+            return;
+        mobileDragPointerId = e.pointerId;
+        mobileDragStartX = e.clientX;
+        mobileDragPaddleStartX = paddlePos ? paddlePos.x : (PLAY_LEFT + PLAY_RIGHT) * 0.5;
+    });
+
+    window.addEventListener('pointermove', e =>
+    {
+        if (e.pointerId !== mobileDragPointerId)
+            return;
+        if (!isMobileMode() || !isPlaying() || state === 'lose' || hideDialog || !paddlePos)
+            return;
+        const worldDx = (e.clientX - mobileDragStartX) / max(1, cameraScale);
+        paddlePos.x = clamp(
+            mobileDragPaddleStartX + worldDx,
+            PLAY_LEFT + paddleSize.x / 2,
+            PLAY_RIGHT - paddleSize.x / 2,
+        );
+    });
+
+    const endDrag = e =>
+    {
+        if (e.pointerId === mobileDragPointerId)
+            mobileDragPointerId = null;
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+}
+
 function syncMobileUseButton()
 {
+    bindMobileRelativeDrag();
+
     if (!mobileUseBtn)
     {
         mobileUseBtn = document.createElement('button');
@@ -4074,33 +4128,74 @@ function syncMobileUseButton()
         Object.assign(mobileUseBtn.style, {
             position: 'fixed',
             left: '12px',
-            bottom: '18px',
+            bottom: '72px',
             width: '122px',
-            height: '54px',
+            height: '48px',
             zIndex: '9997',
             borderRadius: '10px',
             border: '2px solid #b45309',
             background: 'rgba(28, 22, 17, 0.9)',
             color: '#f5e6c8',
             fontFamily: 'monospace',
-            fontSize: '18px',
+            fontSize: '17px',
             fontWeight: '700',
             letterSpacing: '1px',
             touchAction: 'manipulation',
             userSelect: 'none',
             display: 'none',
         });
-        const trigger = e =>
+        mobileUseBtn.addEventListener('pointerdown', e =>
         {
             e.preventDefault();
             e.stopPropagation();
             mobileUseQueued = true;
-        };
-        mobileUseBtn.addEventListener('pointerdown', trigger);
+        });
         document.body.appendChild(mobileUseBtn);
     }
+
+    if (!mobileNudgeBtn)
+    {
+        mobileNudgeBtn = document.createElement('button');
+        mobileNudgeBtn.id = 'vyrvMobileNudgeBtn';
+        mobileNudgeBtn.type = 'button';
+        mobileNudgeBtn.textContent = 'NUDGE';
+        Object.assign(mobileNudgeBtn.style, {
+            position: 'fixed',
+            left: '12px',
+            bottom: '14px',
+            width: '122px',
+            height: '48px',
+            zIndex: '9997',
+            borderRadius: '10px',
+            border: '2px solid #78716c',
+            background: 'rgba(28, 22, 17, 0.9)',
+            color: '#f5e6c8',
+            fontFamily: 'monospace',
+            fontSize: '15px',
+            fontWeight: '700',
+            letterSpacing: '1px',
+            touchAction: 'manipulation',
+            userSelect: 'none',
+            display: 'none',
+        });
+        mobileNudgeBtn.addEventListener('pointerdown', e =>
+        {
+            e.preventDefault();
+            e.stopPropagation();
+            mobileNudgeQueued = true;
+        });
+        document.body.appendChild(mobileNudgeBtn);
+    }
+
     const show = isMobileMode() && isPlaying() && state !== 'lose' && !hideDialog;
     mobileUseBtn.style.display = show ? 'block' : 'none';
+    mobileNudgeBtn.style.display = show ? 'block' : 'none';
+    if (show)
+    {
+        const onCd = nudgeCooldown > 0;
+        mobileNudgeBtn.textContent = onCd ? `NUDGE ${Math.ceil(nudgeCooldown)}s` : 'NUDGE';
+        mobileNudgeBtn.style.opacity = onCd ? '0.5' : '1';
+    }
 }
 
 function gameUpdatePost()
@@ -4463,7 +4558,7 @@ function gameRenderPost()
             for (const tok of statusTokens)
                 sideRows.push({ text: tok, color: hsl(0, 0, .95), size: 14 });
 
-            const maxY = mainCanvasSize.y - 88;
+            const maxY = mainCanvasSize.y - 136;
             let curY = 24;
             for (const row of sideRows)
             {
