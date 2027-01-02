@@ -1553,7 +1553,10 @@ function pruneExpendedStashedPowerups()
             (h.id === 'F' && fireballTimer <= 0) ||
             (h.id === 'S' && slowTimer <= 0) ||
             (h.id === 'A' && wingsTimer <= 0) ||
-            (h.id === 'V' && virusTimer <= 0);
+            (h.id === 'V' && virusTimer <= 0) ||
+            (h.id === 'Y' && yestomTimer <= 0) ||
+            (h.id === 'Q' && magnetBeamTimer <= 0) ||
+            (h.id === 'E' && !barrierActive);
         if (expiredTimer)
         {
             hiddenPowerups.splice(i, 1);
@@ -1599,7 +1602,11 @@ function getActivePowerupEntries()
     if (bots.length > 0)    list.push({ id: 'B', maxLevel: bots.length, label: `🤖 Bot Lv.${bots.length}` });
     if (strengthStacks > 0) list.push({ id: 'P', maxLevel: strengthStacks, label: `💪 Strength Lv.${strengthStacks}` });
     if (stackCapBonus > 0)  list.push({ id: 'U', maxLevel: stackCapBonus, label: `⛓️‍💥 Stack Cap Lv.${stackCapBonus}` });
-    if (brainUpgrade > 0)   list.push({ id: 'N', maxLevel: 1, label: `🧠 Smart AI +1` });
+    if (brainUpgrade > 0)      list.push({ id: 'N', maxLevel: 1, label: `🧠 Smart AI +1` });
+    if (barrierActive)         list.push({ id: 'E', maxLevel: 1, label: `🧱 Floor Barrier` });
+    if (yestomTimer > 0)       list.push({ id: 'Y', maxLevel: 1, label: `⚛️ yestom` });
+    if (sweepStacks > 0)       list.push({ id: 'Z', maxLevel: sweepStacks, label: `🧹 Sweep Up Lv.${sweepStacks}` });
+    if (magnetBeamTimer > 0)   list.push({ id: 'Q', maxLevel: 1, label: `🧲 Magnet Beam` });
     return list;
 }
 
@@ -1629,8 +1636,11 @@ function applyStowedPowerup(id, keptLevel)
     else if (id === 'P') strengthStacks = min(lvl, maxStrengthStack());
     else if (id === 'U') { stackCapBonus = lvl; applyPaddleWidth(); }
     else if (id === 'N') brainUpgrade = 1;
+    else if (id === 'E') barrierActive = true;
+    else if (id === 'Y') yestomTimer = max(yestomTimer, YESTOM_DURATION);
+    else if (id === 'Z') sweepStacks = lvl;
+    else if (id === 'Q') magnetBeamTimer = max(magnetBeamTimer, MAGNET_BEAM_DURATION);
 }
-
 
 function resetRunState(preserveHidden = false)
 {
@@ -1664,6 +1674,10 @@ function resetRunState(preserveHidden = false)
         strengthStacks = 0;
 
     brainUpgrade = keptMap.has('N') ? 1 : 0;
+    barrierActive = keptMap.has('E');
+    yestomTimer = keptMap.has('Y') ? YESTOM_DURATION : 0;
+    sweepStacks = keptMap.has('Z') ? keptMap.get('Z') : 0;
+    magnetBeamTimer = keptMap.has('Q') ? MAGNET_BEAM_DURATION : 0;
 
     if (keptMap.has('W'))
     {
