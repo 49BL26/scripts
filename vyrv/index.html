@@ -224,6 +224,74 @@ let brainUpgrade = 0; // 0 or 1 from N (🧠); max +1, affects bots and balls
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let keyCount = 0; // each K (🗝) unlocks keyedRows on the next keyed cell
+let barrierActive = false; // E (🧱): one-bounce floor save below bot level (y = 0.14)
+let yestomTimer = 0; // Y (⚛️): bricks shatter into extra balls; '*' explodes into 20
+let sweepStacks = 0; // Z (🧹): adds gravity-well pull to the last sweepStacks breakable bricks
+let magnetBeamTimer = 0; // Q (🧲): gentle gravity-well beam above paddle center
+
+const BARRIER_Y = 0.14; // below robot paddle (y = 0.45)
+const YESTOM_DURATION = 10;
+const MAGNET_BEAM_DURATION = 12;
+const MAGNET_BEAM_HALF_WIDTH = 1.6;
+const MAGNET_BEAM_PULL = 14;
+const SWEEP_PULL = 16;
+const SWEEP_RADIUS = 5.5;
+const YESTOM_GRAVITY_BURST = 20;
+
+// Tagged "broken": strictly limited in random drops (forced 50th creep 'V' drops bypass this)
+const POWERUP_TAGS = {
+    Y: 'broken',
+    V: 'broken',
+};
+const MAX_BROKEN_DROPS_PER_LEVEL = 1;
+
+// Mass table for yestom (⚛️): capped at 5, mostly 1–3; overlapping entries allowed
+const BLOCK_MASS_MAP = {
+    '.': 1,
+    n: 1,
+    b: 1,
+    r: 2,
+    y: 1,
+    o: 2,
+    w: 1,
+    t: 2,
+    v: 2,
+    p: 2,
+    c: 3,
+    k: 2,
+    d: 3,
+    f: 1,
+    i: 2,
+    l: 1,
+    m: 1,
+    s: 3,
+    h: 4,
+    '@': 3,
+    g: 5,
+};
+
+function getYestomSpawnCount(brick)
+{
+    if (brick.type === BRICK_GRAVITY)
+        return YESTOM_GRAVITY_BURST;
+    const raw = BLOCK_MASS_MAP[brick.ch];
+    if (typeof raw === 'number')
+        return clamp(Math.round(raw), 1, 5);
+    return 1;
+}
+
+function spawnYestomBalls(origin, count)
+{
+    const speed = ballSpeed * (slowTimer > 0 ? SLOW_FACTOR : 1);
+    for (let i = 0; i < count; ++i)
+    {
+        const angle = count === YESTOM_GRAVITY_BURST
+            ? (i / count) * PI * 2
+            : rand(-0.82, 0.82) * PI;
+        const dir = vec2(Math.cos(angle), Math.sin(angle) || 0.4).normalize();
+        balls.push(makeBall(origin.copy(), dir.scale(speed)));
+    }
+}
 let arcStats = {
     cycles: 0,
     quotaEarned: 0,
@@ -617,6 +685,10 @@ function powerupColor(type)
         case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
         case 'N': return hsl(.88, .78, .72); // brain pink-violet (bot + ball AI)
         case 'K': return hsl(.13, .95, .66); // brass key gold (unlocks alternate cell)
+        case 'E': return hsl(.04, .68, .44); // brick terracotta (floor barrier)
+        case 'Y': return hsl(.53, .95, .64); // atomic cyan (yestom — "broken")
+        case 'Z': return hsl(.11, .75, .58); // straw gold (sweep up)
+        case 'Q': return hsl(.98, .85, .56); // magnet crimson (paddle center beam)
         case '1': return hsl(.85, .9, .65);  // pink (1UP)
         default:  return hsl(0, 0, .8);
     }
@@ -625,7 +697,7 @@ function powerupColor(type)
 const POWERUP_EMOJI = {
     W: '🏓', // Wide paddle
     M: '🔱', // Multi-ball
-    T: '🧲', // Sticky
+    T: '🗜', // Clamp paddle (catch & release)
     L: '🔫', // Laser
     F: '🔥', // Fireball
     S: '🐌', // Slow
@@ -640,8 +712,11 @@ const POWERUP_EMOJI = {
     G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
     N: '🧠', // +1 AI upgrade: adjacent smart bot + ball repelled from falling G
     K: '🗝', // Unlocks alternate keyed layout on keyed cells
+    E: '🧱', // One-bounce floor barrier below robot row
+    Y: '⚛️', // yestom [broken]: bricks split into 1–5 balls ('*' explodes into 20)
+    Z: '🧹', // Sweep up: adds gravity well pull to the last breakable brick(s)
+    Q: '🧲', // Overhead magnet beam above paddle center
     '1': '❤️', // 1UP
-
 };
 
 
@@ -867,7 +942,8 @@ async function loadCampaignLevels(num = campaignIndex)
 const ALL_DROP_WEIGHTS = [
     ['W', 17], ['M', 12], ['T', 9], ['L', 9], ['F', 7],
     ['S', 7],  ['B', 7],  ['A', 6], ['U', 5], ['V', 4],
-    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['K', 3], ['1', 1],
+    ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['K', 3],
+    ['E', 4],  ['Z', 4],  ['Q', 4], ['Y', 1], ['1', 1],
 ];
 
 function splitLevelAndAllowedDrops(rawLayout)
@@ -1090,19 +1166,28 @@ function buildLevel()
         ? ALL_DROP_WEIGHTS
         : ALL_DROP_WEIGHTS.filter(([id]) => allowedDrops.has(id));
     const totalWeight = pool.reduce((sum, [, w]) => sum + w, 0);
-
+    let brokenRolled = 0;
     const n = totalWeight > 0 ? min(targetSpecials, idx.length) : explicitCount;
     for (let k = explicitCount; k < n; ++k)
     {
+        const stepPool = brokenRolled >= MAX_BROKEN_DROPS_PER_LEVEL
+            ? pool.filter(([id]) => POWERUP_TAGS[id] !== 'broken')
+            : pool;
+        const stepWeight = stepPool.reduce((sum, [, w]) => sum + w, 0);
+        if (stepWeight <= 0)
+            break;
+
         const b = bricks[idx[k]];
         b.special = true;
-        let roll = rand(totalWeight);
-        let chosen = pool[pool.length - 1][0];
-        for (const [id, w] of pool)
+        let roll = rand(stepWeight);
+        let chosen = stepPool[stepPool.length - 1][0];
+        for (const [id, w] of stepPool)
         {
             roll -= w;
             if (roll <= 0) { chosen = id; break; }
         }
+        if (POWERUP_TAGS[chosen] === 'broken')
+            brokenRolled++;
         b.dropType = chosen;
     }
     rebuildPhysicsSlabs();
@@ -1208,6 +1293,8 @@ function damageBrick(brick, fromVirus = false, virusChain = false)
     }
 
     brick.alive = false;
+    if (yestomTimer > 0)
+        spawnYestomBalls(brick.pos, getYestomSpawnCount(brick));
     rebuildPhysicsSlabs();
     if (brick.type === BRICK_BOMB)
         detonateBombBrick(brick);
@@ -1380,6 +1467,22 @@ function applyPowerup(type)
     else if (type === 'K')
     {
         keyCount++;
+    }
+    else if (type === 'E')
+    {
+        barrierActive = true;
+    }
+    else if (type === 'Y')
+    {
+        yestomTimer = max(yestomTimer, YESTOM_DURATION);
+    }
+    else if (type === 'Z')
+    {
+        sweepStacks++;
+    }
+    else if (type === 'Q')
+    {
+        magnetBeamTimer = max(magnetBeamTimer, MAGNET_BEAM_DURATION);
     }
     else if (type === 'G')
     {
@@ -2136,6 +2239,10 @@ function resetGame()
     hideyHoleBonus = 0;
     bribeBottles = 0;
     keyCount = 0;
+    barrierActive = false;
+    yestomTimer = 0;
+    sweepStacks = 0;
+    magnetBeamTimer = 0;
     resetArcStats();
     hiddenPowerups.length = 0;
     hideBudgetRemaining = 0;
@@ -2649,6 +2756,8 @@ function gameUpdate()
     if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
     if (nudgeCooldown > 0) nudgeCooldown = max(0, nudgeCooldown - dt);
 
+    if (yestomTimer > 0) yestomTimer = max(0, yestomTimer - dt);
+    if (magnetBeamTimer > 0) magnetBeamTimer = max(0, magnetBeamTimer - dt);
     if (!demo && state === 'play')
     {
         arcStats.arcElapsed += dt;
@@ -3655,6 +3764,52 @@ function updateBalls(dt)
                 ball.vel = ball.vel.add(pullVec.normalize(strength));
             }
         }
+
+        // Q (🧲): gentle gravity-well beam rising straight above paddlePos.x
+        if (magnetBeamTimer > 0 && ball.pos.y > paddlePos.y)
+        {
+            const dxBeam = paddlePos.x - ball.pos.x;
+            if (abs(dxBeam) <= MAGNET_BEAM_HALF_WIDTH)
+            {
+                const lateralPull = clamp(dxBeam * 1.4, -1, 1) * MAGNET_BEAM_PULL * dt;
+                ball.vel.x += lateralPull;
+                ball.vel.y += MAGNET_BEAM_PULL * 0.25 * dt;
+            }
+        }
+
+        // Z (🧹): give the last sweepStacks breakable bricks a gravity-well pull
+        if (sweepStacks > 0)
+        {
+            const remaining = bricks.filter(o =>
+                o.alive
+                && o.type !== BRICK_UNBREAKABLE
+                && o.type !== BRICK_PORTAL
+                && o.type !== BRICK_GRAVITY,
+            );
+            if (remaining.length > 0 && remaining.length <= sweepStacks)
+            {
+                for (const target of remaining)
+                {
+                    const pullVec = target.pos.subtract(ball.pos);
+                    const dist = pullVec.length();
+                    if (dist > 0.25 && dist < SWEEP_RADIUS)
+                    {
+                        const strength = (1 - dist / SWEEP_RADIUS) * SWEEP_PULL * dt;
+                        ball.vel = ball.vel.add(pullVec.normalize(strength));
+                    }
+                }
+            }
+        }
+
+        // E (🧱): single-use barrier below bot row (y = 0.14) saves one drop
+        if (barrierActive && ball.vel.y < 0 && ball.pos.y - ball.size * 0.5 <= BARRIER_Y)
+        {
+            ball.pos.y = BARRIER_Y + ball.size * 0.5 + 0.01;
+            ball.vel.y = abs(ball.vel.y);
+            barrierActive = false;
+            addScreenShake(.08, .1);
+            sfxBounce.play();
+        }
         if (brainUpgrade > 0)
 
         {
@@ -3768,7 +3923,21 @@ function updateBalls(dt)
                 continue;
 
             if (b.type === BRICK_GRAVITY)
+            {
+                if (yestomTimer > 0)
+                {
+                    const burstPos = b.pos.copy();
+                    b.alive = false;
+                    addShatter(b);
+                    addScreenShake(.28, .3);
+                    sfxBreak.play();
+                    spawnYestomBalls(burstPos, YESTOM_GRAVITY_BURST);
+                    rebuildPhysicsSlabs();
+                    break;
+                }
                 continue;
+            }
+
 
             if (b.type === BRICK_PORTAL)
             {
@@ -4065,6 +4234,26 @@ function gameRender()
             bPos.add(vec2(-(bot.size.x - .6) * (1 - pct) / 2, 0)),
             vec2((bot.size.x - .6) * pct, .09),
             pct > .25 ? hsl(.36, .95, .6) : hsl(0, .95, .6),
+        );
+    }
+
+    if (barrierActive)
+    {
+        drawRect(
+            vec2((PLAY_LEFT + PLAY_RIGHT) * 0.5, BARRIER_Y),
+            vec2(PLAY_RIGHT - PLAY_LEFT, 0.22),
+            hsl(.04, .72, .48),
+        );
+    }
+
+    if (magnetBeamTimer > 0)
+    {
+        const beamH = levelSize.y - paddlePos.y;
+        const pulse = 0.14 + 0.05 * sin(time * 9);
+        drawRect(
+            vec2(paddlePos.x, paddlePos.y + beamH * 0.5),
+            vec2(MAGNET_BEAM_HALF_WIDTH * 2, beamH),
+            hsl(.98, .85, .62, pulse),
         );
     }
 
