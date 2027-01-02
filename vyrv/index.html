@@ -3310,6 +3310,21 @@ function placeBallAtPortalExit(ball, dest)
     }
 
     let exitDir = chosenDir.normalize();
+    const minOffAxis = 0.34; // ~20 deg off pure horizontal or pure vertical
+    if (abs(exitDir.y) < minOffAxis)
+        exitDir.y = (sign(exitDir.y) || (rand() < 0.5 ? 1 : -1)) * minOffAxis;
+    if (abs(exitDir.x) < minOffAxis)
+        exitDir.x = (sign(exitDir.x) || (rand() < 0.5 ? 1 : -1)) * minOffAxis;
+    exitDir = exitDir.normalize();
+
+    ball.pos = chosenPos;
+    const speed = ball.vel.length() || ballSpeed;
+    ball.vel = exitDir.scale(speed);
+    ball.portalCooldown = PORTAL_COOLDOWN;
+    ball.portalLockChar = dest.ch;
+    ball.portalLockPos = dest.pos.copy();
+    ball.trail.length = 0;
+}
 
 function triggerBallPop(ball, crushAxis)
 {
