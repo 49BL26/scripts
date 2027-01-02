@@ -2807,7 +2807,9 @@ function gameUpdate()
         if (demo)
             demoServeTimer += dt;
         // gamepad: A button also launches
-        if (mouseWasPressed(0) || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0)
+        const useServe = mobileUseQueued;
+        mobileUseQueued = false;
+        if (useServe || mouseWasPressed(0) || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0)
             || (demo && demoServeTimer > .6))
         {
             launchBall();
@@ -2822,7 +2824,9 @@ function gameUpdate()
 
     // action: if any stuck, release first; otherwise fire laser
     // gamepad: A button is the action button
-    let actionPressed = mouseWasPressed(0) || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0);
+    const useAction = mobileUseQueued;
+    mobileUseQueued = false;
+    let actionPressed = useAction || mouseWasPressed(0) || keyWasPressed('Space') || keyWasPressed('Enter') || gamepadWasPressed(0);
     // demo: release stuck balls promptly, and keep the laser firing when held
     if (demo && (anyStuckBalls() || laserTimer > 0))
         actionPressed = true;
@@ -4049,18 +4053,75 @@ function updateBalls(dt)
 
 ///////////////////////////////////////////////////////////////////////////////
 const HUD_BAR_HEIGHT = 76;
+const MOBILE_SIDE_WIDTH = 148;
+const MOBILE_BOTTOM_PAD = 18;
+let mobileUseQueued = false;
+let mobileUseBtn = null;
+
+function isMobileMode()
+{
+    return Boolean(isTouchDevice || mainCanvasSize.x < 900);
+}
+
+function syncMobileUseButton()
+{
+    if (!mobileUseBtn)
+    {
+        mobileUseBtn = document.createElement('button');
+        mobileUseBtn.id = 'vyrvMobileUseBtn';
+        mobileUseBtn.type = 'button';
+        mobileUseBtn.textContent = 'USE';
+        Object.assign(mobileUseBtn.style, {
+            position: 'fixed',
+            left: '12px',
+            bottom: '18px',
+            width: '122px',
+            height: '54px',
+            zIndex: '9997',
+            borderRadius: '10px',
+            border: '2px solid #b45309',
+            background: 'rgba(28, 22, 17, 0.9)',
+            color: '#f5e6c8',
+            fontFamily: 'monospace',
+            fontSize: '18px',
+            fontWeight: '700',
+            letterSpacing: '1px',
+            touchAction: 'manipulation',
+            userSelect: 'none',
+            display: 'none',
+        });
+        const trigger = e =>
+        {
+            e.preventDefault();
+            e.stopPropagation();
+            mobileUseQueued = true;
+        };
+        mobileUseBtn.addEventListener('pointerdown', trigger);
+        document.body.appendChild(mobileUseBtn);
+    }
+    const show = isMobileMode() && isPlaying() && state !== 'lose' && !hideDialog;
+    mobileUseBtn.style.display = show ? 'block' : 'none';
+}
 
 function gameUpdatePost()
 {
-    // Fit both [PLAY_LEFT, PLAY_RIGHT] horizontally and [0, levelSize.y] vertically
-    // between HUD_BAR_HEIGHT and the bottom of the canvas so the paddle is never cut off.
+    const mobile = isMobileMode();
+    const leftPad = mobile ? MOBILE_SIDE_WIDTH : 0;
+    const topPad = mobile ? 0 : HUD_BAR_HEIGHT;
+    const bottomPad = mobile ? MOBILE_BOTTOM_PAD : 0;
+
     const shakeOffset = cameraPos.subtract(vec2((PLAY_LEFT + PLAY_RIGHT) * .5, levelSize.y * .5));
-    const scaleX = mainCanvasSize.x / (PLAY_RIGHT - PLAY_LEFT);
-    const scaleY = max(1, mainCanvasSize.y - HUD_BAR_HEIGHT) / levelSize.y;
+    const availW = max(1, mainCanvasSize.x - leftPad);
+    const availH = max(1, mainCanvasSize.y - topPad - bottomPad);
+    const scaleX = availW / (PLAY_RIGHT - PLAY_LEFT);
+    const scaleY = availH / levelSize.y;
     cameraScale = min(scaleX, scaleY);
-    const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - HUD_BAR_HEIGHT) / cameraScale;
-    const viewCenter = vec2((PLAY_LEFT + PLAY_RIGHT) * .5, viewCenterY);
+
+    const viewCenterX = PLAY_LEFT + (mainCanvasSize.x * .5 - leftPad) / cameraScale;
+    const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - topPad) / cameraScale;
+    const viewCenter = vec2(viewCenterX, viewCenterY);
     cameraPos = viewCenter.add(shakeOffset);
+    syncMobileUseButton();
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -4356,54 +4417,91 @@ function gameRenderPost()
 
     if (isPlaying())
     {
-        mainContext.fillStyle = '#000';
-        mainContext.fillRect(0, 0, mainCanvasSize.x, HUD_BAR_HEIGHT);
-        mainContext.fillStyle = '#26211c';
-        mainContext.fillRect(0, HUD_BAR_HEIGHT - 2, mainCanvasSize.x, 2);
-
-        drawTextScreen(`Quota ${score}`, vec2(16, 20), 26, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
-        drawTextScreen(`Sector ${campaignIndex}  Arc ${arcIndex + 1}/${activeArcs.length}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
-            vec2(mainCanvasSize.x / 2, 20), 23, hsl(0, 0, .92), 4, hsl(0, 0, 0));
-        drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 150, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
-
-        if (combo >= 2)
-        {
-            drawTextScreen(`x${combo} COMBO`,
-                vec2(mainCanvasSize.x / 2, 80),
-                32, hsl(.12, 1, .7), 4, hsl(0, 0, 0));
-        }
-
-        let status = '';
-        if (paddleExtra > 0) status += `WIDE +${paddleExtra.toFixed(0)}   `;
-        if (stickyTimer > 0) status += `STICKY ${stickyTimer.toFixed(0)}s   `;
-        if (laserTimer  > 0) status += `LASER ${laserTimer.toFixed(0)}s   `;
-        if (fireballTimer > 0) status += `FIRE ${fireballTimer.toFixed(0)}s   `;
-        if (slowTimer   > 0) status += `SLOW ${slowTimer.toFixed(0)}s   `;
-        if (wingsTimer  > 0) status += `WINGS ${wingsTimer.toFixed(0)}s   `;
-        if (virusTimer  > 0) status += `VIRUS ${virusTimer.toFixed(0)}s   `;
-        if (strengthStacks > 0) status += `💪 ×${strengthStacks}   `;
-        if (brainUpgrade > 0) status += `🧠 +1   `;
+        const statusTokens = new Array();
+        if (paddleExtra > 0) statusTokens.push(`WIDE +${paddleExtra.toFixed(0)}`);
+        if (stickyTimer > 0) statusTokens.push(`STICKY ${stickyTimer.toFixed(0)}s`);
+        if (laserTimer  > 0) statusTokens.push(`LASER ${laserTimer.toFixed(0)}s`);
+        if (fireballTimer > 0) statusTokens.push(`FIRE ${fireballTimer.toFixed(0)}s`);
+        if (slowTimer   > 0) statusTokens.push(`SLOW ${slowTimer.toFixed(0)}s`);
+        if (wingsTimer  > 0) statusTokens.push(`WINGS ${wingsTimer.toFixed(0)}s`);
+        if (virusTimer  > 0) statusTokens.push(`VIRUS ${virusTimer.toFixed(0)}s`);
+        if (yestomTimer > 0) statusTokens.push(`⚛️ ${yestomTimer.toFixed(0)}s`);
+        if (magnetBeamTimer > 0) statusTokens.push(`🧲 ${magnetBeamTimer.toFixed(0)}s`);
+        if (barrierTimer !== 0) statusTokens.push(barrierTimer > 0 ? `🧱 ${barrierTimer.toFixed(1)}s` : '🧱 ON');
+        if (sweepStacks > 0) statusTokens.push(`🧹 ×${sweepStacks}`);
+        if (strengthStacks > 0) statusTokens.push(`💪 ×${strengthStacks}`);
+        if (brainUpgrade > 0) statusTokens.push(`🧠 +1`);
         if (bots.length > 0)
         {
             const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
-            status += `BOT×${bots.length} ${avgBat}%   `;
+            statusTokens.push(`BOT×${bots.length} ${avgBat}%`);
         }
-        if (stackCapBonus > 0) status += `CAP +${stackCapBonus}   `;
-        if (hideyHoleBonus > 0) status += `🕳 +${hideyHoleBonus}   `;
-        if (bribeBottles > 0) status += `🍾 ${bribeBottles}   `;
-        if (keyCount > 0) status += `🗝 ${keyCount}   `;
-        if (hiddenPowerups.length) status += `HIDDEN ${hiddenPowerups.map(h => `${POWERUP_EMOJI[h.id] || h.id}${h.level > 1 ? h.level : ''}`).join('')}   `;
-        if (balls.length > 1) status += `BALLS ${balls.length}`;
-        if (status)
-            drawTextScreen(status, vec2(mainCanvasSize.x / 2, 54), 20, hsl(0, 0, .95), 4, hsl(0, 0, 0));
+        if (stackCapBonus > 0) statusTokens.push(`CAP +${stackCapBonus}`);
+        if (hideyHoleBonus > 0) statusTokens.push(`🕳 +${hideyHoleBonus}`);
+        if (bribeBottles > 0) statusTokens.push(`🍾 ${bribeBottles}`);
+        if (keyCount > 0) statusTokens.push(`🗝 ${keyCount}`);
+        if (hiddenPowerups.length) statusTokens.push(`HID ${hiddenPowerups.map(h => `${POWERUP_EMOJI[h.id] || h.id}${h.level > 1 ? h.level : ''}`).join('')}`);
+        if (balls.length > 1) statusTokens.push(`BALLS ${balls.length}`);
 
-        if (laserTimer > 0)
-            drawTextScreen(`Laser: Click/Space to shoot`, vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 40), 18,
-                hsl(0, 0, .9), 4, hsl(0, 0, 0));
+        if (isMobileMode())
+        {
+            mainContext.fillStyle = '#000';
+            mainContext.fillRect(0, 0, MOBILE_SIDE_WIDTH, mainCanvasSize.y);
+            mainContext.fillStyle = '#26211c';
+            mainContext.fillRect(MOBILE_SIDE_WIDTH - 2, 0, 2, mainCanvasSize.y);
 
-        if (stickyTimer > 0)
-            drawTextScreen(`Sticky: balls stick to paddle · Click/Space to release`, vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 58), 18,
-                hsl(0, 0, .9), 4, hsl(0, 0, 0));
+            const sideRows = new Array(
+                { text: `Quota ${score}`, color: hsl(.09, .75, .78), size: 17 },
+                { text: `Rations ${lives}`, color: hsl(.02, .75, .72), size: 17 },
+                { text: `Sector ${campaignIndex}`, color: hsl(0, 0, .92), size: 15 },
+                { text: `Arc ${arcIndex + 1}/${activeArcs.length}`, color: hsl(0, 0, .92), size: 15 },
+                { text: `Shift ${wave}`, color: hsl(0, 0, .92), size: 15 },
+                { text: `Cell ${level}/${activeLevels.length}`, color: hsl(0, 0, .92), size: 15 },
+            );
+            if (combo >= 2)
+                sideRows.push({ text: `x${combo} COMBO`, color: hsl(.12, 1, .7), size: 15 });
+            for (const tok of statusTokens)
+                sideRows.push({ text: tok, color: hsl(0, 0, .95), size: 14 });
+
+            const maxY = mainCanvasSize.y - 88;
+            let curY = 24;
+            for (const row of sideRows)
+            {
+                if (curY > maxY) break;
+                drawTextScreen(row.text, vec2(10, curY), row.size, row.color, 3, hsl(0, 0, 0), 'left');
+                curY += 22;
+            }
+        }
+        else
+        {
+            mainContext.fillStyle = '#000';
+            mainContext.fillRect(0, 0, mainCanvasSize.x, HUD_BAR_HEIGHT);
+            mainContext.fillStyle = '#26211c';
+            mainContext.fillRect(0, HUD_BAR_HEIGHT - 2, mainCanvasSize.x, 2);
+
+            drawTextScreen(`Quota ${score}`, vec2(16, 20), 26, hsl(.09, .75, .78), 4, hsl(0, 0, 0), 'left');
+            drawTextScreen(`Sector ${campaignIndex}  Arc ${arcIndex + 1}/${activeArcs.length}  Shift ${wave}  Cell ${level}/${activeLevels.length}`,
+                vec2(mainCanvasSize.x / 2, 20), 23, hsl(0, 0, .92), 4, hsl(0, 0, 0));
+            drawTextScreen(`Rations ${lives}`, vec2(mainCanvasSize.x - 150, 20), 26, hsl(.02, .75, .72), 4, hsl(0, 0, 0), 'right');
+
+            if (combo >= 2)
+            {
+                drawTextScreen(`x${combo} COMBO`,
+                    vec2(mainCanvasSize.x / 2, 80),
+                    32, hsl(.12, 1, .7), 4, hsl(0, 0, 0));
+            }
+
+            if (statusTokens.length)
+                drawTextScreen(statusTokens.join('   '), vec2(mainCanvasSize.x / 2, 54), 20, hsl(0, 0, .95), 4, hsl(0, 0, 0));
+
+            if (laserTimer > 0)
+                drawTextScreen(`Laser: Click/Space to shoot`, vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 40), 18,
+                    hsl(0, 0, .9), 4, hsl(0, 0, 0));
+
+            if (stickyTimer > 0)
+                drawTextScreen(`Sticky: balls stick to paddle · Click/Space to release`, vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 58), 18,
+                    hsl(0, 0, .9), 4, hsl(0, 0, 0));
+        }
     }
 }
 
