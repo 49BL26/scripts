@@ -224,7 +224,8 @@ let brainUpgrade = 0; // 0 or 1 from N (🧠); max +1, affects bots and balls
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let keyCount = 0; // each K (🗝) unlocks keyedRows on the next keyed cell
-let barrierActive = false; // E (🧱): one-bounce floor save below bot level (y = 0.14)
+let barrierTimer = 0; // E (🧱): 0 = off, -1 = armed, > 0 = lingering 1.5s after first save
+const BARRIER_LINGER_TIME = 1.5;
 let yestomTimer = 0; // Y (⚛️): bricks shatter into extra balls; '*' explodes into 20
 let sweepStacks = 0; // Z (🧹): adds gravity-well pull to the last sweepStacks breakable bricks
 let magnetBeamTimer = 0; // Q (🧲): gentle gravity-well beam above paddle center
@@ -685,7 +686,7 @@ function powerupColor(type)
         case 'G': return hsl(.00, .85, .42); // warning crimson (guard)
         case 'N': return hsl(.88, .78, .72); // brain pink-violet (bot + ball AI)
         case 'K': return hsl(.13, .95, .66); // brass key gold (unlocks alternate cell)
-        case 'E': return hsl(.04, .68, .44); // brick terracotta (floor barrier)
+        case 'R': return hsl(.04, .68, .44); // brick terracotta (floor barrier)
         case 'Y': return hsl(.53, .95, .64); // atomic cyan (yestom — "broken")
         case 'Z': return hsl(.11, .75, .58); // straw gold (sweep up)
         case 'Q': return hsl(.98, .85, .56); // magnet crimson (paddle center beam)
@@ -712,7 +713,7 @@ const POWERUP_EMOJI = {
     G: '👮‍♂️', // Negative: confiscates all powerups including hidden ones
     N: '🧠', // +1 AI upgrade: adjacent smart bot + ball repelled from falling G
     K: '🗝', // Unlocks alternate keyed layout on keyed cells
-    E: '🧱', // One-bounce floor barrier below robot row
+    R: '🧱', // Floor barrier below robot row (reflects, lingers 1.5s)
     Y: '⚛️', // yestom [broken]: bricks split into 1–5 balls ('*' explodes into 20)
     Z: '🧹', // Sweep up: adds gravity well pull to the last breakable brick(s)
     Q: '🧲', // Overhead magnet beam above paddle center
@@ -943,7 +944,7 @@ const ALL_DROP_WEIGHTS = [
     ['W', 17], ['M', 12], ['T', 9], ['L', 9], ['F', 7],
     ['S', 7],  ['B', 7],  ['A', 6], ['U', 5], ['V', 4],
     ['P', 6],  ['H', 4],  ['C', 3], ['G', 3], ['N', 4], ['K', 3],
-    ['E', 4],  ['Z', 4],  ['Q', 4], ['Y', 1], ['1', 1],
+    ['R', 4],  ['Z', 4],  ['Q', 4], ['Y', 1], ['1', 1],
 ];
 
 function splitLevelAndAllowedDrops(rawLayout)
@@ -1468,9 +1469,9 @@ function applyPowerup(type)
     {
         keyCount++;
     }
-    else if (type === 'E')
+    else if (type === 'R')
     {
-        barrierActive = true;
+        barrierTimer = -1;
     }
     else if (type === 'Y')
     {
@@ -1556,7 +1557,7 @@ function pruneExpendedStashedPowerups()
             (h.id === 'V' && virusTimer <= 0) ||
             (h.id === 'Y' && yestomTimer <= 0) ||
             (h.id === 'Q' && magnetBeamTimer <= 0) ||
-            (h.id === 'E' && !barrierActive);
+            (h.id === 'R' && barrierTimer === 0);
         if (expiredTimer)
         {
             hiddenPowerups.splice(i, 1);
@@ -1636,7 +1637,7 @@ function applyStowedPowerup(id, keptLevel)
     else if (id === 'P') strengthStacks = min(lvl, maxStrengthStack());
     else if (id === 'U') { stackCapBonus = lvl; applyPaddleWidth(); }
     else if (id === 'N') brainUpgrade = 1;
-    else if (id === 'E') barrierActive = true;
+    else if (id === 'R') barrierTimer = -1;
     else if (id === 'Y') yestomTimer = max(yestomTimer, YESTOM_DURATION);
     else if (id === 'Z') sweepStacks = lvl;
     else if (id === 'Q') magnetBeamTimer = max(magnetBeamTimer, MAGNET_BEAM_DURATION);
@@ -1674,7 +1675,7 @@ function resetRunState(preserveHidden = false)
         strengthStacks = 0;
 
     brainUpgrade = keptMap.has('N') ? 1 : 0;
-    barrierActive = keptMap.has('E');
+    barrierTimer = keptMap.has('R') ? -1 : 0;
     yestomTimer = keptMap.has('Y') ? YESTOM_DURATION : 0;
     sweepStacks = keptMap.has('Z') ? keptMap.get('Z') : 0;
     magnetBeamTimer = keptMap.has('Q') ? MAGNET_BEAM_DURATION : 0;
