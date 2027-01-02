@@ -4063,6 +4063,7 @@ let mobileUseQueued = false;
 let mobileNudgeQueued = false;
 let mobileUseBtn = null;
 let mobileNudgeBtn = null;
+let mobileFsBtn = null;
 let mobileDragPointerId = null;
 let mobileDragStartX = 0;
 let mobileDragPaddleStartX = 0;
@@ -4083,7 +4084,7 @@ function bindMobileRelativeDrag()
     {
         if (!isMobileMode() || !isPlaying() || state === 'lose' || hideDialog || isCheatInputOpen())
             return;
-        if (e.target === mobileUseBtn || e.target === mobileNudgeBtn)
+        if (e.target === mobileUseBtn || e.target === mobileNudgeBtn || e.target === mobileFsBtn)
             return;
         if (mobileDragPointerId !== null)
             return;
@@ -4197,9 +4198,61 @@ function syncMobileUseButton()
         document.body.appendChild(mobileNudgeBtn);
     }
 
+    const rootEl = document.documentElement;
+    const canFs = Boolean(rootEl.requestFullscreen || rootEl.webkitRequestFullscreen);
+    if (!mobileFsBtn && canFs)
+    {
+        mobileFsBtn = document.createElement('button');
+        mobileFsBtn.id = 'vyrvMobileFsBtn';
+        mobileFsBtn.type = 'button';
+        mobileFsBtn.textContent = 'FULL';
+        Object.assign(mobileFsBtn.style, {
+            position: 'fixed',
+            left: '12px',
+            bottom: '130px',
+            width: '122px',
+            height: '40px',
+            zIndex: '9997',
+            borderRadius: '10px',
+            border: '2px solid #57534e',
+            background: 'rgba(28, 22, 17, 0.9)',
+            color: '#f5e6c8',
+            fontFamily: 'monospace',
+            fontSize: '14px',
+            fontWeight: '700',
+            letterSpacing: '1px',
+            touchAction: 'manipulation',
+            userSelect: 'none',
+            display: 'none',
+        });
+        mobileFsBtn.addEventListener('pointerdown', e =>
+        {
+            e.preventDefault();
+            e.stopPropagation();
+            const activeFs = document.fullscreenElement || document.webkitFullscreenElement;
+            if (activeFs)
+            {
+                const exit = document.exitFullscreen || document.webkitExitFullscreen;
+                if (exit) exit.call(document);
+            }
+            else
+            {
+                const enter = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+                if (enter) Promise.resolve(enter.call(rootEl)).catch(() => {});
+            }
+        });
+        document.body.appendChild(mobileFsBtn);
+    }
+
     const show = isMobileMode() && isPlaying() && state !== 'lose' && !hideDialog;
     mobileUseBtn.style.display = show ? 'block' : 'none';
     mobileNudgeBtn.style.display = show ? 'block' : 'none';
+    if (mobileFsBtn)
+    {
+        mobileFsBtn.style.display = show ? 'block' : 'none';
+        const activeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        mobileFsBtn.textContent = activeFs ? 'EXIT FULL' : 'FULL';
+    }
     if (show)
     {
         const onCd = nudgeCooldown > 0;
@@ -4568,7 +4621,7 @@ function gameRenderPost()
             for (const tok of statusTokens)
                 sideRows.push({ text: tok, color: hsl(0, 0, .95), size: 14 });
 
-            const maxY = mainCanvasSize.y - 136;
+            const maxY = mainCanvasSize.y - 184;
             let curY = 24;
             for (const row of sideRows)
             {
