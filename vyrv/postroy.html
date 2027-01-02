@@ -239,12 +239,15 @@
     </div>
 
     <h2>Allowed Drops (<code>!</code> line)</h2>
-    <input id="dropsInput" type="text" placeholder="Blank = all, ! = none, e.g. WMLPGC">
-    <div class="sub">Leave blank for default drops, type <code>!</code> for none, or letters like <code>WMLPGC</code>.</div>
+    <input id="dropsInput" type="text" placeholder="Blank = all, ! = none, e.g. WMLPGCEZQ">
+    <div class="sub">Leave blank for default drops, type <code>!</code> for none, or letters like <code>WMLPGCEZQ</code>.</div>
 
     <h2>Explicit Drops (<code>+</code> line)</h2>
-    <input id="explicitDropsInput" type="text" placeholder="Guaranteed drops, e.g. PPPHD">
-    <div class="sub">Repeats guarantee multiple copies (e.g. <code>PPPHD</code> adds 3 Strength, 1 Hidey Hole, 1 Shovel).</div>
+    <input id="explicitDropsInput" type="text" placeholder="Guaranteed drops, e.g. PPPHKEZ">
+    <div class="sub">
+      Repeats guarantee multiple copies (explicit <code>Y</code>/<code>V</code> bypass the 1-per-cell <code>broken</code> cap).<br>
+      <code>T</code> 🗜 Clamp · <code>K</code> 🗝 Key · <code>E</code> 🧱 Barrier · <code>Z</code> 🧹 Sweep Up · <code>Q</code> 🧲 Magnet Beam · <code>Y</code> ⚛️ yestom [broken] · <code>V</code> Virus [broken]
+    </div>
 
     <h2>Win Conditions (JSON)</h2>
     <textarea id="winConditionsInput">[{"type":"complete"}]</textarea>
@@ -397,6 +400,38 @@ const statusText = document.getElementById('statusText');
 const rawPreview = document.getElementById('rawPreview');
 const winConditionsInput = document.getElementById('winConditionsInput');
 const dropsInput = document.getElementById('dropsInput');
+const explicitDropsInput = document.getElementById('explicitDropsInput');
+
+const DROP_CODES = [
+  { id: 'T', icon: '🗜', label: 'Clamp' },
+  { id: 'K', icon: '🗝', label: 'Key' },
+  { id: 'E', icon: '🧱', label: 'Barrier' },
+  { id: 'Z', icon: '🧹', label: 'Sweep Up' },
+  { id: 'Q', icon: '🧲', label: 'Magnet Beam' },
+  { id: 'Y', icon: '⚛️', label: 'yestom [broken]' },
+  { id: 'V', icon: '🦠', label: 'Virus [broken]' },
+];
+
+const dropChipBar = document.createElement('div');
+dropChipBar.className = 'row';
+DROP_CODES.forEach(item => {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.title = `Click: add ${item.id} to Explicit (+) · Shift+Click: add to Allowed (!)`;
+  chip.textContent = `${item.icon} ${item.id}`;
+  chip.style.padding = '3px 6px';
+  chip.style.fontSize = '11px';
+  chip.onclick = e => {
+    const target = e.shiftKey ? dropsInput : explicitDropsInput;
+    const field = e.shiftKey ? 'drops' : 'explicitDrops';
+    target.value = (target.value || '').trim() + item.id;
+    currentLevel()[field] = target.value.trim();
+    rawPreview.value = JSON.stringify(exportLevelEntries(currentLevel()), null, 2);
+    renderLevelList();
+  };
+  dropChipBar.appendChild(chip);
+});
+explicitDropsInput.insertAdjacentElement('afterend', dropChipBar);
 
 function encodeBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
@@ -427,7 +462,6 @@ function buildCampaignPayload() {
     }),
   };
 }
-const explicitDropsInput = document.getElementById('explicitDropsInput');
 const rowCountInput = document.getElementById('rowCount');
 const campaignNumInput = document.getElementById('campaignNum');
 
