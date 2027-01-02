@@ -3816,12 +3816,13 @@ function updateBalls(dt)
             }
         }
 
-        // E (🧱): single-use barrier below bot row (y = 0.14) saves one drop
-        if (barrierActive && ball.vel.y < 0 && ball.pos.y - ball.size * 0.5 <= BARRIER_Y)
+        // R (🧱): armed (-1) until first bounce, then lingers 1.5s before disappearing
+        if (barrierTimer !== 0 && ball.vel.y < 0 && ball.pos.y - ball.size * 0.5 <= BARRIER_Y + 0.12)
         {
-            ball.pos.y = BARRIER_Y + ball.size * 0.5 + 0.01;
-            ball.vel.y = abs(ball.vel.y);
-            barrierActive = false;
+            ball.pos.y = BARRIER_Y + ball.size * 0.5 + 0.13;
+            ball.vel.y = abs(ball.vel.y) || ballSpeed;
+            if (barrierTimer < 0)
+                barrierTimer = BARRIER_LINGER_TIME;
             addScreenShake(.08, .1);
             sfxBounce.play();
         }
