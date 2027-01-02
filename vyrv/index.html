@@ -1604,7 +1604,7 @@ function getActivePowerupEntries()
     if (strengthStacks > 0) list.push({ id: 'P', maxLevel: strengthStacks, label: `💪 Strength Lv.${strengthStacks}` });
     if (stackCapBonus > 0)  list.push({ id: 'U', maxLevel: stackCapBonus, label: `⛓️‍💥 Stack Cap Lv.${stackCapBonus}` });
     if (brainUpgrade > 0)      list.push({ id: 'N', maxLevel: 1, label: `🧠 Smart AI +1` });
-    if (barrierActive)         list.push({ id: 'E', maxLevel: 1, label: `🧱 Floor Barrier` });
+    if (barrierTimer !== 0)    list.push({ id: 'R', maxLevel: 1, label: `🧱 Floor Barrier` });
     if (yestomTimer > 0)       list.push({ id: 'Y', maxLevel: 1, label: `⚛️ yestom` });
     if (sweepStacks > 0)       list.push({ id: 'Z', maxLevel: sweepStacks, label: `🧹 Sweep Up Lv.${sweepStacks}` });
     if (magnetBeamTimer > 0)   list.push({ id: 'Q', maxLevel: 1, label: `🧲 Magnet Beam` });
