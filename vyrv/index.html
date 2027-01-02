@@ -227,7 +227,7 @@ let paddlePos, paddleSize;
 let paddleExtra = 0; // extra width from W powerup
 let stackCapBonus = 0; // incremented by U (⛓️‍💥)
 let strengthStacks = 0; // incremented by P (💪)
-let brainUpgrade = 0; // 0 or 1 from N (🧠); max +1, affects bots and balls
+let brainUpgrade = 0; // stacking level from N (🧠); each level unlocks a bot rule
 let hideyHoleBonus = 0; // extra items you can hide from H (🕳)
 let bribeBottles = 0; // each C (🍾) bribes one G (👮‍♂️)
 let keyCount = 0; // each K (🗝) unlocks keyedRows on the next keyed cell
@@ -1470,7 +1470,7 @@ function applyPowerup(type)
     }
     else if (type === 'N')
     {
-        brainUpgrade = 1;
+        brainUpgrade++;
     }
     else if (type === 'K')
     {
@@ -1610,7 +1610,7 @@ function getActivePowerupEntries()
     if (bots.length > 0)    list.push({ id: 'B', maxLevel: bots.length, label: `🤖 Bot Lv.${bots.length}` });
     if (strengthStacks > 0) list.push({ id: 'P', maxLevel: strengthStacks, label: `💪 Strength Lv.${strengthStacks}` });
     if (stackCapBonus > 0)  list.push({ id: 'U', maxLevel: stackCapBonus, label: `⛓️‍💥 Stack Cap Lv.${stackCapBonus}` });
-    if (brainUpgrade > 0)      list.push({ id: 'N', maxLevel: 1, label: `🧠 Smart AI +1` });
+    if (brainUpgrade > 0)      list.push({ id: 'N', maxLevel: brainUpgrade, label: `🧠 Smart AI Lv.${brainUpgrade}` });
     if (barrierTimer !== 0)    list.push({ id: 'R', maxLevel: 1, label: `🧱 Floor Barrier` });
     if (yestomTimer > 0)       list.push({ id: 'Y', maxLevel: 1, label: `⚛️ yestom` });
     if (sweepStacks > 0)       list.push({ id: 'Z', maxLevel: sweepStacks, label: `🧹 Sweep Up Lv.${sweepStacks}` });
@@ -1643,7 +1643,7 @@ function applyStowedPowerup(id, keptLevel)
     }
     else if (id === 'P') strengthStacks = min(lvl, maxStrengthStack());
     else if (id === 'U') { stackCapBonus = lvl; applyPaddleWidth(); }
-    else if (id === 'N') brainUpgrade = 1;
+    else if (id === 'N') brainUpgrade = lvl;
     else if (id === 'R') barrierTimer = -1;
     else if (id === 'Y') yestomTimer = max(yestomTimer, YESTOM_DURATION);
     else if (id === 'Z') sweepStacks = lvl;
@@ -1681,7 +1681,7 @@ function resetRunState(preserveHidden = false)
     else
         strengthStacks = 0;
 
-    brainUpgrade = keptMap.has('N') ? 1 : 0;
+    brainUpgrade = keptMap.has('N') ? keptMap.get('N') : 0;
     barrierTimer = keptMap.has('R') ? -1 : 0;
     yestomTimer = keptMap.has('Y') ? YESTOM_DURATION : 0;
     sweepStacks = keptMap.has('Z') ? keptMap.get('Z') : 0;
@@ -3125,36 +3125,55 @@ function updateBot(dt)
     const count = bots.length;
     if (!count) return;
 
-    if (brainUpgrade > 0)
+    if (brainUpgrade >= 1)
     {
+        const threats = balls
+            .filter(b => !b.stuck && b.vel.y < 0)
+            .sort((a, b) => a.pos.y - b.pos.y);
+
         for (let i = 0; i < count; ++i)
         {
             const bot = bots[i];
             bot.y = lerp(bot.y, 0.45, clamp(dt * 8, 0, 1));
 
-            // Pick the lowest descending ball, and flank whichever side of the paddle it threatens
-            let threat = null;
-            for (const b of balls)
+            let threat = threats[0] || null;
+            if (brainUpgrade >= 4 && threats.length > 1)
+                threat = threats[min(i, threats.length - 1)];
+
+            let aimX = threat ? threat.pos.x : paddlePos.x;
+            if (brainUpgrade >= 2 && threat && threat.pos.y > bot.y)
             {
-                if (b.stuck || b.vel.y >= 0) continue;
-                if (!threat || b.pos.y < threat.pos.y)
-                    threat = b;
+                const timeToBot = (threat.pos.y - bot.y) / max(0.001, abs(threat.vel.y));
+                aimX = clamp(threat.pos.x + threat.vel.x * timeToBot, PLAY_LEFT, PLAY_RIGHT);
             }
 
             const side = threat
-                ? (threat.pos.x >= paddlePos.x ? 1 : -1)
+                ? (aimX >= paddlePos.x ? 1 : -1)
                 : (i % 2 === 0 ? 1 : -1);
             const flankOffset = paddleSize.x / 2 + bot.size.x / 2 + 0.35 + Math.floor(i / 2) * (bot.size.x + 0.3);
-            const desiredX = threat && abs(threat.pos.x - paddlePos.x) > paddleSize.x * 0.45
-                ? threat.pos.x
+            let desiredX = threat && abs(aimX - paddlePos.x) > paddleSize.x * 0.45
+                ? aimX
                 : paddlePos.x + side * flankOffset;
+
+            if (brainUpgrade >= 3 && (!threat || threat.pos.y > levelSize.y * 0.45))
+            {
+                let bestDrop = null;
+                for (const p of powerups)
+                {
+                    if (p.type === 'G') continue;
+                    if (!bestDrop || p.pos.y < bestDrop.pos.y)
+                        bestDrop = p;
+                }
+                if (bestDrop)
+                    desiredX = bestDrop.pos.x;
+            }
 
             if (bot.battery > 0)
             {
                 const diff = desiredX - bot.x;
                 if (abs(diff) > 0.45)
                 {
-                    const speed = 11.5;
+                    const speed = brainUpgrade >= 4 ? 15.5 : 11.5;
                     const step = clamp(diff, -speed * dt, speed * dt);
                     const cost = abs(step) * BOT_MOVE_COST_PER_UNIT;
                     const actualStep = cost <= bot.battery ? step : sign(step) * (bot.battery / BOT_MOVE_COST_PER_UNIT);
@@ -4630,7 +4649,7 @@ function gameRenderPost()
         if (barrierTimer !== 0) statusTokens.push(barrierTimer > 0 ? `🧱 ${barrierTimer.toFixed(1)}s` : '🧱 ON');
         if (sweepStacks > 0) statusTokens.push(`🧹 ×${sweepStacks}`);
         if (strengthStacks > 0) statusTokens.push(`💪 ×${strengthStacks}`);
-        if (brainUpgrade > 0) statusTokens.push(`🧠 +1`);
+        if (brainUpgrade > 0) statusTokens.push(`🧠 +${brainUpgrade}`);
         if (bots.length > 0)
         {
             const avgBat = Math.round(bots.reduce((s, b) => s + b.battery, 0) / bots.length);
