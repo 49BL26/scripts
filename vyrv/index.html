@@ -4570,9 +4570,14 @@ function gameRenderPost()
 
     if (isPlaying() && state === 'serve')
     {
-        drawTextScreen(`Click or Space to launch`,
-            vec2(mainCanvasSize.x / 2, mainCanvasSize.y - 40), 36,
-            hsl(0, 0, 1), 6, hsl(0, 0, 0));
+        const mobile = isMobileMode();
+        const promptText = mobile ? 'Tap USE to launch' : 'Click or Space to launch';
+        const promptX = mobile
+            ? MOBILE_SIDE_WIDTH + (mainCanvasSize.x - MOBILE_SIDE_WIDTH) / 2
+            : mainCanvasSize.x / 2;
+        drawTextScreen(promptText,
+            vec2(promptX, mainCanvasSize.y - 40), mobile ? 24 : 36,
+            hsl(0, 0, 1), mobile ? 4 : 6, hsl(0, 0, 0));
     }
 
     if (isPlaying())
