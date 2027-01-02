@@ -336,7 +336,7 @@ let regime = 'katorga'; // 'katorga' | 'gulag'
 let bots = []; // [{ x, y, size, battery }]
 let savedBallCount = 0; // extra balls carried via hidey hole ('M')
   
-let virusQueue = []; // { brick, timer, depth }let virusQueue = []; // { brick, timer, depth }
+let virusQueue = []; // { brick, timer, depth }
 let creepSpawnCount = 0; // every 50th spawned 'm' brick drops 'V'
 
 let balls = [];      // {pos, vel, size, stuck, stuckOffsetX}
@@ -2770,9 +2770,9 @@ function gameUpdate()
     if (wingsTimer    > 0) wingsTimer    = max(0, wingsTimer    - dt);
     if (virusTimer    > 0) virusTimer    = max(0, virusTimer    - dt);
     if (nudgeCooldown > 0) nudgeCooldown = max(0, nudgeCooldown - dt);
-
     if (yestomTimer > 0) yestomTimer = max(0, yestomTimer - dt);
     if (magnetBeamTimer > 0) magnetBeamTimer = max(0, magnetBeamTimer - dt);
+    if (barrierTimer > 0) barrierTimer = max(0, barrierTimer - dt);
     if (!demo && state === 'play')
     {
         arcStats.arcElapsed += dt;
@@ -3946,7 +3946,7 @@ function updateBalls(dt)
                     b.alive = false;
                     addShatter(b);
                     addScreenShake(.28, .3);
-                    sfxBreak.play();
+                    sfxBrick.play();
                     spawnYestomBalls(burstPos, YESTOM_GRAVITY_BURST);
                     rebuildPhysicsSlabs();
                     break;
@@ -4036,9 +4036,9 @@ function updateBalls(dt)
             return;
         }
         // death resets paddle size + unhidden temporary powers
-        if (!hiddenPowerups.includes('W'))
+        if (!hiddenPowerups.some(h => h.id === 'W'))
             paddleExtra = 0;
-        if (!hiddenPowerups.includes('P'))
+        if (!hiddenPowerups.some(h => h.id === 'P'))
             strengthStacks = 0;
         applyPaddleWidth();
         resetRunState(true);
