@@ -4092,18 +4092,28 @@ function bindMobileRelativeDrag()
         mobileDragPaddleStartX = paddlePos ? paddlePos.x : (PLAY_LEFT + PLAY_RIGHT) * 0.5;
     });
 
+    const MOBILE_DRAG_SENSITIVITY = 1.75;
+
     window.addEventListener('pointermove', e =>
     {
         if (e.pointerId !== mobileDragPointerId)
             return;
         if (!isMobileMode() || !isPlaying() || state === 'lose' || hideDialog || !paddlePos)
             return;
-        const worldDx = (e.clientX - mobileDragStartX) / max(1, cameraScale);
-        paddlePos.x = clamp(
-            mobileDragPaddleStartX + worldDx,
-            PLAY_LEFT + paddleSize.x / 2,
-            PLAY_RIGHT - paddleSize.x / 2,
-        );
+
+        const minX = PLAY_LEFT + paddleSize.x / 2;
+        const maxX = PLAY_RIGHT - paddleSize.x / 2;
+        const pxPerWorld = max(1, cameraScale) / MOBILE_DRAG_SENSITIVITY;
+        const rawX = mobileDragPaddleStartX + (e.clientX - mobileDragStartX) / pxPerWorld;
+        const clampedX = clamp(rawX, minX, maxX);
+
+        paddlePos.x = clampedX;
+        if (rawX !== clampedX)
+        {
+            // Ratchet the anchor to the wall so reversing responds on the first pixel back
+            mobileDragPaddleStartX = clampedX;
+            mobileDragStartX = e.clientX;
+        }
     });
 
     const endDrag = e =>
