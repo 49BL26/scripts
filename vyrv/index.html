@@ -4309,12 +4309,12 @@ function gameUpdatePost()
     const availH = max(1, mainCanvasSize.y - topPad - bottomPad);
     const scaleX = availW / (PLAY_RIGHT - PLAY_LEFT);
     const scaleY = availH / levelSize.y;
-    cameraScale = mobile ? min(scaleX, scaleY) : scaleX;
+    cameraScale = min(scaleX, scaleY);
 
-    const viewCenterX = PLAY_LEFT + (mainCanvasSize.x * .5 - leftPad) / cameraScale;
-    const viewCenterY = mobile
-        ? levelSize.y - (mainCanvasSize.y * .5 - topPad) / cameraScale
-        : levelSize.y * .5 + (topPad * .5) / cameraScale;
+    const viewCenterX = mobile
+        ? PLAY_LEFT + (mainCanvasSize.x * .5 - leftPad) / cameraScale
+        : (PLAY_LEFT + PLAY_RIGHT) * .5;
+    const viewCenterY = levelSize.y - (mainCanvasSize.y * .5 - topPad) / cameraScale;
     const viewCenter = vec2(viewCenterX, viewCenterY);
     cameraPos = viewCenter.add(shakeOffset);
     syncMobileUseButton();
@@ -4597,16 +4597,12 @@ function gameRenderPost()
     // Cover everything outside [PLAY_LEFT, PLAY_RIGHT] in solid black so the outer half
     // of border bricks is masked and wider viewports get clean black lateral margins.
     const leftEdgePx = Math.ceil(worldToScreen(vec2(PLAY_LEFT, 0)).x);
+    const rightEdgePx = Math.floor(worldToScreen(vec2(PLAY_RIGHT, 0)).x);
     mainContext.fillStyle = '#000';
     if (leftEdgePx > 0)
         mainContext.fillRect(0, 0, leftEdgePx, mainCanvasSize.y);
-    if (isMobileMode())
-    {
-        const rightEdgePx = Math.floor(worldToScreen(vec2(PLAY_RIGHT, 0)).x);
-        if (rightEdgePx < mainCanvasSize.x)
-            mainContext.fillRect(rightEdgePx, 0, mainCanvasSize.x - rightEdgePx, mainCanvasSize.y);
-    }
-
+    if (rightEdgePx < mainCanvasSize.x)
+        mainContext.fillRect(rightEdgePx, 0, mainCanvasSize.x - rightEdgePx, mainCanvasSize.y);
     if (isPlaying() && state === 'serve')
     {
         const mobile = isMobileMode();
